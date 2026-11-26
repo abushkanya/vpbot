@@ -433,8 +433,7 @@ const ServersBlock: React.FC<{
 /* 6. Inline Browser Card with clickable URL, copy button, and actual 16:9 screenshot */
 const BrowserCardBlock: React.FC<{
   block: Extract<InteractiveBlock, { type: 'browser_card' }>;
-  onOpenBrowser?: () => void;
-}> = ({ block, onOpenBrowser }) => {
+}> = ({ block }) => {
   const [copied, setCopied] = useState(false);
   const [zoomed, setZoomed] = useState(false);
 
@@ -474,7 +473,7 @@ const BrowserCardBlock: React.FC<{
         <button
           type="button"
           onClick={() => setZoomed(true)}
-          className="block w-full aspect-video bg-zinc-100 overflow-hidden border-b border-zinc-100 cursor-zoom-in"
+          className="block w-full aspect-video bg-zinc-100 overflow-hidden cursor-zoom-in"
         >
           <img
             src={block.screenshotUrl}
@@ -483,22 +482,6 @@ const BrowserCardBlock: React.FC<{
           />
         </button>
       )}
-
-      <div className="px-3.5 py-2.5 flex items-center justify-between gap-4">
-        <div className="space-y-0.5 min-w-0">
-          <div className="font-medium text-zinc-900 truncate">{block.title}</div>
-          <div className="text-[11px] text-zinc-500 truncate">{block.note}</div>
-        </div>
-        {onOpenBrowser && (
-          <button
-            type="button"
-            onClick={onOpenBrowser}
-            className="px-2.5 py-1.5 rounded-lg border border-zinc-200 hover:bg-zinc-50 text-zinc-700 font-medium shrink-0 cursor-pointer"
-          >
-            Открыть экран
-          </button>
-        )}
-      </div>
 
       {zoomed &&
         block.screenshotUrl &&
@@ -690,7 +673,6 @@ const FormBlock: React.FC<{
 
 export const InteractiveBlocks: React.FC<InteractiveBlocksProps> = ({
   blocks,
-  onOpenBrowser,
 }) => {
   return (
     <div className="mt-2.5 space-y-2.5">
@@ -707,13 +689,7 @@ export const InteractiveBlocks: React.FC<InteractiveBlocksProps> = ({
           case 'servers':
             return <ServersBlock key={block.id} block={block} />;
           case 'browser_card':
-            return (
-              <BrowserCardBlock
-                key={block.id}
-                block={block}
-                onOpenBrowser={onOpenBrowser}
-              />
-            );
+            return <BrowserCardBlock key={block.id} block={block} />;
           case 'media':
             return <MediaBlock key={block.id} block={block} />;
           case 'form':
