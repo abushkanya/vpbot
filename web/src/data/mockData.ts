@@ -502,6 +502,18 @@ export const INITIAL_BOTS: BotEntity[] = [
     model: 'deepseek-chat',
     provider: 'DeepSeek Direct',
     status: 'idle',
+    goal: {
+      title: 'Держать все 4 VPS в зелёной зоне (0 ошибок 5xx, диск < 80%)',
+      description:
+        'Автономно следить за состоянием prod-eu-1, vpbot-host и files-box-2. При превышении порогов — собирать диагностику по SSH, предлагать фикс через HITL и уведомлять в Telegram.',
+      criteria: [
+        'Отсутствие 5xx ошибок Nginx на prod-eu-1 за последние 24 часа',
+        'Свободное место на каждом VPS не ниже 20% (сейчас files-box-2 на 89%)',
+        'Все критичные systemd-юниты (nginx, postgresql, vpbot) в статусе active',
+      ],
+      status: 'active',
+      startedAt: 'Запущена 3 дня назад · фоновый режим',
+    },
     mcpIds: ['mcp-telegram'],
     serverIds: ['srv-local', 'srv-prod-eu', 'srv-files'],
     messages: [

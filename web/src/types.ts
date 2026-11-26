@@ -235,6 +235,14 @@ export type AvatarShape =
   | 'lightbulb'
   | 'mug';
 
+export interface BotGoal {
+  title: string;
+  description: string;
+  criteria: string[];
+  status: 'active' | 'paused' | 'achieved';
+  startedAt: string;
+}
+
 export interface BotEntity {
   id: string;
   name: string;
@@ -250,6 +258,7 @@ export interface BotEntity {
   provider: string;
   status: BotStatus;
   unread?: number;
+  goal?: BotGoal;
   members?: {
     name: string;
     role: string;

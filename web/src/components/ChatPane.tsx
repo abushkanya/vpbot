@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   ArrowDown,
@@ -13,10 +14,13 @@ import {
   Minimize2,
   PanelRight,
   Plus,
+  Target,
+  X,
 } from 'lucide-react';
 import type {
   ApprovalRequest,
   BotEntity,
+  BotGoal,
   ChatMessage,
   FormulaCopyMode,
   PlanStep,
@@ -367,6 +371,103 @@ const ActivePlanStrip: React.FC<{
           </div>
         </button>
       </div>
+    </div>
+  );
+};
+
+const ActiveGoalStrip: React.FC<{
+  goal?: BotGoal;
+  containerClass: string;
+}> = ({ goal, containerClass }) => {
+  const [modalOpen, setModalOpen] = useState(false);
+
+  if (!goal || goal.status === 'achieved') return null;
+
+  return (
+    <div className="px-4 pt-1 shrink-0">
+      <div className={containerClass}>
+        <button
+          type="button"
+          onClick={() => setModalOpen(true)}
+          className="w-full px-3 py-1.5 rounded-xl bg-[#FAFAFA] hover:bg-zinc-100/80 border border-zinc-200/70 flex items-center justify-between gap-3 transition-colors cursor-pointer text-left"
+        >
+          <div className="min-w-0 flex items-center gap-2">
+            <Target className="w-3.5 h-3.5 text-zinc-700 shrink-0" />
+            <span className="text-xs font-semibold text-zinc-900 shrink-0">Цель:</span>
+            <span className="text-xs font-medium vp-shimmer-text truncate">
+              {goal.title}
+            </span>
+          </div>
+          <span className="text-[11px] text-zinc-400 shrink-0">подробнее</span>
+        </button>
+      </div>
+
+      {modalOpen &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-50 bg-zinc-900/25 backdrop-blur-[1px] flex items-center justify-center p-4"
+            onClick={() => setModalOpen(false)}
+          >
+            <div
+              className="w-full max-w-lg rounded-2xl bg-white border border-zinc-200 shadow-2xl overflow-hidden text-xs"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-5 py-3.5 border-b border-zinc-200/70 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Target className="w-4 h-4 text-zinc-900 shrink-0" />
+                  <h2 className="text-sm font-semibold text-zinc-900 truncate">
+                    Цель агента
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setModalOpen(false)}
+                  className="w-7 h-7 rounded-md hover:bg-zinc-100 text-zinc-400 hover:text-zinc-700 flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-4">
+                <div className="space-y-1">
+                  <div className="text-[14px] font-semibold text-zinc-900">
+                    {goal.title}
+                  </div>
+                  <div className="text-[11px] text-zinc-400">{goal.startedAt}</div>
+                </div>
+
+                <p className="text-xs leading-relaxed text-zinc-600">
+                  {goal.description}
+                </p>
+
+                <div className="space-y-2 pt-2 border-t border-zinc-100">
+                  <div className="text-[11px] font-medium text-zinc-400">
+                    Критерии достижения
+                  </div>
+                  <div className="space-y-1.5">
+                    {goal.criteria.map((c, i) => (
+                      <div key={i} className="flex items-start gap-2 text-zinc-800">
+                        <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-zinc-400 shrink-0" />
+                        <span>{c}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="px-5 py-3 bg-[#FAFAFA] border-t border-zinc-200/70 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setModalOpen(false)}
+                  className="px-3.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white font-medium cursor-pointer"
+                >
+                  Закрыть
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };
@@ -791,7 +892,8 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
         )}
       </div>
 
-      {/* Active Plan Strip above composer */}
+      {/* Active Goal or Active Plan Strip above composer */}
+      <ActiveGoalStrip goal={bot.goal} containerClass={containerClass} />
       <ActivePlanStrip plan={bot.plan} containerClass={containerClass} />
 
       {/* Compact Stacked Composer (Textarea top, Controls bottom) */}
