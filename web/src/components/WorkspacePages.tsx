@@ -8,6 +8,7 @@ import {
   Square,
 } from 'lucide-react';
 import type { McpServer, NavSection, PublishedApp, TriggerRule } from '../types';
+import { AddMcpModal } from './AddMcpModal';
 
 interface WorkspacePagesProps {
   section: Exclude<NavSection, 'chat'>;
@@ -36,12 +37,9 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
 }) => {
   const [mcpQuery, setMcpQuery] = useState('');
   const [mcpFilter, setMcpFilter] = useState<string>('Все');
-  const [showAddMcp, setShowAddMcp] = useState(false);
-  const [newMcpName, setNewMcpName] = useState('');
-  const [newMcpEndpoint, setNewMcpEndpoint] = useState('');
-  const [newMcpTransport, setNewMcpTransport] = useState<'stdio' | 'sse' | 'http'>('http');
+  const [showAddMcpModal, setShowAddMcpModal] = useState(false);
 
-  const categories = ['Все', 'Включённые', 'Google', 'DevOps', 'Медиа', 'GPU', 'Мессенджеры'];
+  const categories = ['Все', 'Включённые', 'Google', 'Продуктивность', 'DevOps', 'Медиа', 'GPU', 'Мессенджеры'];
 
   const filteredMcps = useMemo(() => {
     const q = mcpQuery.trim().toLowerCase();
@@ -58,22 +56,6 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
       );
     });
   }, [mcps, mcpQuery, mcpFilter]);
-
-  const handleCreateMcp = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newMcpName.trim() || !newMcpEndpoint.trim()) return;
-    onAddMcp({
-      name: newMcpName.trim(),
-      description: 'Пользовательский MCP-сервер',
-      category: 'DevOps',
-      transport: newMcpTransport,
-      endpoint: newMcpEndpoint.trim(),
-      enabled: true,
-    });
-    setNewMcpName('');
-    setNewMcpEndpoint('');
-    setShowAddMcp(false);
-  };
 
   const title =
     section === 'automations'
@@ -104,7 +86,7 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
 
         {section === 'mcp' && (
           <button
-            onClick={() => setShowAddMcp((v) => !v)}
+            onClick={() => setShowAddMcpModal(true)}
             className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-medium flex items-center gap-1.5 cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" /> Подключить MCP
@@ -224,52 +206,6 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
           {/* DEDICATED MCP PAGE (built to scale to 400+ MCPs) */}
           {section === 'mcp' && (
             <>
-              {showAddMcp && (
-                <form
-                  onSubmit={handleCreateMcp}
-                  className="p-4 rounded-xl border border-zinc-200 bg-[#FAFAFA] grid grid-cols-1 sm:grid-cols-4 gap-2.5 items-end"
-                >
-                  <div className="space-y-1">
-                    <label className="text-[11px] text-zinc-500">Название</label>
-                    <input
-                      value={newMcpName}
-                      onChange={(e) => setNewMcpName(e.target.value)}
-                      placeholder="github-mcp"
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white text-xs font-mono"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="text-[11px] text-zinc-500">Транспорт</label>
-                    <select
-                      value={newMcpTransport}
-                      onChange={(e) =>
-                        setNewMcpTransport(e.target.value as 'stdio' | 'sse' | 'http')
-                      }
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white text-xs font-mono"
-                    >
-                      <option value="http">http</option>
-                      <option value="sse">sse</option>
-                      <option value="stdio">stdio</option>
-                    </select>
-                  </div>
-                  <div className="space-y-1">
-                    <label className="text-[11px] text-zinc-500">Endpoint / команда</label>
-                    <input
-                      value={newMcpEndpoint}
-                      onChange={(e) => setNewMcpEndpoint(e.target.value)}
-                      placeholder="http://127.0.0.1:8120/mcp"
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white text-xs font-mono"
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    className="px-3 py-1.5 rounded-lg bg-zinc-900 text-white text-xs font-medium cursor-pointer"
-                  >
-                    Сохранить
-                  </button>
-                </form>
-              )}
-
               {/* Search & Category Filter */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="relative flex-1 max-w-sm">
@@ -341,6 +277,13 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
           )}
         </div>
       </div>
+
+      {showAddMcpModal && (
+        <AddMcpModal
+          onClose={() => setShowAddMcpModal(false)}
+          onAdd={onAddMcp}
+        />
+      )}
     </main>
   );
 };

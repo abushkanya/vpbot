@@ -172,12 +172,13 @@ export interface McpServer {
   id: string;
   name: string;
   description: string;
-  category: 'Google' | 'DevOps' | 'Медиа' | 'GPU' | 'Мессенджеры';
+  category: 'Google' | 'DevOps' | 'Медиа' | 'GPU' | 'Мессенджеры' | 'Продуктивность';
   transport: 'stdio' | 'sse' | 'http';
+  authType?: 'oauth' | 'headers' | 'env' | 'none';
   endpoint: string;
   enabled: boolean;
   toolsCount: number;
-  status: 'connected' | 'disconnected';
+  status: 'connected' | 'disconnected' | 'needs_auth';
 }
 
 export interface TriggerRule {
