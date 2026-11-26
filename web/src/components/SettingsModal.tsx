@@ -1,58 +1,85 @@
 import React, { useState } from 'react';
-import { X } from 'lucide-react';
-import type {
-  FormulaCopyMode,
-  McpServer,
-  ProviderConfig,
-  ServerNode,
-  TriggerRule,
-} from '../types';
+import { Pencil, Plus, Trash2, X } from 'lucide-react';
+import type { FormulaCopyMode, ProviderConfig, ServerNode } from '../types';
+import { UsagePanel } from './UsagePanel';
 
-type SettingsTab = 'providers' | 'servers' | 'mcp' | 'triggers';
+type SettingsTab = 'general' | 'providers' | 'servers' | 'usage';
 
 interface SettingsModalProps {
   servers: ServerNode[];
-  mcps: McpServer[];
-  triggers: TriggerRule[];
   providers: ProviderConfig[];
+  enabledModels: string[];
   formulaCopyMode: FormulaCopyMode;
+  guardModel: string;
+  reviewerModel: string;
+  summarizerModel: string;
   onChangeFormulaCopyMode: (mode: FormulaCopyMode) => void;
-  onClose: () => void;
-  onToggleMcp: (id: string) => void;
-  onToggleTrigger: (id: string) => void;
-  onRunTriggerNow: (trigger: TriggerRule) => void;
+  onChangeGuardModel: (m: string) => void;
+  onChangeReviewerModel: (m: string) => void;
+  onChangeSummarizerModel: (m: string) => void;
+  onAddProvider: (name: string, baseUrl: string, apiKey: string) => void;
+  onToggleProviderModel: (providerId: string, modelId: string) => void;
+  onAddProviderModel: (providerId: string, modelId: string) => void;
+  onRemoveProviderModel: (providerId: string, modelId: string) => void;
   onAddServer: (srv: Omit<ServerNode, 'id' | 'status' | 'cpu' | 'ram' | 'disk'>) => void;
+  onClose: () => void;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   servers,
-  mcps,
-  triggers,
   providers,
+  enabledModels,
   formulaCopyMode,
+  guardModel,
+  reviewerModel,
+  summarizerModel,
   onChangeFormulaCopyMode,
-  onClose,
-  onToggleMcp,
-  onToggleTrigger,
-  onRunTriggerNow,
+  onChangeGuardModel,
+  onChangeReviewerModel,
+  onChangeSummarizerModel,
+  onAddProvider,
+  onToggleProviderModel,
+  onAddProviderModel,
+  onRemoveProviderModel,
   onAddServer,
+  onClose,
 }) => {
   const [tab, setTab] = useState<SettingsTab>('providers');
+
+  // Add OpenAI-compatible provider state
+  const [showAddProv, setShowAddProv] = useState(false);
+  const [provName, setProvName] = useState('');
+  const [provUrl, setProvUrl] = useState('');
+  const [provKey, setProvKey] = useState('');
+
+  // Edit models per provider
+  const [editingProvId, setEditingProvId] = useState<string | null>(null);
+  const [newModelInput, setNewModelInput] = useState('');
+
+  // Servers & General
   const [srvName, setSrvName] = useState('');
   const [srvHost, setSrvHost] = useState('');
   const [srvUser, setSrvUser] = useState('root');
-  const [verifierModel, setVerifierModel] = useState('mimo-v2-flash');
-  const [reviewerModel, setReviewerModel] = useState('anthropic/claude-3.7-sonnet');
   const [whisperEndpoint, setWhisperEndpoint] = useState(
     'https://api.groq.com/openai/v1/audio/transcriptions'
   );
 
   const nav: { id: SettingsTab; label: string }[] = [
-    { id: 'providers', label: 'Модели и API' },
+    { id: 'general', label: 'Общее' },
+    { id: 'providers', label: 'Провайдеры' },
     { id: 'servers', label: 'Серверы (SSH)' },
-    { id: 'mcp', label: 'MCP' },
-    { id: 'triggers', label: 'Триггеры' },
+    { id: 'usage', label: 'Расходы' },
   ];
+
+  const handleCreateProvider = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!provName.trim() || !provUrl.trim()) return;
+    onAddProvider(provName.trim(), provUrl.trim(), provKey.trim());
+    setProvName('');
+    setProvUrl('');
+    setProvKey('');
+    setShowAddProv(false);
+  };
 
   const handleAddServer = (e: React.FormEvent) => {
     e.preventDefault();
@@ -74,10 +101,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-3xl h-[540px] rounded-2xl bg-white border border-zinc-200 shadow-2xl flex overflow-hidden"
+        className="w-full max-w-4xl h-[620px] max-h-[90vh] rounded-2xl bg-white border border-zinc-200 shadow-2xl flex overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Left Vertical Nav (Grok Bot / macOS style) */}
+        {/* Left Vertical Nav */}
         <div className="w-44 bg-[#FBFBFB] border-r border-zinc-200/70 p-3 flex flex-col justify-between shrink-0">
           <div className="space-y-0.5">
             <div className="px-2.5 py-2 text-xs font-semibold text-zinc-900">
@@ -98,7 +125,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             ))}
           </div>
           <div className="px-2.5 text-[11px] text-zinc-400 font-mono">
-            VPS 4/16 · PG16
+            vpbot · PG16
           </div>
         </div>
 
@@ -117,67 +144,267 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
 
           <div className="flex-1 overflow-y-auto p-5 space-y-5 text-xs">
-            {tab === 'providers' && (
-              <>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="space-y-1">
-                    <label className="text-zinc-500">Guard-верификатор команд</label>
-                    <input
-                      value={verifierModel}
-                      onChange={(e) => setVerifierModel(e.target.value)}
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-200 font-mono"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="text-zinc-500">Ревьюер задач (Judge)</label>
-                    <input
-                      value={reviewerModel}
-                      onChange={(e) => setReviewerModel(e.target.value)}
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-200 font-mono"
-                    />
-                  </div>
+            {/* GENERAL */}
+            {tab === 'general' && (
+              <div className="space-y-5 max-w-lg">
+                <div className="space-y-1.5">
+                  <label className="font-medium text-zinc-900 block">
+                    Копирование формул по клику
+                  </label>
+                  <p className="text-[11px] text-zinc-500">
+                    Формат, в котором формула улетает в буфер обмена при клике в чате.
+                  </p>
+                  <select
+                    value={formulaCopyMode}
+                    onChange={(e) =>
+                      onChangeFormulaCopyMode(e.target.value as FormulaCopyMode)
+                    }
+                    className="w-full px-3 py-2 rounded-lg border border-zinc-200 bg-white text-zinc-800 cursor-pointer focus:outline-none focus:border-zinc-400"
+                  >
+                    <option value="dual">Умное: LaTeX + Word (MathML одновременно)</option>
+                    <option value="latex-delimited">LaTeX с $ / $$</option>
+                    <option value="latex-raw">Чистый LaTeX (без $)</option>
+                    <option value="mathml">Только MathML (Word)</option>
+                  </select>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5 pt-3 border-t border-zinc-200/70">
+                  <label className="font-medium text-zinc-900 block">
+                    Голосовой ввод (Whisper ASR)
+                  </label>
+                  <p className="text-[11px] text-zinc-500">
+                    OpenAI-compatible эндпоинт для расшифровки голосовых команд.
+                  </p>
+                  <input
+                    value={whisperEndpoint}
+                    onChange={(e) => setWhisperEndpoint(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-zinc-200 font-mono focus:outline-none focus:border-zinc-400"
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* PROVIDERS & MODELS */}
+            {tab === 'providers' && (
+              <div className="space-y-5">
+                {/* System Role Model Selectors */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pb-4 border-b border-zinc-200/70">
                   <div className="space-y-1">
-                    <label className="text-zinc-500">Whisper ASR endpoint</label>
-                    <input
-                      value={whisperEndpoint}
-                      onChange={(e) => setWhisperEndpoint(e.target.value)}
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-200 font-mono"
-                    />
+                    <label className="text-zinc-500 block">Верификатор (Guard)</label>
+                    <select
+                      value={guardModel}
+                      onChange={(e) => onChangeGuardModel(e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white font-mono text-[11.5px] cursor-pointer"
+                    >
+                      {enabledModels.map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                   <div className="space-y-1">
-                    <label className="text-zinc-500">Копирование формул по клику</label>
+                    <label className="text-zinc-500 block">Ревьюер задач (Judge)</label>
                     <select
-                      value={formulaCopyMode}
-                      onChange={(e) =>
-                        onChangeFormulaCopyMode(e.target.value as FormulaCopyMode)
-                      }
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white text-zinc-800 cursor-pointer"
+                      value={reviewerModel}
+                      onChange={(e) => onChangeReviewerModel(e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white font-mono text-[11.5px] cursor-pointer"
                     >
-                      <option value="dual">Умное (LaTeX + Word MathML)</option>
-                      <option value="latex-delimited">LaTeX с $ / $$</option>
-                      <option value="latex-raw">Чистый LaTeX (без $)</option>
-                      <option value="mathml">Только MathML (Word)</option>
+                      {enabledModels.map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-zinc-500 block">Статусы в сайдбаре</label>
+                    <select
+                      value={summarizerModel}
+                      onChange={(e) => onChangeSummarizerModel(e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white font-mono text-[11.5px] cursor-pointer"
+                    >
+                      {enabledModels.map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
                     </select>
                   </div>
                 </div>
 
-                <div className="divide-y divide-zinc-200/70 border-t border-zinc-200/70">
-                  {providers.map((p) => (
-                    <div key={p.id} className="py-3 space-y-1">
-                      <div className="flex items-center justify-between">
-                        <span className="font-medium text-zinc-900">{p.name}</span>
-                        <span className="font-mono text-zinc-400">{p.apiKeyMasked}</span>
-                      </div>
-                      <div className="font-mono text-[11px] text-zinc-400">{p.baseUrl}</div>
+                {/* Add OpenAI-compatible Provider */}
+                <div className="flex items-center justify-between">
+                  <div>
+                    <div className="font-medium text-zinc-900">
+                      OpenAI-compatible провайдеры
                     </div>
-                  ))}
+                    <div className="text-[11px] text-zinc-400">
+                      Галочка напротив модели управляет её видимостью во всём интерфейсе.
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => setShowAddProv((v) => !v)}
+                    className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white font-medium flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Добавить
+                  </button>
                 </div>
-              </>
+
+                {showAddProv && (
+                  <form
+                    onSubmit={handleCreateProvider}
+                    className="p-3.5 rounded-xl border border-zinc-200 bg-[#FAFAFA] space-y-2.5"
+                  >
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <input
+                        value={provName}
+                        onChange={(e) => setProvName(e.target.value)}
+                        placeholder="Название (напр. Local vLLM)"
+                        className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white"
+                      />
+                      <input
+                        value={provUrl}
+                        onChange={(e) => setProvUrl(e.target.value)}
+                        placeholder="https://api.example.com/v1"
+                        className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white font-mono"
+                      />
+                      <input
+                        type="password"
+                        value={provKey}
+                        onChange={(e) => setProvKey(e.target.value)}
+                        placeholder="API Key (sk-...)"
+                        className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white font-mono"
+                      />
+                    </div>
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowAddProv(false)}
+                        className="px-2.5 py-1 rounded-lg text-zinc-500 hover:bg-zinc-200/60 cursor-pointer"
+                      >
+                        Отмена
+                      </button>
+                      <button
+                        type="submit"
+                        className="px-3 py-1 rounded-lg bg-zinc-900 text-white font-medium cursor-pointer"
+                      >
+                        Добавить и загрузить модели
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {/* Provider List */}
+                <div className="space-y-3">
+                  {providers.map((p) => {
+                    const isEditing = editingProvId === p.id;
+                    return (
+                      <div
+                        key={p.id}
+                        className="p-3.5 rounded-xl border border-zinc-200/80 bg-white space-y-2.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="font-medium text-zinc-900 flex items-center gap-2">
+                              <span>{p.name}</span>
+                              <span className="font-mono text-[10.5px] text-zinc-400 font-normal">
+                                {p.apiKeyMasked}
+                              </span>
+                            </div>
+                            <div className="font-mono text-[11px] text-zinc-400 truncate">
+                              {p.baseUrl}
+                            </div>
+                          </div>
+                          <button
+                            onClick={() => {
+                              setEditingProvId(isEditing ? null : p.id);
+                              setNewModelInput('');
+                            }}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] flex items-center gap-1 transition-colors cursor-pointer ${
+                              isEditing
+                                ? 'bg-zinc-900 text-white'
+                                : 'text-zinc-600 hover:bg-zinc-100'
+                            }`}
+                          >
+                            <Pencil className="w-3 h-3" />
+                            <span>{isEditing ? 'Готово' : 'Редактировать'}</span>
+                          </button>
+                        </div>
+
+                        {/* Models checklist */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1">
+                          {p.models.map((m) => (
+                            <div
+                              key={m.id}
+                              className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-[#FAFAFA] border border-zinc-200/60"
+                            >
+                              <label className="flex items-center gap-2 min-w-0 cursor-pointer flex-1">
+                                <input
+                                  type="checkbox"
+                                  checked={m.enabled}
+                                  onChange={() => onToggleProviderModel(p.id, m.id)}
+                                  className="accent-zinc-900 w-3.5 h-3.5 cursor-pointer shrink-0"
+                                />
+                                <span
+                                  className={`font-mono text-[11.5px] truncate ${
+                                    m.enabled
+                                      ? 'text-zinc-900'
+                                      : 'text-zinc-400 line-through'
+                                  }`}
+                                >
+                                  {m.id}
+                                </span>
+                              </label>
+                              {isEditing && (
+                                <button
+                                  onClick={() => onRemoveProviderModel(p.id, m.id)}
+                                  title="Удалить модель"
+                                  className="p-0.5 text-zinc-400 hover:text-red-600 cursor-pointer ml-1"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+
+                        {isEditing && (
+                          <div className="flex gap-2 pt-1">
+                            <input
+                              value={newModelInput}
+                              onChange={(e) => setNewModelInput(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' && newModelInput.trim()) {
+                                  e.preventDefault();
+                                  onAddProviderModel(p.id, newModelInput.trim());
+                                  setNewModelInput('');
+                                }
+                              }}
+                              placeholder="Добавить model id вручную (например: qwen2.5-72b)"
+                              className="flex-1 px-2.5 py-1.5 rounded-lg border border-zinc-200 font-mono text-[11.5px]"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (!newModelInput.trim()) return;
+                                onAddProviderModel(p.id, newModelInput.trim());
+                                setNewModelInput('');
+                              }}
+                              className="px-3 py-1.5 rounded-lg bg-zinc-900 text-white text-[11.5px] font-medium cursor-pointer"
+                            >
+                              Добавить
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
             )}
 
+            {/* SERVERS */}
             {tab === 'servers' && (
               <>
                 <form onSubmit={handleAddServer} className="flex gap-2">
@@ -227,64 +454,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </>
             )}
 
-            {tab === 'mcp' && (
-              <div className="divide-y divide-zinc-200/70">
-                {mcps.map((mcp) => (
-                  <div key={mcp.id} className="py-3 flex items-center justify-between gap-4">
-                    <div className="min-w-0">
-                      <div className="font-mono font-medium text-zinc-900">
-                        {mcp.name}{' '}
-                        <span className="text-zinc-400 font-normal">({mcp.transport})</span>
-                      </div>
-                      <div className="text-zinc-500 mt-0.5">{mcp.description}</div>
-                    </div>
-                    <input
-                      type="checkbox"
-                      checked={mcp.enabled}
-                      onChange={() => onToggleMcp(mcp.id)}
-                      className="accent-zinc-900 w-4 h-4 cursor-pointer shrink-0"
-                    />
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {tab === 'triggers' && (
-              <div className="divide-y divide-zinc-200/70">
-                {triggers.map((trg) => (
-                  <div key={trg.id} className="py-3 flex items-center justify-between gap-4">
-                    <div className="min-w-0">
-                      <div className="font-medium text-zinc-900">
-                        {trg.name}{' '}
-                        <span className="font-mono text-[11px] text-zinc-400">
-                          {trg.schedule}
-                        </span>
-                      </div>
-                      <div className="text-zinc-500 mt-0.5 truncate">
-                        → {trg.botName}: {trg.prompt}
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-3 shrink-0">
-                      <button
-                        onClick={() => {
-                          onRunTriggerNow(trg);
-                          onClose();
-                        }}
-                        className="text-zinc-600 hover:text-zinc-900 underline underline-offset-2 cursor-pointer"
-                      >
-                        Запустить
-                      </button>
-                      <input
-                        type="checkbox"
-                        checked={trg.enabled}
-                        onChange={() => onToggleTrigger(trg.id)}
-                        className="accent-zinc-900 w-4 h-4 cursor-pointer"
-                      />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
+            {/* USAGE */}
+            {tab === 'usage' && <UsagePanel />}
           </div>
         </div>
       </div>

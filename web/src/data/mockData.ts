@@ -1,7 +1,9 @@
 import type {
   BotEntity,
+  DailyUsage,
   McpServer,
   ProviderConfig,
+  PublishedApp,
   ServerNode,
   TriggerRule,
 } from '../types';
@@ -63,6 +65,7 @@ export const INITIAL_MCPS: McpServer[] = [
     id: 'mcp-gmail',
     name: 'gmail-mcp',
     description: 'Чтение входящих, черновики, фильтры и триггеры по почте',
+    category: 'Google',
     transport: 'sse',
     endpoint: 'http://127.0.0.1:8101/sse',
     enabled: true,
@@ -73,6 +76,7 @@ export const INITIAL_MCPS: McpServer[] = [
     id: 'mcp-gdrive',
     name: 'google-drive-mcp',
     description: 'Загрузка файлов, шаринг ссылок и поиск по дискам',
+    category: 'Google',
     transport: 'stdio',
     endpoint: 'uvx mcp-google-drive --creds ~/.vpbot/gdrive.json',
     enabled: true,
@@ -83,6 +87,7 @@ export const INITIAL_MCPS: McpServer[] = [
     id: 'mcp-tiktok',
     name: 'tiktok-trends-mcp',
     description: 'Сбор трендов, хэштегов и аналитики без браузерного парсинга',
+    category: 'Медиа',
     transport: 'http',
     endpoint: 'http://127.0.0.1:8104/mcp',
     enabled: true,
@@ -93,6 +98,7 @@ export const INITIAL_MCPS: McpServer[] = [
     id: 'mcp-runpod',
     name: 'runpod-gpu-mcp',
     description: 'Аренда GPU-подов, мониторинг биллинга, старт/стоп инстансов',
+    category: 'GPU',
     transport: 'stdio',
     endpoint: 'npx -y @vpbot/runpod-mcp',
     enabled: true,
@@ -103,6 +109,7 @@ export const INITIAL_MCPS: McpServer[] = [
     id: 'mcp-telegram',
     name: 'telegram-notify-mcp',
     description: 'Отправка файлов, алертов и кратких сводок в личку Telegram',
+    category: 'Мессенджеры',
     transport: 'stdio',
     endpoint: 'python -m vpbot_mcp.telegram',
     enabled: true,
@@ -113,11 +120,62 @@ export const INITIAL_MCPS: McpServer[] = [
     id: 'mcp-gmaps',
     name: 'google-maps-mcp',
     description: 'Поиск мест, маршруты, сохранённые списки и метки',
+    category: 'Google',
     transport: 'http',
     endpoint: 'http://127.0.0.1:8109/mcp',
     enabled: false,
     toolsCount: 7,
     status: 'disconnected',
+  },
+  {
+    id: 'mcp-nginx',
+    name: 'nginx-certbot-mcp',
+    description: 'Генерация виртуальных хостов, SSL-сертификатов и reload Nginx',
+    category: 'DevOps',
+    transport: 'stdio',
+    endpoint: 'python -m vpbot_mcp.nginx',
+    enabled: true,
+    toolsCount: 7,
+    status: 'connected',
+  },
+];
+
+export const INITIAL_APPS: PublishedApp[] = [
+  {
+    id: 'app-files',
+    name: 'Файловая раздача',
+    domain: 'files.vpbot.dev',
+    port: 8081,
+    serverName: 'vpbot-host',
+    type: 'files',
+    ssl: true,
+    status: 'running',
+    createdBy: 'Батя',
+    updatedAt: 'Сегодня, 22:42',
+  },
+  {
+    id: 'app-guard',
+    name: 'Shell Guard Eval UI',
+    domain: 'guard.vpbot.dev',
+    port: 8084,
+    serverName: 'vpbot-host',
+    type: 'dashboard',
+    ssl: true,
+    status: 'running',
+    createdBy: 'разрабатываем говно',
+    updatedAt: 'Вчера, 23:10',
+  },
+  {
+    id: 'app-cv',
+    name: 'Трекер вакансий HH',
+    domain: 'jobs.vpbot.dev',
+    port: 8090,
+    serverName: 'prod-eu-1',
+    type: 'web',
+    ssl: true,
+    status: 'stopped',
+    createdBy: 'Ресерчер & HH',
+    updatedAt: '3 дня назад',
   },
 ];
 
@@ -174,29 +232,42 @@ export const INITIAL_TRIGGERS: TriggerRule[] = [
 
 export const INITIAL_PROVIDERS: ProviderConfig[] = [
   {
-    id: 'prov-openrouter',
-    name: 'OpenRouter',
-    baseUrl: 'https://openrouter.ai/api/v1',
-    apiKeyMasked: 'sk-or-v1-••••••••••9f2a',
-    models: ['anthropic/claude-3.7-sonnet', 'deepseek/deepseek-chat-v3', 'google/gemini-2.5-pro', 'openai/gpt-4o-mini'],
-    active: true,
-    latencyMs: 310,
-  },
-  {
     id: 'prov-mimo',
     name: 'MiMo OpenAI API',
     baseUrl: 'https://api.mimo.ai/v1',
     apiKeyMasked: 'mimo-••••••••••4c81',
-    models: ['mimo-v2-pro', 'mimo-v2-flash'],
+    models: [
+      { id: 'mimo-v2-pro', enabled: true },
+      { id: 'mimo-v2-flash', enabled: true },
+    ],
     active: true,
     latencyMs: 245,
+  },
+  {
+    id: 'prov-openrouter',
+    name: 'OpenRouter',
+    baseUrl: 'https://openrouter.ai/api/v1',
+    apiKeyMasked: 'sk-or-v1-••••••••••9f2a',
+    models: [
+      { id: 'anthropic/claude-3.7-sonnet', enabled: true },
+      { id: 'google/gemini-2.5-pro', enabled: true },
+      { id: 'deepseek/deepseek-chat-v3', enabled: false },
+      { id: 'openai/gpt-4o-mini', enabled: false },
+    ],
+    active: true,
+    latencyMs: 310,
   },
   {
     id: 'prov-deepseek',
     name: 'DeepSeek Direct',
     baseUrl: 'https://api.deepseek.com/v1',
     apiKeyMasked: 'sk-ds-••••••••••7e10',
-    models: ['deepseek-chat', 'deepseek-reasoner'],
+    models: [
+      { id: 'deepseek-chat', enabled: true },
+      { id: 'deepseek-reasoner', enabled: true },
+      { id: 'deepseek-coder', enabled: false },
+      { id: 'deepseek-v2.5', enabled: false },
+    ],
     active: true,
     latencyMs: 420,
   },
@@ -205,10 +276,73 @@ export const INITIAL_PROVIDERS: ProviderConfig[] = [
     name: 'Zhipu GLM',
     baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
     apiKeyMasked: 'glm-••••••••••11a9',
-    models: ['glm-4-plus', 'glm-4v-plus', 'glm-4-flash'],
+    models: [
+      { id: 'glm-4-plus', enabled: true },
+      { id: 'glm-4v-plus', enabled: false },
+      { id: 'glm-4-flash', enabled: false },
+    ],
     active: true,
     latencyMs: 510,
   },
+];
+
+// Deterministic 140-day (20 weeks) realistic token usage history for heatmap
+export function generateUsageHistory(): DailyUsage[] {
+  const days = 140;
+  const end = new Date(2026, 10, 26); // 26 Nov 2026
+  const months = ['янв', 'фев', 'мар', 'апр', 'май', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
+  const result: DailyUsage[] = [];
+
+  for (let i = days - 1; i >= 0; i--) {
+    const d = new Date(end);
+    d.setDate(end.getDate() - i);
+    const seed = (i * 2654435761) >>> 0;
+    const wave = (seed % 100) / 100;
+    const isQuiet = wave < 0.14;
+    const isHeavy = wave > 0.84;
+
+    const inputTokens = isQuiet
+      ? 18_000 + (seed % 30_000)
+      : isHeavy
+      ? 420_000 + (seed % 380_000)
+      : 95_000 + (seed % 210_000);
+    const cacheRatio = 0.45 + ((seed >> 4) % 35) / 100;
+    const cachedTokens = Math.round(inputTokens * cacheRatio);
+    const outputTokens = Math.round(inputTokens * (0.12 + ((seed >> 8) % 10) / 100));
+    const costUsd = Number(
+      (((inputTokens - cachedTokens) * 0.55 + cachedTokens * 0.08 + outputTokens * 1.8) / 1_000_000).toFixed(2)
+    );
+
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+
+    result.push({
+      date: `${yyyy}-${mm}-${dd}`,
+      label: `${d.getDate()} ${months[d.getMonth()]}`,
+      inputTokens,
+      cachedTokens,
+      outputTokens,
+      costUsd,
+    });
+  }
+  return result;
+}
+
+export const TOP_MODELS_USAGE = [
+  { model: 'mimo-v2-pro', share: 48, tokens: 16_420_000, cost: 8.9 },
+  { model: 'deepseek-chat', share: 24, tokens: 8_210_000, cost: 2.4 },
+  { model: 'anthropic/claude-3.7-sonnet', share: 13, tokens: 4_450_000, cost: 14.2 },
+  { model: 'mimo-v2-flash', share: 9, tokens: 3_080_000, cost: 0.45 },
+  { model: 'glm-4-plus', share: 6, tokens: 2_050_000, cost: 1.15 },
+];
+
+export const AGENT_USAGE_BREAKDOWN = [
+  { name: 'Батя', kind: 'bot', share: 42, tokens: 14_360_000, cost: 11.4 },
+  { name: 'разрабатываем говно', kind: 'group', share: 26, tokens: 8_890_000, cost: 9.8 },
+  { name: 'DevOps Страж', kind: 'bot', share: 14, tokens: 4_790_000, cost: 2.1 },
+  { name: 'Ресерчер & HH', kind: 'bot', share: 10, tokens: 3_420_000, cost: 2.6 },
+  { name: 'Фоновые задачи (крон · guard · саммари)', kind: 'bg', share: 8, tokens: 2_750_000, cost: 1.2 },
 ];
 
 export const INITIAL_BOTS: BotEntity[] = [

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Menu, X } from 'lucide-react';
 import {
+  INITIAL_APPS,
   INITIAL_BOTS,
   INITIAL_MCPS,
   INITIAL_PROVIDERS,
@@ -12,6 +13,10 @@ import type {
   BrowserSession,
   FormulaCopyMode,
   InspectorTab,
+  McpServer,
+  NavSection,
+  ProviderConfig,
+  PublishedApp,
   ServerNode,
   TriggerRule,
 } from './types';
@@ -20,6 +25,7 @@ import { ChatPane } from './components/ChatPane';
 import { InspectorPane } from './components/InspectorPane';
 import { SettingsModal } from './components/SettingsModal';
 import { NewBotModal } from './components/NewBotModal';
+import { WorkspacePages } from './components/WorkspacePages';
 
 const nowTime = () =>
   new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
@@ -27,19 +33,25 @@ const nowTime = () =>
 export function App() {
   const [bots, setBots] = useState<BotEntity[]>(INITIAL_BOTS);
   const [servers, setServers] = useState(INITIAL_SERVERS);
-  const [mcps, setMcps] = useState(INITIAL_MCPS);
+  const [mcps, setMcps] = useState<McpServer[]>(INITIAL_MCPS);
   const [triggers, setTriggers] = useState(INITIAL_TRIGGERS);
-  const [providers] = useState(INITIAL_PROVIDERS);
+  const [apps, setApps] = useState<PublishedApp[]>(INITIAL_APPS);
+  const [providers, setProviders] = useState<ProviderConfig[]>(INITIAL_PROVIDERS);
 
   const [activeBotId, setActiveBotId] = useState<string>('bot-batya');
+  const [activeSection, setActiveSection] = useState<NavSection>('chat');
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('live');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [showNewBotModal, setShowNewBotModal] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [formulaCopyMode, setFormulaCopyMode] = useState<FormulaCopyMode>('dual');
+  const [guardModel, setGuardModel] = useState('mimo-v2-flash');
+  const [reviewerModel, setReviewerModel] = useState('anthropic/claude-3.7-sonnet');
+  const [summarizerModel, setSummarizerModel] = useState('mimo-v2-flash');
+  const [logoutToast, setLogoutToast] = useState(false);
 
-  // Ctrl+, or Cmd+, opens settings (like Grok Bot)
+  // Ctrl+, or Cmd+, opens settings
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === ',') {
@@ -51,10 +63,13 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  const availableModels = useMemo(
-    () => providers.flatMap((p) => p.models),
-    [providers]
-  );
+  // Only enabled models appear across the entire UI
+  const enabledModels = useMemo(() => {
+    const list = providers.flatMap((p) =>
+      p.models.filter((m) => m.enabled).map((m) => m.id)
+    );
+    return list.length > 0 ? list : ['mimo-v2-pro'];
+  }, [providers]);
 
   const activeBot = bots.find((b) => b.id === activeBotId) ?? bots[0];
 
@@ -189,7 +204,7 @@ export function App() {
               timestamp: nowTime(),
               content:
                 b.id === 'bot-batya'
-                  ? 'Готово — nginx -t прошёл, сервис перезагружен. files.vpbot.dev отвечает 200 OK.'
+                  ? 'Готово — `nginx -t` прошёл, сервис перезагружен. `files.vpbot.dev` отвечает 200 OK.'
                   : 'Под RTX 4090 поднят, обучение стартовало. Напишу, как веса соберутся.',
             },
           ],
@@ -286,6 +301,7 @@ export function App() {
 
   const handleRunTriggerNow = (trg: TriggerRule) => {
     setActiveBotId(trg.botId);
+    setActiveSection('chat');
     setBots((prev) =>
       prev.map((b) =>
         b.id === trg.botId
@@ -323,6 +339,66 @@ export function App() {
     ]);
   };
 
+  const handleAddProvider = (name: string, baseUrl: string, apiKey: string) => {
+    const masked = apiKey
+      ? `${apiKey.slice(0, 4)}••••••••${apiKey.slice(-4)}`
+      : 'no-key';
+    setProviders((prev) => [
+      ...prev,
+      {
+        id: `prov-${Date.now()}`,
+        name,
+        baseUrl,
+        apiKeyMasked: masked,
+        models: [
+          { id: `${name.toLowerCase().replace(/\s+/g, '-')}-default`, enabled: true },
+        ],
+        active: true,
+        latencyMs: 280,
+      },
+    ]);
+  };
+
+  const handleToggleProviderModel = (providerId: string, modelId: string) => {
+    setProviders((prev) =>
+      prev.map((p) =>
+        p.id === providerId
+          ? {
+              ...p,
+              models: p.models.map((m) =>
+                m.id === modelId ? { ...m, enabled: !m.enabled } : m
+              ),
+            }
+          : p
+      )
+    );
+  };
+
+  const handleAddProviderModel = (providerId: string, modelId: string) => {
+    setProviders((prev) =>
+      prev.map((p) =>
+        p.id === providerId && !p.models.some((m) => m.id === modelId)
+          ? { ...p, models: [...p.models, { id: modelId, enabled: true }] }
+          : p
+      )
+    );
+  };
+
+  const handleRemoveProviderModel = (providerId: string, modelId: string) => {
+    setProviders((prev) =>
+      prev.map((p) =>
+        p.id === providerId
+          ? { ...p, models: p.models.filter((m) => m.id !== modelId) }
+          : p
+      )
+    );
+  };
+
+  const handleLogout = () => {
+    setLogoutToast(true);
+    setTimeout(() => setLogoutToast(false), 2000);
+  };
+
   return (
     <div className="h-dvh w-screen overflow-hidden bg-white flex flex-col">
       {/* Mobile Header */}
@@ -333,7 +409,9 @@ export function App() {
         >
           {mobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
         </button>
-        <span className="font-medium text-sm text-zinc-900">{activeBot.name}</span>
+        <span className="font-medium text-sm text-zinc-900">
+          {activeSection === 'chat' ? activeBot.name : activeSection}
+        </span>
         <div className="w-8" />
       </div>
 
@@ -346,8 +424,13 @@ export function App() {
               <Sidebar
                 bots={bots}
                 activeBotId={activeBotId}
+                activeSection={activeSection}
                 onSelectBot={(id) => {
                   setActiveBotId(id);
+                  setMobileMenuOpen(false);
+                }}
+                onSelectSection={(sec) => {
+                  setActiveSection(sec);
                   setMobileMenuOpen(false);
                 }}
                 onOpenNewBot={() => {
@@ -357,6 +440,10 @@ export function App() {
                 onOpenSettings={() => {
                   setMobileMenuOpen(false);
                   setShowSettingsModal(true);
+                }}
+                onLogout={() => {
+                  setMobileMenuOpen(false);
+                  handleLogout();
                 }}
               />
             </div>
@@ -372,47 +459,102 @@ export function App() {
           <Sidebar
             bots={bots}
             activeBotId={activeBotId}
+            activeSection={activeSection}
             onSelectBot={setActiveBotId}
+            onSelectSection={setActiveSection}
             onOpenNewBot={() => setShowNewBotModal(true)}
             onOpenSettings={() => setShowSettingsModal(true)}
+            onLogout={handleLogout}
           />
         </div>
 
-        {/* Center Chat Column (6 / 12 or 10 / 12) */}
-        <div
-          className={`min-h-0 overflow-hidden ${
-            inspectorOpen ? 'lg:col-span-6' : 'lg:col-span-10'
-          }`}
-        >
-          <ChatPane
-            bot={activeBot}
-            availableModels={availableModels}
-            inspectorOpen={inspectorOpen}
-            formulaCopyMode={formulaCopyMode}
-            onToggleInspector={() => setInspectorOpen((v) => !v)}
-            onChangeModel={handleChangeModel}
-            onSendMessage={handleSendMessage}
-            onApproveAction={handleApproveAction}
-            onRejectAction={handleRejectAction}
-            onOpenBrowserInspector={() => {
-              setInspectorOpen(true);
-              setInspectorTab('live');
-            }}
-          />
-        </div>
+        {/* Center + Right Columns */}
+        {activeSection === 'chat' ? (
+          <>
+            <div
+              className={`min-h-0 overflow-hidden ${
+                inspectorOpen ? 'lg:col-span-6' : 'lg:col-span-10'
+              }`}
+            >
+              <ChatPane
+                bot={activeBot}
+                availableModels={enabledModels}
+                inspectorOpen={inspectorOpen}
+                formulaCopyMode={formulaCopyMode}
+                onToggleInspector={() => setInspectorOpen((v) => !v)}
+                onChangeModel={handleChangeModel}
+                onSendMessage={handleSendMessage}
+                onApproveAction={handleApproveAction}
+                onRejectAction={handleRejectAction}
+                onOpenBrowserInspector={() => {
+                  setInspectorOpen(true);
+                  setInspectorTab('live');
+                }}
+              />
+            </div>
 
-        {/* Right Computer / Inspector Column (4 / 12) */}
-        {inspectorOpen && (
-          <div className="hidden lg:block lg:col-span-4 min-h-0 overflow-hidden">
-            <InspectorPane
-              bot={activeBot}
-              activeTab={inspectorTab}
-              allMcps={mcps}
-              allServers={servers}
-              onChangeTab={setInspectorTab}
-              onChangeBrowserEngine={handleChangeBrowserEngine}
-              onSaveMemoryFile={handleSaveMemoryFile}
-              onToggleBotMcp={handleToggleBotMcp}
+            {inspectorOpen && (
+              <div className="hidden lg:block lg:col-span-4 min-h-0 overflow-hidden">
+                <InspectorPane
+                  bot={activeBot}
+                  activeTab={inspectorTab}
+                  allMcps={mcps}
+                  allServers={servers}
+                  onChangeTab={setInspectorTab}
+                  onChangeBrowserEngine={handleChangeBrowserEngine}
+                  onSaveMemoryFile={handleSaveMemoryFile}
+                  onToggleBotMcp={handleToggleBotMcp}
+                />
+              </div>
+            )}
+          </>
+        ) : (
+          <div className="lg:col-span-10 min-h-0 overflow-hidden">
+            <WorkspacePages
+              section={activeSection}
+              triggers={triggers}
+              apps={apps}
+              mcps={mcps}
+              onBackToChat={() => setActiveSection('chat')}
+              onToggleTrigger={(id) =>
+                setTriggers((prev) =>
+                  prev.map((t) => (t.id === id ? { ...t, enabled: !t.enabled } : t))
+                )
+              }
+              onRunTriggerNow={handleRunTriggerNow}
+              onToggleAppStatus={(id) =>
+                setApps((prev) =>
+                  prev.map((a) =>
+                    a.id === id
+                      ? { ...a, status: a.status === 'running' ? 'stopped' : 'running' }
+                      : a
+                  )
+                )
+              }
+              onToggleMcp={(id) =>
+                setMcps((prev) =>
+                  prev.map((m) =>
+                    m.id === id
+                      ? {
+                          ...m,
+                          enabled: !m.enabled,
+                          status: !m.enabled ? 'connected' : 'disconnected',
+                        }
+                      : m
+                  )
+                )
+              }
+              onAddMcp={(mcp) =>
+                setMcps((prev) => [
+                  {
+                    ...mcp,
+                    id: `mcp-${Date.now()}`,
+                    toolsCount: 4,
+                    status: 'connected',
+                  },
+                  ...prev,
+                ])
+              }
             />
           </div>
         )}
@@ -420,11 +562,12 @@ export function App() {
 
       {showNewBotModal && (
         <NewBotModal
-          availableModels={availableModels}
+          availableModels={enabledModels}
           onClose={() => setShowNewBotModal(false)}
           onCreate={(newBot) => {
             setBots((prev) => [...prev, newBot]);
             setActiveBotId(newBot.id);
+            setActiveSection('chat');
           }}
         />
       )}
@@ -432,33 +575,29 @@ export function App() {
       {showSettingsModal && (
         <SettingsModal
           servers={servers}
-          mcps={mcps}
-          triggers={triggers}
           providers={providers}
+          enabledModels={enabledModels}
           formulaCopyMode={formulaCopyMode}
+          guardModel={guardModel}
+          reviewerModel={reviewerModel}
+          summarizerModel={summarizerModel}
           onChangeFormulaCopyMode={setFormulaCopyMode}
-          onClose={() => setShowSettingsModal(false)}
-          onToggleMcp={(id) =>
-            setMcps((prev) =>
-              prev.map((m) =>
-                m.id === id
-                  ? {
-                      ...m,
-                      enabled: !m.enabled,
-                      status: !m.enabled ? 'connected' : 'disconnected',
-                    }
-                  : m
-              )
-            )
-          }
-          onToggleTrigger={(id) =>
-            setTriggers((prev) =>
-              prev.map((t) => (t.id === id ? { ...t, enabled: !t.enabled } : t))
-            )
-          }
-          onRunTriggerNow={handleRunTriggerNow}
+          onChangeGuardModel={setGuardModel}
+          onChangeReviewerModel={setReviewerModel}
+          onChangeSummarizerModel={setSummarizerModel}
+          onAddProvider={handleAddProvider}
+          onToggleProviderModel={handleToggleProviderModel}
+          onAddProviderModel={handleAddProviderModel}
+          onRemoveProviderModel={handleRemoveProviderModel}
           onAddServer={handleAddServer}
+          onClose={() => setShowSettingsModal(false)}
         />
+      )}
+
+      {logoutToast && (
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 px-3.5 py-2 rounded-xl bg-zinc-900 text-white text-xs shadow-lg">
+          Сессия завершена (демо)
+        </div>
       )}
     </div>
   );

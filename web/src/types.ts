@@ -1,10 +1,37 @@
 export type BotStatus = 'idle' | 'working' | 'waiting_approval' | 'error';
 
-export type NavSection = 'chat' | 'servers' | 'mcp' | 'triggers' | 'providers';
+export type NavSection = 'chat' | 'automations' | 'apps' | 'mcp';
 
 export type InspectorTab = 'live' | 'plan' | 'memory' | 'tools';
 
 export type FormulaCopyMode = 'dual' | 'latex-delimited' | 'latex-raw' | 'mathml';
+
+export interface ProviderModel {
+  id: string;
+  enabled: boolean;
+}
+
+export interface PublishedApp {
+  id: string;
+  name: string;
+  domain: string;
+  port: number;
+  serverName: string;
+  type: 'files' | 'web' | 'api' | 'dashboard';
+  ssl: boolean;
+  status: 'running' | 'stopped';
+  createdBy: string;
+  updatedAt: string;
+}
+
+export interface DailyUsage {
+  date: string; // YYYY-MM-DD
+  label: string; // e.g. "14 ноя"
+  inputTokens: number;
+  cachedTokens: number;
+  outputTokens: number;
+  costUsd: number;
+}
 
 export interface ToolCall {
   id: string;
@@ -145,6 +172,7 @@ export interface McpServer {
   id: string;
   name: string;
   description: string;
+  category: 'Google' | 'DevOps' | 'Медиа' | 'GPU' | 'Мессенджеры';
   transport: 'stdio' | 'sse' | 'http';
   endpoint: string;
   enabled: boolean;
@@ -170,7 +198,7 @@ export interface ProviderConfig {
   name: string;
   baseUrl: string;
   apiKeyMasked: string;
-  models: string[];
+  models: ProviderModel[];
   active: boolean;
   latencyMs: number;
 }
