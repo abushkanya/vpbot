@@ -3,6 +3,7 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   ArrowDown,
   ArrowUp,
+  Brain,
   ChevronDown,
   ChevronRight,
   Lock,
@@ -11,7 +12,7 @@ import {
   MicOff,
   Minimize2,
   PanelRight,
-  Paperclip,
+  Plus,
 } from 'lucide-react';
 import type {
   ApprovalRequest,
@@ -369,6 +370,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   const [input, setInput] = useState('');
   const [isRecording, setIsRecording] = useState(false);
   const [fullWidth, setFullWidth] = useState(false);
+  const [reasoningEffort, setReasoningEffort] = useState<'off' | 'low' | 'medium' | 'high'>('medium');
   const [showScrollBottom, setShowScrollBottom] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -492,19 +494,6 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
-          {bot.kind === 'single' && (
-            <select
-              value={bot.model}
-              onChange={(e) => onChangeModel(bot.id, e.target.value)}
-              className="text-xs text-zinc-500 hover:text-zinc-900 bg-transparent hover:bg-zinc-100 rounded-md px-2 py-1 focus:outline-none cursor-pointer max-w-[160px] truncate"
-            >
-              {availableModels.map((m) => (
-                <option key={m} value={m}>
-                  {m}
-                </option>
-              ))}
-            </select>
-          )}
           <button
             onClick={() => setFullWidth((v) => !v)}
             title={fullWidth ? 'Компактная ширина чата' : 'Растянуть чат на всю ширину'}
@@ -619,18 +608,11 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
         )}
       </div>
 
-      {/* Minimal Composer */}
-      <div className="px-5 pb-4 pt-2 shrink-0">
+      {/* Compact Stacked Composer (Textarea top, Controls bottom) */}
+      <div className="px-4 pb-3 pt-1.5 shrink-0">
         <div
-          className={`${containerClass} flex items-end gap-2 rounded-2xl border border-zinc-200/90 bg-[#FAFAFA] focus-within:bg-white focus-within:border-zinc-300 px-3 py-2 transition-all`}
+          className={`${containerClass} rounded-2xl border border-zinc-200/90 bg-[#FAFAFA] focus-within:bg-white focus-within:border-zinc-300 transition-all`}
         >
-          <button
-            title="Прикрепить файл"
-            className="w-8 h-8 rounded-full text-zinc-400 hover:text-zinc-700 hover:bg-zinc-200/50 flex items-center justify-center transition-colors cursor-pointer shrink-0"
-          >
-            <Paperclip className="w-4 h-4" />
-          </button>
-
           <textarea
             value={input}
             onChange={(e) => setInput(e.target.value)}
@@ -640,34 +622,90 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                 handleSend();
               }
             }}
-            rows={1}
+            rows={2}
             placeholder={
               isRecording
                 ? 'Запись голоса… нажми микрофон, чтобы отправить'
                 : `Сообщение для «${bot.name}»`
             }
-            className="flex-1 bg-transparent text-[14px] text-zinc-900 placeholder:text-zinc-400 resize-none focus:outline-none py-1.5 max-h-36"
+            className="w-full bg-transparent text-[13.5px] leading-snug text-zinc-900 placeholder:text-zinc-400 resize-none focus:outline-none px-3.5 pt-2.5 pb-1 max-h-36 block"
           />
 
-          <button
-            onClick={handleVoiceToggle}
-            title="Голос (Whisper)"
-            className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
-              isRecording
-                ? 'bg-red-500 text-white animate-pulse'
-                : 'text-zinc-400 hover:text-zinc-700 hover:bg-zinc-200/50'
-            }`}
-          >
-            {isRecording ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
-          </button>
+          <div className="px-2 pb-1.5 flex items-center justify-between gap-2">
+            {/* Left: + | Model | Reasoning effort */}
+            <div className="flex items-center gap-1 min-w-0">
+              <button
+                type="button"
+                title="Прикрепить файл"
+                className="w-7 h-7 rounded-lg text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200/60 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+              >
+                <Plus className="w-4 h-4" />
+              </button>
 
-          <button
-            onClick={handleSend}
-            disabled={!input.trim()}
-            className="w-8 h-8 rounded-full bg-zinc-900 hover:bg-zinc-800 disabled:bg-zinc-200 disabled:text-zinc-400 text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
-          >
-            <ArrowUp className="w-4 h-4" />
-          </button>
+              {bot.kind === 'single' && (
+                <select
+                  value={bot.model}
+                  onChange={(e) => onChangeModel(bot.id, e.target.value)}
+                  title="Модель"
+                  className="h-7 text-[11.5px] font-mono text-zinc-600 hover:text-zinc-900 bg-transparent hover:bg-zinc-200/50 rounded-lg px-2 focus:outline-none cursor-pointer max-w-[165px] truncate"
+                >
+                  {availableModels.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              <div className="inline-flex items-center h-7 rounded-lg hover:bg-zinc-200/50 px-1.5 text-zinc-500 hover:text-zinc-900 transition-colors">
+                <Brain className="w-3.5 h-3.5 shrink-0 mr-1 text-zinc-400" />
+                <select
+                  value={reasoningEffort}
+                  onChange={(e) =>
+                    setReasoningEffort(
+                      e.target.value as 'off' | 'low' | 'medium' | 'high'
+                    )
+                  }
+                  title="Уровень рассуждений"
+                  className="text-[11.5px] bg-transparent focus:outline-none cursor-pointer"
+                >
+                  <option value="off">Без дум</option>
+                  <option value="low">Low</option>
+                  <option value="medium">Medium</option>
+                  <option value="high">High</option>
+                </select>
+              </div>
+            </div>
+
+            {/* Right: Mic | Send */}
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={handleVoiceToggle}
+                title="Голос (Whisper)"
+                className={`w-7 h-7 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
+                  isRecording
+                    ? 'bg-red-500 text-white animate-pulse'
+                    : 'text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200/60'
+                }`}
+              >
+                {isRecording ? (
+                  <MicOff className="w-3.5 h-3.5" />
+                ) : (
+                  <Mic className="w-3.5 h-3.5" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleSend}
+                disabled={!input.trim()}
+                className="w-7 h-7 rounded-lg bg-zinc-900 hover:bg-zinc-800 disabled:bg-zinc-200 disabled:text-zinc-400 text-white flex items-center justify-center transition-colors cursor-pointer"
+              >
+                <ArrowUp className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
         </div>
       </div>
     </section>
