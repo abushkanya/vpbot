@@ -477,6 +477,8 @@ export const INITIAL_BOTS: BotEntity[] = [
       title: 'Токио → Сеул · 15 декабря · 14 рейсов',
       resolution: '1920×1080 (scaled 1280×720)',
       lastUpdated: '22:42:08',
+      screenshotUrl:
+        'https://images.unsplash.com/photo-1436491865332-7a61a109cc05?auto=format&fit=crop&w=1280&q=80',
       mockPageType: 'aviasales',
     },
     terminal: [
@@ -805,7 +807,9 @@ export const INITIAL_BOTS: BotEntity[] = [
             url: 'https://www.aviasales.com/search/TYO1512SEL1',
             title: 'Токио → Сеул · 15 декабря',
             engine: 'patchright-chromium',
-            note: 'Снят скриншот 1920×1080 · лучший прямой рейс Zipair $118',
+            note: '1920×1080 · лучший прямой рейс Zipair $118',
+            screenshotUrl:
+              'https://images.unsplash.com/photo-1436491865332-7a61a109cc05?auto=format&fit=crop&w=1280&q=80',
           },
           {
             type: 'form',

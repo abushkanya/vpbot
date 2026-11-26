@@ -138,6 +138,7 @@ export type InteractiveBlock =
       title: string;
       engine: string;
       note: string;
+      screenshotUrl?: string;
     }
   | {
       type: 'media';
@@ -201,6 +202,7 @@ export interface BrowserSession {
   title: string;
   resolution: string;
   lastUpdated: string;
+  screenshotUrl?: string;
   mockPageType: 'aviasales' | 'hh' | 'runpod' | 'idle';
 }
 

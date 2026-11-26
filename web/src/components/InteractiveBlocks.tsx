@@ -430,12 +430,13 @@ const ServersBlock: React.FC<{
   </div>
 );
 
-/* 6. Inline Browser Card with clickable URL + copy URL button */
+/* 6. Inline Browser Card with clickable URL, copy button, and actual 16:9 screenshot */
 const BrowserCardBlock: React.FC<{
   block: Extract<InteractiveBlock, { type: 'browser_card' }>;
   onOpenBrowser?: () => void;
 }> = ({ block, onOpenBrowser }) => {
   const [copied, setCopied] = useState(false);
+  const [zoomed, setZoomed] = useState(false);
 
   const handleCopy = () => {
     navigator.clipboard.writeText(block.url);
@@ -468,10 +469,25 @@ const BrowserCardBlock: React.FC<{
           <span className="font-mono text-[10px] text-zinc-400">{block.engine}</span>
         </div>
       </div>
-      <div className="p-3.5 flex items-center justify-between gap-4">
+
+      {block.screenshotUrl && (
+        <button
+          type="button"
+          onClick={() => setZoomed(true)}
+          className="block w-full aspect-video bg-zinc-100 overflow-hidden border-b border-zinc-100 cursor-zoom-in"
+        >
+          <img
+            src={block.screenshotUrl}
+            alt={block.title}
+            className="w-full h-full object-cover"
+          />
+        </button>
+      )}
+
+      <div className="px-3.5 py-2.5 flex items-center justify-between gap-4">
         <div className="space-y-0.5 min-w-0">
           <div className="font-medium text-zinc-900 truncate">{block.title}</div>
-          <div className="text-[11px] text-zinc-500">{block.note}</div>
+          <div className="text-[11px] text-zinc-500 truncate">{block.note}</div>
         </div>
         {onOpenBrowser && (
           <button
@@ -483,6 +499,30 @@ const BrowserCardBlock: React.FC<{
           </button>
         )}
       </div>
+
+      {zoomed &&
+        block.screenshotUrl &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-50 bg-zinc-950/80 backdrop-blur-xs flex items-center justify-center p-6"
+            onClick={() => setZoomed(false)}
+          >
+            <button
+              type="button"
+              onClick={() => setZoomed(false)}
+              className="absolute top-4 right-4 w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+            <img
+              src={block.screenshotUrl}
+              alt={block.title}
+              className="max-w-full max-h-full rounded-xl shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            />
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

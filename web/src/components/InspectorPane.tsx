@@ -141,17 +141,23 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
                   </div>
                 </div>
 
-                {/* Clean neutral viewport placeholder for live screenshot stream */}
-                <div className="aspect-video bg-zinc-50 flex flex-col items-center justify-center px-6 text-center">
-                  {bot.browser.active ? (
-                    <>
+                {/* Live browser screenshot viewport */}
+                <div className="aspect-video bg-zinc-50 flex flex-col items-center justify-center overflow-hidden">
+                  {bot.browser.active && bot.browser.screenshotUrl ? (
+                    <img
+                      src={bot.browser.screenshotUrl}
+                      alt={bot.browser.title}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : bot.browser.active ? (
+                    <div className="px-6 text-center">
                       <div className="text-xs font-medium text-zinc-700">
                         {bot.browser.title}
                       </div>
                       <div className="text-[11px] font-mono text-zinc-400 mt-1">
                         {bot.browser.resolution} · {bot.browser.lastUpdated}
                       </div>
-                    </>
+                    </div>
                   ) : (
                     <span className="text-xs text-zinc-400">Браузер не открыт</span>
                   )}
