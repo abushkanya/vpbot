@@ -1,0 +1,566 @@
+import React, { useState, useRef, useEffect, useMemo } from 'react';
+import { useVirtualizer } from '@tanstack/react-virtual';
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronDown,
+  ChevronRight,
+  Maximize2,
+  Mic,
+  MicOff,
+  Minimize2,
+  PanelRight,
+  Paperclip,
+} from 'lucide-react';
+import type {
+  ApprovalRequest,
+  BotEntity,
+  ChatMessage,
+  FormulaCopyMode,
+  ToolCall,
+} from '../types';
+import { BotAvatar, GroupAvatarCluster } from './BotAvatar';
+import { MarkdownMessage } from './MarkdownMessage';
+
+interface ChatPaneProps {
+  bot: BotEntity;
+  availableModels: string[];
+  inspectorOpen: boolean;
+  formulaCopyMode: FormulaCopyMode;
+  onToggleInspector: () => void;
+  onChangeModel: (botId: string, model: string) => void;
+  onSendMessage: (botId: string, text: string, isVoice?: boolean) => void;
+  onApproveAction: (botId: string, messageId: string, editedCommand?: string) => void;
+  onRejectAction: (botId: string, messageId: string) => void;
+  onOpenBrowserInspector: () => void;
+}
+
+const QuietToolRow: React.FC<{ tc: ToolCall; onOpenBrowser?: () => void }> = ({
+  tc,
+  onOpenBrowser,
+}) => {
+  const [open, setOpen] = useState(false);
+
+  return (
+    <div className="text-xs">
+      <div className="flex items-center gap-1.5 text-zinc-500 hover:text-zinc-800 transition-colors">
+        <button
+          onClick={() => setOpen((v) => !v)}
+          className="flex items-center gap-1 cursor-pointer min-w-0"
+        >
+          {open ? (
+            <ChevronDown className="w-3.5 h-3.5 shrink-0 text-zinc-400" />
+          ) : (
+            <ChevronRight className="w-3.5 h-3.5 shrink-0 text-zinc-400" />
+          )}
+          <span className="font-mono text-[11.5px] truncate">{tc.tool}</span>
+          <span className="text-[11px] text-zinc-400 tabular-nums">
+            · {(tc.durationMs / 1000).toFixed(1)}s
+          </span>
+        </button>
+        {tc.category === 'browser' && onOpenBrowser && (
+          <button
+            onClick={onOpenBrowser}
+            className="text-[11px] text-zinc-400 hover:text-zinc-900 underline underline-offset-2 ml-1 cursor-pointer"
+          >
+            экран
+          </button>
+        )}
+      </div>
+
+      {open && (
+        <div className="mt-1.5 ml-4 pl-3 border-l border-zinc-200 space-y-1 font-mono text-[11px] text-zinc-600">
+          <div className="break-all text-zinc-500">{tc.input}</div>
+          <div className="break-all text-zinc-800">{tc.output}</div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+const InlineApproval: React.FC<{
+  approval: ApprovalRequest;
+  onApprove: (editedCmd?: string) => void;
+  onReject: () => void;
+}> = ({ approval, onApprove, onReject }) => {
+  const [editing, setEditing] = useState(false);
+  const [cmd, setCmd] = useState(approval.command);
+
+  return (
+    <div className="mt-3 rounded-xl border border-zinc-200 bg-[#FAFAFA] p-3 text-xs space-y-2.5">
+      <div className="flex items-center justify-between gap-2">
+        <span className="font-medium text-zinc-900">{approval.title}</span>
+        <span className="font-mono text-[11px] text-zinc-400">
+          {approval.costEstimate ?? approval.target}
+        </span>
+      </div>
+
+      {editing ? (
+        <textarea
+          value={cmd}
+          onChange={(e) => setCmd(e.target.value)}
+          rows={2}
+          className="w-full font-mono text-[11.5px] p-2 rounded-lg border border-zinc-300 bg-white text-zinc-900 focus:outline-none"
+        />
+      ) : (
+        <pre className="font-mono text-[11.5px] text-zinc-800 bg-white border border-zinc-200/80 rounded-lg px-2.5 py-2 overflow-x-auto whitespace-pre-wrap break-all">
+          {cmd}
+        </pre>
+      )}
+
+      <div className="text-[11px] text-zinc-500">
+        <span className="text-zinc-700 font-medium">{approval.verifierModel}:</span>{' '}
+        {approval.verifierNote}
+      </div>
+
+      {approval.status === 'pending' ? (
+        <div className="flex items-center gap-2 pt-0.5">
+          <button
+            onClick={() => onApprove(cmd)}
+            className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-medium transition-colors cursor-pointer"
+          >
+            Разрешить
+          </button>
+          <button
+            onClick={() => setEditing((v) => !v)}
+            className="px-2.5 py-1.5 rounded-lg text-zinc-600 hover:bg-zinc-200/60 text-xs transition-colors cursor-pointer"
+          >
+            {editing ? 'Готово' : 'Править'}
+          </button>
+          <button
+            onClick={onReject}
+            className="px-2.5 py-1.5 rounded-lg text-zinc-500 hover:text-red-600 hover:bg-red-50 text-xs transition-colors cursor-pointer ml-auto"
+          >
+            Отклонить
+          </button>
+        </div>
+      ) : (
+        <div className="text-[11px] text-zinc-500">
+          {approval.status === 'approved' ? 'Выполнено' : 'Отклонено'}
+        </div>
+      )}
+    </div>
+  );
+};
+
+interface MessageRowProps {
+  msg: ChatMessage;
+  bot: BotEntity;
+  formulaCopyMode: FormulaCopyMode;
+  onApproveAction: (botId: string, messageId: string, editedCommand?: string) => void;
+  onRejectAction: (botId: string, messageId: string) => void;
+  onOpenBrowserInspector: () => void;
+}
+
+const MessageRow: React.FC<MessageRowProps> = React.memo(
+  ({
+    msg,
+    bot,
+    formulaCopyMode,
+    onApproveAction,
+    onRejectAction,
+    onOpenBrowserInspector,
+  }) => {
+    if (msg.senderRole === 'system') {
+      return (
+        <div className="text-center text-[11px] text-zinc-400 py-1">
+          {msg.content} · {msg.timestamp}
+        </div>
+      );
+    }
+
+    if (msg.senderRole === 'user') {
+      return (
+        <div className="flex justify-end">
+          <div className="max-w-[82%] rounded-2xl rounded-br-md bg-[#F2F3F5] px-4 py-2.5">
+            <div className="flex items-start gap-1.5">
+              {msg.isVoice && (
+                <Mic className="w-3.5 h-3.5 shrink-0 text-zinc-400 mt-1" />
+              )}
+              <MarkdownMessage
+                content={msg.content}
+                formulaCopyMode={formulaCopyMode}
+                isUser={true}
+              />
+            </div>
+            <div className="text-[10px] text-zinc-400 text-right mt-1 tabular-nums">
+              {msg.timestamp}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    const matchedMember = bot.members?.find((m) => m.name === msg.senderName);
+
+    return (
+      <div className="flex items-start gap-3">
+        <div className="mt-0.5 shrink-0">
+          <BotAvatar
+            shape={matchedMember?.avatarShape ?? bot.avatarShape ?? 'ghost'}
+            color={matchedMember?.avatarColor ?? bot.avatarColor ?? '#60A5FA'}
+            size={34}
+            still={true}
+          />
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-baseline gap-2 mb-1">
+            <span className="text-[13px] font-semibold text-zinc-900">
+              {msg.senderName}
+            </span>
+            <span className="text-[11px] text-zinc-400 tabular-nums">
+              {msg.timestamp}
+            </span>
+          </div>
+
+          {msg.toolCalls && msg.toolCalls.length > 0 && (
+            <div className="space-y-1 mb-2.5">
+              {msg.toolCalls.map((tc) => (
+                <QuietToolRow
+                  key={tc.id}
+                  tc={tc}
+                  onOpenBrowser={
+                    tc.category === 'browser' ? onOpenBrowserInspector : undefined
+                  }
+                />
+              ))}
+            </div>
+          )}
+
+          <MarkdownMessage
+            content={msg.content}
+            formulaCopyMode={formulaCopyMode}
+          />
+
+          {msg.approval && (
+            <InlineApproval
+              approval={msg.approval}
+              onApprove={(edited) => onApproveAction(bot.id, msg.id, edited)}
+              onReject={() => onRejectAction(bot.id, msg.id)}
+            />
+          )}
+        </div>
+      </div>
+    );
+  }
+);
+
+const WINDOW_SIZE = 2000;
+
+export const ChatPane: React.FC<ChatPaneProps> = ({
+  bot,
+  availableModels,
+  inspectorOpen,
+  formulaCopyMode,
+  onToggleInspector,
+  onChangeModel,
+  onSendMessage,
+  onApproveAction,
+  onRejectAction,
+  onOpenBrowserInspector,
+}) => {
+  const [input, setInput] = useState('');
+  const [isRecording, setIsRecording] = useState(false);
+  const [fullWidth, setFullWidth] = useState(false);
+  const [showScrollBottom, setShowScrollBottom] = useState(false);
+  const scrollRef = useRef<HTMLDivElement>(null);
+
+  const allMessages = bot.messages;
+
+  // Sliding window avoids Chrome's 16.7M px max CSS element height while keeping 60fps
+  const [windowStart, setWindowStart] = useState(() =>
+    Math.max(0, allMessages.length - WINDOW_SIZE)
+  );
+
+  useEffect(() => {
+    setWindowStart(Math.max(0, allMessages.length - WINDOW_SIZE));
+    setShowScrollBottom(false);
+  }, [bot.id, allMessages.length]);
+
+  const visibleMessages = useMemo(
+    () => allMessages.slice(windowStart, windowStart + WINDOW_SIZE),
+    [allMessages, windowStart]
+  );
+
+  const rowVirtualizer = useVirtualizer({
+    count: visibleMessages.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => 135,
+    overscan: 8,
+  });
+
+  // Auto-scroll to latest message on bot switch or new message
+  useEffect(() => {
+    if (visibleMessages.length > 0 && windowStart + WINDOW_SIZE >= allMessages.length) {
+      rowVirtualizer.scrollToIndex(visibleMessages.length - 1, {
+        align: 'end',
+        behavior: 'auto',
+      });
+    }
+  }, [bot.id, allMessages.length]);
+
+  const handleScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const notAtLatestWindow = windowStart + WINDOW_SIZE < allMessages.length;
+    setShowScrollBottom(distanceFromBottom > 120 || notAtLatestWindow);
+  };
+
+  const scrollToBottom = () => {
+    const latestStart = Math.max(0, allMessages.length - WINDOW_SIZE);
+    if (windowStart !== latestStart) {
+      setWindowStart(latestStart);
+    }
+    requestAnimationFrame(() => {
+      const count = Math.min(WINDOW_SIZE, allMessages.length - latestStart);
+      if (count > 0) {
+        rowVirtualizer.scrollToIndex(count - 1, { align: 'end', behavior: 'smooth' });
+      }
+      setShowScrollBottom(false);
+    });
+  };
+
+  const jumpToMessageIndex = (globalIdx: number) => {
+    const targetStart = Math.max(
+      0,
+      Math.min(allMessages.length - WINDOW_SIZE, globalIdx - Math.floor(WINDOW_SIZE / 2))
+    );
+    setWindowStart(targetStart);
+    const localIdx = Math.max(0, Math.min(WINDOW_SIZE - 1, globalIdx - targetStart));
+    requestAnimationFrame(() => {
+      rowVirtualizer.scrollToIndex(localIdx, { align: 'start', behavior: 'auto' });
+    });
+  };
+
+  const handleSend = () => {
+    const trimmed = input.trim();
+    if (!trimmed) return;
+    onSendMessage(bot.id, trimmed, false);
+    setInput('');
+  };
+
+  const handleVoiceToggle = () => {
+    if (!isRecording) {
+      setIsRecording(true);
+    } else {
+      setIsRecording(false);
+      onSendMessage(
+        bot.id,
+        'Чел, проверь нагрузку на prod-eu-1 и скинь мне последние 20 строк error.log из nginx.',
+        true
+      );
+    }
+  };
+
+  const containerClass = fullWidth ? 'w-full max-w-none' : 'max-w-2xl mx-auto';
+
+  return (
+    <section className="flex flex-col h-full bg-white min-w-0">
+      {/* Minimal Header */}
+      <header className="h-13 px-5 border-b border-zinc-200/70 flex items-center justify-between gap-3 shrink-0">
+        <div className="flex items-center gap-2.5 min-w-0">
+          {bot.kind === 'group' ? (
+            <GroupAvatarCluster members={bot.members} />
+          ) : (
+            <BotAvatar
+              shape={bot.avatarShape}
+              color={bot.avatarColor}
+              status={bot.status}
+              size={30}
+            />
+          )}
+          <div className="min-w-0 flex items-baseline gap-2">
+            <h1 className="text-sm font-semibold text-zinc-900 truncate">
+              {bot.name}
+            </h1>
+            <span className="text-xs text-zinc-400 truncate hidden sm:inline">
+              {bot.status === 'working'
+                ? 'печатает…'
+                : bot.kind === 'group'
+                ? `${bot.members?.length ?? 0} участника`
+                : bot.model}
+            </span>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1 shrink-0">
+          {bot.kind === 'single' && (
+            <select
+              value={bot.model}
+              onChange={(e) => onChangeModel(bot.id, e.target.value)}
+              className="text-xs text-zinc-500 hover:text-zinc-900 bg-transparent hover:bg-zinc-100 rounded-md px-2 py-1 focus:outline-none cursor-pointer max-w-[160px] truncate"
+            >
+              {availableModels.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
+          )}
+          <button
+            onClick={() => setFullWidth((v) => !v)}
+            title={fullWidth ? 'Компактная ширина чата' : 'Растянуть чат на всю ширину'}
+            className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
+              fullWidth
+                ? 'bg-zinc-100 text-zinc-900'
+                : 'text-zinc-400 hover:text-zinc-900 hover:bg-zinc-100'
+            }`}
+          >
+            {fullWidth ? (
+              <Minimize2 className="w-3.5 h-3.5" />
+            ) : (
+              <Maximize2 className="w-3.5 h-3.5" />
+            )}
+          </button>
+          <button
+            onClick={onToggleInspector}
+            title="Панель компьютера"
+            className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
+              inspectorOpen
+                ? 'bg-zinc-100 text-zinc-900'
+                : 'text-zinc-400 hover:text-zinc-900 hover:bg-zinc-100'
+            }`}
+          >
+            <PanelRight className="w-4 h-4" />
+          </button>
+        </div>
+      </header>
+
+      {/* Windowed Pagination Bar for huge histories (300k+) */}
+      {allMessages.length > WINDOW_SIZE && (
+        <div className="px-5 py-1.5 bg-[#FAFAFA] border-b border-zinc-200/70 flex items-center justify-between gap-2 text-[11px] text-zinc-500 shrink-0">
+          <span className="font-mono tabular-nums">
+            Окно {(windowStart + 1).toLocaleString('ru-RU')}–
+            {Math.min(windowStart + WINDOW_SIZE, allMessages.length).toLocaleString('ru-RU')} из{' '}
+            <strong className="text-zinc-900">
+              {allMessages.length.toLocaleString('ru-RU')}
+            </strong>
+          </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              onClick={() => jumpToMessageIndex(0)}
+              className="px-2 py-0.5 rounded bg-white border border-zinc-200 hover:bg-zinc-100 text-zinc-700 cursor-pointer"
+            >
+              #1
+            </button>
+            <button
+              onClick={() => jumpToMessageIndex(Math.floor(allMessages.length / 2))}
+              className="px-2 py-0.5 rounded bg-white border border-zinc-200 hover:bg-zinc-100 text-zinc-700 cursor-pointer"
+            >
+              #150k
+            </button>
+            <button
+              onClick={() => jumpToMessageIndex(allMessages.length - 1)}
+              className="px-2 py-0.5 rounded bg-white border border-zinc-200 hover:bg-zinc-100 text-zinc-700 cursor-pointer"
+            >
+              #300k (конец)
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Virtualized Message Stream (handles 300k+ messages smoothly) */}
+      <div className="relative flex-1 min-h-0 flex flex-col">
+        <div
+          ref={scrollRef}
+          onScroll={handleScroll}
+          className="flex-1 overflow-y-auto px-5 py-6"
+        >
+          <div
+            className={`${containerClass} relative`}
+            style={{ height: `${rowVirtualizer.getTotalSize()}px` }}
+          >
+            {rowVirtualizer.getVirtualItems().map((virtualRow) => {
+              const msg = visibleMessages[virtualRow.index];
+              if (!msg) return null;
+              return (
+                <div
+                  key={msg.id}
+                  data-index={virtualRow.index}
+                  ref={rowVirtualizer.measureElement}
+                  className="absolute top-0 left-0 w-full pb-6"
+                  style={{
+                    transform: `translateY(${virtualRow.start}px)`,
+                  }}
+                >
+                  <MessageRow
+                    msg={msg}
+                    bot={bot}
+                    formulaCopyMode={formulaCopyMode}
+                    onApproveAction={onApproveAction}
+                    onRejectAction={onRejectAction}
+                    onOpenBrowserInspector={onOpenBrowserInspector}
+                  />
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Floating Scroll-to-Bottom Button */}
+        {showScrollBottom && (
+          <button
+            onClick={scrollToBottom}
+            title="В конец чата"
+            className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 w-8 h-8 rounded-full bg-white border border-zinc-200 shadow-md hover:bg-zinc-50 text-zinc-700 hover:text-zinc-900 flex items-center justify-center transition-all cursor-pointer"
+          >
+            <ArrowDown className="w-4 h-4" />
+          </button>
+        )}
+      </div>
+
+      {/* Minimal Composer */}
+      <div className="px-5 pb-4 pt-2 shrink-0">
+        <div
+          className={`${containerClass} flex items-end gap-2 rounded-2xl border border-zinc-200/90 bg-[#FAFAFA] focus-within:bg-white focus-within:border-zinc-300 px-3 py-2 transition-all`}
+        >
+          <button
+            title="Прикрепить файл"
+            className="w-8 h-8 rounded-full text-zinc-400 hover:text-zinc-700 hover:bg-zinc-200/50 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+          >
+            <Paperclip className="w-4 h-4" />
+          </button>
+
+          <textarea
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                handleSend();
+              }
+            }}
+            rows={1}
+            placeholder={
+              isRecording
+                ? 'Запись голоса… нажми микрофон, чтобы отправить'
+                : `Сообщение для «${bot.name}»`
+            }
+            className="flex-1 bg-transparent text-[14px] text-zinc-900 placeholder:text-zinc-400 resize-none focus:outline-none py-1.5 max-h-36"
+          />
+
+          <button
+            onClick={handleVoiceToggle}
+            title="Голос (Whisper)"
+            className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+              isRecording
+                ? 'bg-red-500 text-white animate-pulse'
+                : 'text-zinc-400 hover:text-zinc-700 hover:bg-zinc-200/50'
+            }`}
+          >
+            {isRecording ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+          </button>
+
+          <button
+            onClick={handleSend}
+            disabled={!input.trim()}
+            className="w-8 h-8 rounded-full bg-zinc-900 hover:bg-zinc-800 disabled:bg-zinc-200 disabled:text-zinc-400 text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
+          >
+            <ArrowUp className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+    </section>
+  );
+};

@@ -1,0 +1,176 @@
+export type BotStatus = 'idle' | 'working' | 'waiting_approval' | 'error';
+
+export type NavSection = 'chat' | 'servers' | 'mcp' | 'triggers' | 'providers';
+
+export type InspectorTab = 'live' | 'plan' | 'memory' | 'tools';
+
+export type FormulaCopyMode = 'dual' | 'latex-delimited' | 'latex-raw' | 'mathml';
+
+export interface ToolCall {
+  id: string;
+  tool: string;
+  category: 'ssh' | 'browser' | 'mcp' | 'system' | 'runpod';
+  input: string;
+  output: string;
+  durationMs: number;
+  status: 'done' | 'running' | 'error';
+}
+
+export interface ApprovalRequest {
+  id: string;
+  title: string;
+  target: string;
+  command: string;
+  risk: 'low' | 'medium' | 'high';
+  verifierModel: string;
+  verifierNote: string;
+  costEstimate?: string;
+  status: 'pending' | 'approved' | 'rejected';
+}
+
+export interface ChatMessage {
+  id: string;
+  senderRole: 'user' | 'bot' | 'system';
+  senderName: string;
+  senderBadge?: string;
+  senderColor?: string;
+  timestamp: string;
+  content: string;
+  toolCalls?: ToolCall[];
+  approval?: ApprovalRequest;
+  isVoice?: boolean;
+}
+
+export interface PlanStep {
+  id: string;
+  title: string;
+  status: 'done' | 'in_progress' | 'pending';
+  assignee?: string;
+}
+
+export interface SubagentRun {
+  id: string;
+  name: string;
+  model: string;
+  task: string;
+  status: 'done' | 'running' | 'waiting';
+}
+
+export interface MemoryFile {
+  name: string;
+  path: string;
+  updatedAt: string;
+  content: string;
+}
+
+export interface BrowserSession {
+  active: boolean;
+  engine: 'patchright-chromium' | 'camoufox' | 'chromium-cdp';
+  url: string;
+  title: string;
+  resolution: string;
+  lastUpdated: string;
+  mockPageType: 'aviasales' | 'hh' | 'runpod' | 'idle';
+}
+
+export interface TerminalLine {
+  id: string;
+  host: string;
+  text: string;
+  type: 'cmd' | 'out' | 'ok' | 'err';
+}
+
+export type AvatarShape =
+  | 'ghost'
+  | 'shield'
+  | 'magnifier'
+  | 'brain'
+  | 'rocket'
+  | 'cat'
+  | 'star'
+  | 'cloud'
+  | 'witch-hat'
+  | 'bunny'
+  | 'lightbulb'
+  | 'mug';
+
+export interface BotEntity {
+  id: string;
+  name: string;
+  kind: 'single' | 'group';
+  pinned?: boolean;
+  avatarText: string;
+  avatarBg: string;
+  avatarShape?: AvatarShape;
+  avatarColor?: string;
+  role: string;
+  summaryStatus: string;
+  model: string;
+  provider: string;
+  status: BotStatus;
+  unread?: number;
+  members?: {
+    name: string;
+    role: string;
+    model: string;
+    color: string;
+    avatarShape?: AvatarShape;
+    avatarColor?: string;
+  }[];
+  mcpIds: string[];
+  serverIds: string[];
+  messages: ChatMessage[];
+  plan: PlanStep[];
+  subagents: SubagentRun[];
+  memoryFiles: MemoryFile[];
+  browser: BrowserSession;
+  terminal: TerminalLine[];
+}
+
+export interface ServerNode {
+  id: string;
+  name: string;
+  host: string;
+  user: string;
+  isLocal?: boolean;
+  specs: string;
+  status: 'online' | 'warning' | 'offline';
+  cpu: number;
+  ram: number;
+  disk: number;
+  tags: string[];
+}
+
+export interface McpServer {
+  id: string;
+  name: string;
+  description: string;
+  transport: 'stdio' | 'sse' | 'http';
+  endpoint: string;
+  enabled: boolean;
+  toolsCount: number;
+  status: 'connected' | 'disconnected';
+}
+
+export interface TriggerRule {
+  id: string;
+  name: string;
+  type: 'cron' | 'webhook' | 'event';
+  schedule: string;
+  botId: string;
+  botName: string;
+  prompt: string;
+  enabled: boolean;
+  lastRun: string;
+  lastStatus: 'ok' | 'alert' | 'running';
+}
+
+export interface ProviderConfig {
+  id: string;
+  name: string;
+  baseUrl: string;
+  apiKeyMasked: string;
+  models: string[];
+  active: boolean;
+  latencyMs: number;
+}
