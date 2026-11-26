@@ -361,7 +361,7 @@ const ActivePlanStrip: React.FC<{
                 }`}
               />
               <span className="w-3 h-[1.5px] bg-zinc-300" />
-              <span className="w-2.5 h-2.5 rounded-full bg-zinc-900 ring-2 ring-zinc-200" />
+              <span className="w-2 h-2 rounded-full bg-zinc-900" />
               <span className="w-3 h-[1.5px] bg-zinc-300" />
               <span
                 className={`w-2 h-2 rounded-full ${
