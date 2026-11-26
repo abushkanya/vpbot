@@ -36,18 +36,13 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
   onAddMcp,
 }) => {
   const [mcpQuery, setMcpQuery] = useState('');
-  const [mcpFilter, setMcpFilter] = useState<string>('Все');
+  const [mcpFilter, setMcpFilter] = useState<'all' | 'enabled'>('all');
   const [showAddMcpModal, setShowAddMcpModal] = useState(false);
-
-  const categories = ['Все', 'Включённые', 'Google', 'Продуктивность', 'DevOps', 'Медиа', 'GPU', 'Мессенджеры'];
 
   const filteredMcps = useMemo(() => {
     const q = mcpQuery.trim().toLowerCase();
     return mcps.filter((m) => {
-      if (mcpFilter === 'Включённые' && !m.enabled) return false;
-      if (mcpFilter !== 'Все' && mcpFilter !== 'Включённые' && m.category !== mcpFilter) {
-        return false;
-      }
+      if (mcpFilter === 'enabled' && !m.enabled) return false;
       if (!q) return true;
       return (
         m.name.toLowerCase().includes(q) ||
@@ -206,32 +201,39 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
           {/* DEDICATED MCP PAGE (built to scale to 400+ MCPs) */}
           {section === 'mcp' && (
             <>
-              {/* Search & Category Filter */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="relative flex-1 max-w-sm">
+              {/* Search & Status Filter */}
+              <div className="flex items-center justify-between gap-3">
+                <div className="relative flex-1 max-w-md">
                   <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     value={mcpQuery}
                     onChange={(e) => setMcpQuery(e.target.value)}
-                    placeholder="Поиск среди MCP (имя, описание, URL)..."
+                    placeholder="Поиск MCP…"
                     className="w-full h-9 pl-8 pr-3 rounded-lg border border-zinc-200 bg-[#FAFAFA] focus:bg-white focus:border-zinc-400 text-xs focus:outline-none"
                   />
                 </div>
 
-                <div className="flex items-center gap-1 overflow-x-auto">
-                  {categories.map((cat) => (
-                    <button
-                      key={cat}
-                      onClick={() => setMcpFilter(cat)}
-                      className={`px-2.5 py-1 rounded-lg text-xs transition-colors cursor-pointer shrink-0 ${
-                        mcpFilter === cat
-                          ? 'bg-zinc-900 text-white font-medium'
-                          : 'text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900'
-                      }`}
-                    >
-                      {cat}
-                    </button>
-                  ))}
+                <div className="inline-flex rounded-lg bg-zinc-100 p-0.5 text-xs shrink-0">
+                  <button
+                    onClick={() => setMcpFilter('all')}
+                    className={`px-2.5 py-1 rounded-md transition-colors cursor-pointer ${
+                      mcpFilter === 'all'
+                        ? 'bg-white text-zinc-900 font-medium shadow-2xs'
+                        : 'text-zinc-500 hover:text-zinc-800'
+                    }`}
+                  >
+                    Все
+                  </button>
+                  <button
+                    onClick={() => setMcpFilter('enabled')}
+                    className={`px-2.5 py-1 rounded-md transition-colors cursor-pointer ${
+                      mcpFilter === 'enabled'
+                        ? 'bg-white text-zinc-900 font-medium shadow-2xs'
+                        : 'text-zinc-500 hover:text-zinc-800'
+                    }`}
+                  >
+                    Активные
+                  </button>
                 </div>
               </div>
 
@@ -255,7 +257,6 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
                           <span className="text-[11px] font-mono text-zinc-400">
                             {mcp.transport} · {mcp.toolsCount} tools
                           </span>
-                          <span className="text-[11px] text-zinc-400">· {mcp.category}</span>
                         </div>
                         <div className="text-xs text-zinc-500">{mcp.description}</div>
                         <div className="font-mono text-[11px] text-zinc-400 truncate">
