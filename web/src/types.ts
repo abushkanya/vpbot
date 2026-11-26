@@ -110,17 +110,26 @@ export type InteractiveBlock =
       nodes: FileTreeNode[];
     }
   | {
-      type: 'artifact';
+      type: 'action_card';
       id: string;
-      filename: string;
-      language: string;
-      mode: 'code' | 'diff';
-      content: string;
+      icon: 'globe' | 'plane' | 'file' | 'sparkles' | 'server';
+      title: string;
+      subtitle: string;
+      actionLabel: string;
+      url?: string;
     }
   | {
       type: 'servers';
       id: string;
-      nodes: { name: string; host: string; cpu: number; ram: number; disk: number; status: 'ok' | 'warn' }[];
+      nodes: {
+        name: string;
+        host: string;
+        cpu: number;
+        ramUsed: string;
+        diskUsed: string;
+        diskPct: number;
+        status: 'ok' | 'warn';
+      }[];
     }
   | {
       type: 'browser_card';
@@ -131,9 +140,14 @@ export type InteractiveBlock =
       note: string;
     }
   | {
-      type: 'links';
+      type: 'media';
       id: string;
-      items: { title: string; url: string; domain: string; note?: string }[];
+      items: {
+        kind: 'image' | 'video';
+        url: string;
+        title: string;
+        meta?: string;
+      }[];
     }
   | {
       type: 'form';

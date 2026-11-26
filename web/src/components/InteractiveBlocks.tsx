@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Check,
   ChevronDown,
@@ -9,7 +10,11 @@ import {
   FileCode2,
   Folder,
   Globe,
+  Plane,
+  Play,
   Server,
+  Sparkles,
+  X,
 } from 'lucide-react';
 import type { FileTreeNode, InteractiveBlock } from '../types';
 
@@ -18,90 +23,141 @@ interface InteractiveBlocksProps {
   onOpenBrowser?: () => void;
 }
 
-/* 1. Multi-question selector (single / multi + custom input) */
+/* 1. Stepped Question Wizard: one question at a time, vertical option rows separated by lines, Back / Next / Submit */
 const QuestionsBlock: React.FC<{
   block: Extract<InteractiveBlock, { type: 'questions' }>;
 }> = ({ block }) => {
+  const [step, setStep] = useState(0);
   const [selected, setSelected] = useState<Record<string, string[]>>({});
   const [customText, setCustomText] = useState<Record<string, string>>({});
   const [submitted, setSubmitted] = useState(false);
 
-  const toggleOption = (qId: string, opt: string, multi?: boolean) => {
+  const total = block.items.length;
+  const current = block.items[step];
+  const picked = selected[current.id] ?? [];
+  const isLast = step === total - 1;
+
+  const toggleOption = (opt: string) => {
     if (submitted) return;
     setSelected((prev) => {
-      const curr = prev[qId] ?? [];
-      if (multi) {
+      const curr = prev[current.id] ?? [];
+      if (current.multi) {
         return {
           ...prev,
-          [qId]: curr.includes(opt) ? curr.filter((x) => x !== opt) : [...curr, opt],
+          [current.id]: curr.includes(opt)
+            ? curr.filter((x) => x !== opt)
+            : [...curr, opt],
         };
       }
-      return { ...prev, [qId]: [opt] };
+      return { ...prev, [current.id]: [opt] };
     });
   };
 
+  if (submitted) {
+    return (
+      <div className="rounded-xl border border-zinc-200 bg-[#FAFAFA] px-3.5 py-3 text-xs flex items-center justify-between">
+        <span className="text-emerald-700 font-medium flex items-center gap-1.5">
+          <Check className="w-3.5 h-3.5" /> Ответы отправлены ({total})
+        </span>
+        <button
+          type="button"
+          onClick={() => {
+            setSubmitted(false);
+            setStep(0);
+          }}
+          className="text-zinc-400 hover:text-zinc-700 cursor-pointer"
+        >
+          Изменить
+        </button>
+      </div>
+    );
+  }
+
   return (
-    <div className="rounded-xl border border-zinc-200 bg-[#FAFAFA] p-3.5 text-xs space-y-4">
-      {block.title && (
-        <div className="font-medium text-zinc-900">{block.title}</div>
-      )}
+    <div className="rounded-xl border border-zinc-200 bg-white overflow-hidden text-xs">
+      {/* Header with step counter top-right */}
+      <div className="px-3.5 py-2.5 bg-[#FAFAFA] border-b border-zinc-200/70 flex items-center justify-between gap-3">
+        <span className="font-medium text-zinc-900">
+          {current.question}
+          {current.multi && (
+            <span className="text-zinc-400 font-normal ml-1.5">(можно несколько)</span>
+          )}
+        </span>
+        <span className="font-mono text-[11px] text-zinc-400 shrink-0 tabular-nums">
+          {step + 1} / {total}
+        </span>
+      </div>
 
-      {block.items.map((item, idx) => {
-        const picked = selected[item.id] ?? [];
-        return (
-          <div key={item.id} className="space-y-2">
-            <div className="text-zinc-800 font-medium">
-              {idx + 1}. {item.question}
-              {item.multi && (
-                <span className="text-zinc-400 font-normal ml-1.5">(можно несколько)</span>
-              )}
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {item.options.map((opt) => {
-                const active = picked.includes(opt);
-                return (
-                  <button
-                    key={opt}
-                    type="button"
-                    disabled={submitted}
-                    onClick={() => toggleOption(item.id, opt, item.multi)}
-                    className={`px-2.5 py-1.5 rounded-lg border text-xs transition-colors cursor-pointer ${
-                      active
-                        ? 'border-zinc-900 bg-zinc-900 text-white font-medium'
-                        : 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300'
-                    }`}
-                  >
-                    {opt}
-                  </button>
-                );
-              })}
-            </div>
-            {item.allowCustom && !submitted && (
-              <input
-                value={customText[item.id] ?? ''}
-                onChange={(e) =>
-                  setCustomText((prev) => ({ ...prev, [item.id]: e.target.value }))
-                }
-                placeholder="Свой вариант…"
-                className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white text-xs focus:outline-none focus:border-zinc-400"
-              />
-            )}
+      {/* Vertical rows with hairline dividers */}
+      <div className="divide-y divide-zinc-200/70">
+        {current.options.map((opt) => {
+          const active = picked.includes(opt);
+          return (
+            <button
+              key={opt}
+              type="button"
+              onClick={() => toggleOption(opt)}
+              className={`w-full text-left px-3.5 py-2.5 flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                active ? 'bg-zinc-100/90 text-zinc-950 font-medium' : 'hover:bg-zinc-50 text-zinc-700'
+              }`}
+            >
+              <span>{opt}</span>
+              <span
+                className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                  active
+                    ? 'border-zinc-900 bg-zinc-900 text-white'
+                    : 'border-zinc-300 bg-white'
+                }`}
+              >
+                {active && <Check className="w-2.5 h-2.5" />}
+              </span>
+            </button>
+          );
+        })}
+
+        {current.allowCustom && (
+          <div className="px-3.5 py-2">
+            <input
+              value={customText[current.id] ?? ''}
+              onChange={(e) =>
+                setCustomText((prev) => ({ ...prev, [current.id]: e.target.value }))
+              }
+              placeholder="Свой вариант…"
+              className="w-full bg-transparent text-xs text-zinc-900 placeholder:text-zinc-400 focus:outline-none py-0.5"
+            />
           </div>
-        );
-      })}
+        )}
+      </div>
 
-      <div className="pt-1 flex items-center justify-between">
-        {submitted ? (
-          <span className="text-[11px] text-emerald-700 flex items-center gap-1 font-medium">
-            <Check className="w-3.5 h-3.5" /> Ответы отправлены агенту
-          </span>
-        ) : (
+      {/* Footer navigation: Back / Next / Submit */}
+      <div className="px-3.5 py-2.5 bg-[#FAFAFA] border-t border-zinc-200/70 flex items-center justify-between">
+        <div>
+          {step > 0 && (
+            <button
+              type="button"
+              onClick={() => setStep((s) => s - 1)}
+              className="px-3 py-1.5 rounded-lg text-zinc-600 hover:bg-zinc-200/60 font-medium cursor-pointer transition-colors"
+            >
+              Назад
+            </button>
+          )}
+        </div>
+
+        {isLast ? (
           <button
             type="button"
             onClick={() => setSubmitted(true)}
-            className="px-3.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-medium cursor-pointer"
+            className="px-3.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white font-medium cursor-pointer transition-colors"
           >
-            Отправить ответы
+            Отправить
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setStep((s) => s + 1)}
+            className="px-3.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white font-medium cursor-pointer transition-colors"
+          >
+            Дальше
           </button>
         )}
       </div>
@@ -131,7 +187,6 @@ const ChartBlock: React.FC<{
 
   const linePath = coords.map((c, i) => `${i === 0 ? 'M' : 'L'}${c.x},${c.y}`).join(' ');
   const areaPath = `${linePath} L${coords[coords.length - 1].x},${h - padY} L${coords[0].x},${h - padY} Z`;
-
   const active = hoverIdx !== null ? coords[hoverIdx] : coords[coords.length - 1];
 
   return (
@@ -139,9 +194,7 @@ const ChartBlock: React.FC<{
       <div className="flex items-baseline justify-between gap-2">
         <div>
           <span className="font-medium text-zinc-900">{block.title}</span>
-          {block.subtitle && (
-            <span className="text-zinc-400 ml-2">{block.subtitle}</span>
-          )}
+          {block.subtitle && <span className="text-zinc-400 ml-2">{block.subtitle}</span>}
         </div>
         <div className="font-mono text-zinc-900 font-semibold tabular-nums">
           {active.label}: {active.value}
@@ -186,13 +239,13 @@ const ChartBlock: React.FC<{
   );
 };
 
-/* 3. Interactive Folder & File Tree */
+/* 3. Interactive Folder & File Tree (selects file cleanly without dumping 3M lines inline) */
 const TreeNodeRow: React.FC<{
   node: FileTreeNode;
   depth: number;
-  selectedFile: FileTreeNode | null;
-  onSelectFile: (n: FileTreeNode) => void;
-}> = ({ node, depth, selectedFile, onSelectFile }) => {
+  selectedName: string | null;
+  onSelect: (name: string) => void;
+}> = ({ node, depth, selectedName, onSelect }) => {
   const [open, setOpen] = useState(depth === 0);
 
   if (node.type === 'dir') {
@@ -218,30 +271,42 @@ const TreeNodeRow: React.FC<{
               key={child.name}
               node={child}
               depth={depth + 1}
-              selectedFile={selectedFile}
-              onSelectFile={onSelectFile}
+              selectedName={selectedName}
+              onSelect={onSelect}
             />
           ))}
       </div>
     );
   }
 
-  const isSelected = selectedFile?.name === node.name;
+  const isSelected = selectedName === node.name;
   return (
     <button
       type="button"
-      onClick={() => onSelectFile(node)}
-      className={`w-full flex items-center justify-between gap-2 py-1 px-1.5 rounded-md cursor-pointer text-left ${
-        isSelected ? 'bg-zinc-200/70 text-zinc-900' : 'hover:bg-zinc-100 text-zinc-700'
+      onClick={() => onSelect(isSelected ? '' : node.name)}
+      className={`w-full flex items-center justify-between gap-2 py-1 px-1.5 rounded-md cursor-pointer text-left transition-colors ${
+        isSelected
+          ? 'bg-zinc-900 text-white'
+          : 'hover:bg-zinc-100 text-zinc-700'
       }`}
       style={{ paddingLeft: `${depth * 14 + 22}px` }}
     >
       <span className="flex items-center gap-1.5 min-w-0">
-        <FileCode2 className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+        <FileCode2
+          className={`w-3.5 h-3.5 shrink-0 ${
+            isSelected ? 'text-zinc-300' : 'text-zinc-400'
+          }`}
+        />
         <span className="font-mono text-[11.5px] truncate">{node.name}</span>
       </span>
       {node.size && (
-        <span className="font-mono text-[10px] text-zinc-400 shrink-0">{node.size}</span>
+        <span
+          className={`font-mono text-[10px] shrink-0 ${
+            isSelected ? 'text-zinc-300' : 'text-zinc-400'
+          }`}
+        >
+          {node.size}
+        </span>
       )}
     </button>
   );
@@ -250,12 +315,17 @@ const TreeNodeRow: React.FC<{
 const FolderBlock: React.FC<{
   block: Extract<InteractiveBlock, { type: 'folder' }>;
 }> = ({ block }) => {
-  const [selectedFile, setSelectedFile] = useState<FileTreeNode | null>(null);
+  const [selectedName, setSelectedName] = useState<string>('');
 
   return (
     <div className="rounded-xl border border-zinc-200 bg-white overflow-hidden text-xs">
-      <div className="px-3 py-2 border-b border-zinc-100 bg-[#FAFAFA] font-mono text-[11px] text-zinc-500">
-        {block.rootPath}
+      <div className="px-3 py-2 border-b border-zinc-100 bg-[#FAFAFA] flex items-center justify-between gap-2">
+        <span className="font-mono text-[11px] text-zinc-500">{block.rootPath}</span>
+        {selectedName && (
+          <span className="font-mono text-[10.5px] text-zinc-700">
+            выбран: {selectedName}
+          </span>
+        )}
       </div>
       <div className="p-2">
         {block.nodes.map((n) => (
@@ -263,86 +333,73 @@ const FolderBlock: React.FC<{
             key={n.name}
             node={n}
             depth={0}
-            selectedFile={selectedFile}
-            onSelectFile={setSelectedFile}
+            selectedName={selectedName || null}
+            onSelect={setSelectedName}
           />
         ))}
       </div>
-      {selectedFile?.preview && (
-        <div className="border-t border-zinc-200/70 bg-[#FAFAFA] p-3">
-          <div className="text-[10.5px] font-mono text-zinc-400 mb-1.5">
-            {selectedFile.name}
-          </div>
-          <pre className="font-mono text-[11px] text-zinc-800 overflow-x-auto whitespace-pre-wrap">
-            {selectedFile.preview}
-          </pre>
+    </div>
+  );
+};
+
+/* 4. Universal Action Card (Icon + Title + Subtitle + Action Button) */
+const ActionCardBlock: React.FC<{
+  block: Extract<InteractiveBlock, { type: 'action_card' }>;
+}> = ({ block }) => {
+  const iconEl = () => {
+    switch (block.icon) {
+      case 'plane':
+        return <Plane className="w-4 h-4 text-zinc-700" />;
+      case 'server':
+        return <Server className="w-4 h-4 text-zinc-700" />;
+      case 'file':
+        return <FileCode2 className="w-4 h-4 text-zinc-700" />;
+      case 'sparkles':
+        return <Sparkles className="w-4 h-4 text-zinc-700" />;
+      default:
+        return <Globe className="w-4 h-4 text-zinc-700" />;
+    }
+  };
+
+  return (
+    <div className="rounded-xl border border-zinc-200 bg-white px-3.5 py-3 flex items-center justify-between gap-3 text-xs">
+      <div className="flex items-center gap-3 min-w-0">
+        <div className="w-9 h-9 rounded-lg bg-[#FAFAFA] border border-zinc-200/80 flex items-center justify-center shrink-0">
+          {iconEl()}
         </div>
+        <div className="min-w-0">
+          <div className="font-semibold text-[13px] text-zinc-900 truncate">
+            {block.title}
+          </div>
+          <div className="text-[11.5px] text-zinc-500 truncate mt-0.5">
+            {block.subtitle}
+          </div>
+        </div>
+      </div>
+
+      {block.url ? (
+        <a
+          href={block.url}
+          target="_blank"
+          rel="noreferrer"
+          className="px-3 py-1.5 rounded-lg border border-zinc-200 hover:bg-zinc-50 text-zinc-800 font-medium flex items-center gap-1.5 shrink-0 transition-colors"
+        >
+          <span>{block.actionLabel}</span>
+          <ExternalLink className="w-3 h-3 text-zinc-400" />
+        </a>
+      ) : (
+        <button
+          type="button"
+          className="px-3 py-1.5 rounded-lg border border-zinc-200 hover:bg-zinc-50 text-zinc-800 font-medium shrink-0 cursor-pointer transition-colors"
+        >
+          {block.actionLabel}
+        </button>
       )}
     </div>
   );
 };
 
-/* 4. Artifact / Diff Preview */
-const ArtifactBlock: React.FC<{
-  block: Extract<InteractiveBlock, { type: 'artifact' }>;
-}> = ({ block }) => {
-  const [copied, setCopied] = useState(false);
-
-  const handleCopy = () => {
-    navigator.clipboard.writeText(block.content);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1400);
-  };
-
-  return (
-    <div className="rounded-xl border border-zinc-200 bg-white overflow-hidden text-xs">
-      <div className="px-3 py-2 border-b border-zinc-100 bg-[#FAFAFA] flex items-center justify-between gap-2">
-        <span className="font-mono font-medium text-zinc-800 flex items-center gap-1.5">
-          <FileCode2 className="w-3.5 h-3.5 text-zinc-500" />
-          {block.filename}
-        </span>
-        <div className="flex items-center gap-2 text-[11px] text-zinc-500">
-          <button
-            type="button"
-            onClick={handleCopy}
-            className="hover:text-zinc-900 flex items-center gap-1 cursor-pointer"
-          >
-            {copied ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
-            <span>{copied ? 'Скопировано' : 'Копировать'}</span>
-          </button>
-          <button
-            type="button"
-            className="hover:text-zinc-900 flex items-center gap-1 cursor-pointer"
-          >
-            <Download className="w-3 h-3" />
-          </button>
-        </div>
-      </div>
-      <div className="p-3 font-mono text-[11.5px] leading-relaxed overflow-x-auto">
-        {block.mode === 'diff' ? (
-          block.content.split('\n').map((line, i) => (
-            <div
-              key={i}
-              className={`px-1.5 -mx-1.5 rounded-xs whitespace-pre ${
-                line.startsWith('+')
-                  ? 'bg-emerald-50 text-emerald-800'
-                  : line.startsWith('-')
-                  ? 'bg-red-50 text-red-700'
-                  : 'text-zinc-600'
-              }`}
-            >
-              {line}
-            </div>
-          ))
-        ) : (
-          <pre className="text-zinc-800 whitespace-pre">{block.content}</pre>
-        )}
-      </div>
-    </div>
-  );
-};
-
-/* 5. Server Snapshot Block */
+/* 5. Server Snapshot Block (real GB / TB sizes) */
 const ServersBlock: React.FC<{
   block: Extract<InteractiveBlock, { type: 'servers' }>;
 }> = ({ block }) => (
@@ -363,9 +420,9 @@ const ServersBlock: React.FC<{
         </div>
         <div className="flex items-center gap-3 font-mono text-[11px] text-zinc-600 shrink-0">
           <span>CPU {n.cpu}%</span>
-          <span>RAM {n.ram}%</span>
-          <span className={n.disk > 80 ? 'text-amber-600 font-semibold' : ''}>
-            Disk {n.disk}%
+          <span>RAM {n.ramUsed}</span>
+          <span className={n.diskPct > 80 ? 'text-amber-600 font-semibold' : ''}>
+            {n.diskUsed}
           </span>
         </div>
       </div>
@@ -373,64 +430,153 @@ const ServersBlock: React.FC<{
   </div>
 );
 
-/* 6. Inline Browser Card */
+/* 6. Inline Browser Card with clickable URL + copy URL button */
 const BrowserCardBlock: React.FC<{
   block: Extract<InteractiveBlock, { type: 'browser_card' }>;
   onOpenBrowser?: () => void;
-}> = ({ block, onOpenBrowser }) => (
-  <div className="rounded-xl border border-zinc-200 bg-white overflow-hidden text-xs">
-    <div className="px-3 py-2 border-b border-zinc-100 bg-[#FAFAFA] flex items-center justify-between gap-2">
-      <div className="flex items-center gap-1.5 min-w-0">
-        <Globe className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
-        <span className="font-mono text-[11px] text-zinc-500 truncate">{block.url}</span>
-      </div>
-      <span className="font-mono text-[10px] text-zinc-400 shrink-0">{block.engine}</span>
-    </div>
-    <div className="p-3.5 flex items-center justify-between gap-4">
-      <div className="space-y-0.5 min-w-0">
-        <div className="font-medium text-zinc-900 truncate">{block.title}</div>
-        <div className="text-[11px] text-zinc-500">{block.note}</div>
-      </div>
-      {onOpenBrowser && (
-        <button
-          type="button"
-          onClick={onOpenBrowser}
-          className="px-2.5 py-1.5 rounded-lg border border-zinc-200 hover:bg-zinc-50 text-zinc-700 font-medium shrink-0 cursor-pointer"
-        >
-          Открыть экран
-        </button>
-      )}
-    </div>
-  </div>
-);
+}> = ({ block, onOpenBrowser }) => {
+  const [copied, setCopied] = useState(false);
 
-/* 7. Rich Links Block */
-const LinksBlock: React.FC<{
-  block: Extract<InteractiveBlock, { type: 'links' }>;
-}> = ({ block }) => (
-  <div className="rounded-xl border border-zinc-200 bg-white divide-y divide-zinc-100 text-xs overflow-hidden">
-    {block.items.map((item) => (
-      <a
-        key={item.url}
-        href={item.url}
-        target="_blank"
-        rel="noreferrer"
-        className="px-3.5 py-2.5 flex items-center justify-between gap-3 hover:bg-[#FAFAFA] transition-colors"
-      >
-        <div className="min-w-0">
-          <div className="font-medium text-zinc-900 truncate">{item.title}</div>
-          <div className="text-[11px] text-zinc-400 truncate">
-            {item.domain}
-            {item.note ? ` · ${item.note}` : ''}
+  const handleCopy = () => {
+    navigator.clipboard.writeText(block.url);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1200);
+  };
+
+  return (
+    <div className="rounded-xl border border-zinc-200 bg-white overflow-hidden text-xs">
+      <div className="px-3 py-2 border-b border-zinc-100 bg-[#FAFAFA] flex items-center justify-between gap-2">
+        <a
+          href={block.url}
+          target="_blank"
+          rel="noreferrer"
+          className="flex items-center gap-1.5 min-w-0 text-zinc-600 hover:text-zinc-900 hover:underline underline-offset-2"
+        >
+          <Globe className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+          <span className="font-mono text-[11px] truncate">{block.url}</span>
+          <ExternalLink className="w-3 h-3 text-zinc-400 shrink-0" />
+        </a>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={handleCopy}
+            title="Копировать ссылку"
+            className="text-zinc-400 hover:text-zinc-800 cursor-pointer flex items-center gap-1"
+          >
+            {copied ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+          </button>
+          <span className="font-mono text-[10px] text-zinc-400">{block.engine}</span>
+        </div>
+      </div>
+      <div className="p-3.5 flex items-center justify-between gap-4">
+        <div className="space-y-0.5 min-w-0">
+          <div className="font-medium text-zinc-900 truncate">{block.title}</div>
+          <div className="text-[11px] text-zinc-500">{block.note}</div>
+        </div>
+        {onOpenBrowser && (
+          <button
+            type="button"
+            onClick={onOpenBrowser}
+            className="px-2.5 py-1.5 rounded-lg border border-zinc-200 hover:bg-zinc-50 text-zinc-700 font-medium shrink-0 cursor-pointer"
+          >
+            Открыть экран
+          </button>
+        )}
+      </div>
+    </div>
+  );
+};
+
+/* 7. Media Block (Generated Photos with Lightbox + Video player) */
+const MediaBlock: React.FC<{
+  block: Extract<InteractiveBlock, { type: 'media' }>;
+}> = ({ block }) => {
+  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+
+  return (
+    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+      {block.items.map((item, idx) => (
+        <div
+          key={idx}
+          className="rounded-xl border border-zinc-200 bg-white overflow-hidden flex flex-col"
+        >
+          {item.kind === 'image' ? (
+            <button
+              type="button"
+              onClick={() => setLightboxUrl(item.url)}
+              className="relative aspect-video bg-zinc-100 overflow-hidden cursor-zoom-in group"
+            >
+              <img
+                src={item.url}
+                alt={item.title}
+                className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform"
+              />
+            </button>
+          ) : (
+            <div className="relative aspect-video bg-zinc-950 flex items-center justify-center">
+              <video
+                src={item.url}
+                controls
+                playsInline
+                className="w-full h-full object-cover"
+              />
+              {!item.url && (
+                <div className="text-zinc-400 flex items-center gap-1.5">
+                  <Play className="w-4 h-4" /> Видео
+                </div>
+              )}
+            </div>
+          )}
+          <div className="px-3 py-2 flex items-center justify-between gap-2 border-t border-zinc-100">
+            <div className="min-w-0">
+              <div className="font-medium text-zinc-900 truncate">{item.title}</div>
+              {item.meta && (
+                <div className="text-[10.5px] font-mono text-zinc-400 truncate">
+                  {item.meta}
+                </div>
+              )}
+            </div>
+            <a
+              href={item.url}
+              download
+              target="_blank"
+              rel="noreferrer"
+              title="Скачать"
+              className="p-1 text-zinc-400 hover:text-zinc-900 shrink-0"
+            >
+              <Download className="w-3.5 h-3.5" />
+            </a>
           </div>
         </div>
-        <ExternalLink className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-      </a>
-    ))}
-  </div>
-);
+      ))}
 
-/* 8. Structured Form Block */
+      {lightboxUrl &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-50 bg-zinc-950/80 backdrop-blur-xs flex items-center justify-center p-6"
+            onClick={() => setLightboxUrl(null)}
+          >
+            <button
+              type="button"
+              onClick={() => setLightboxUrl(null)}
+              className="absolute top-4 right-4 w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+            <img
+              src={lightboxUrl}
+              alt="preview"
+              className="max-w-full max-h-full rounded-xl shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            />
+          </div>,
+          document.body
+        )}
+    </div>
+  );
+};
+
+/* 8. Single-column Structured Input Form */
 const FormBlock: React.FC<{
   block: Extract<InteractiveBlock, { type: 'form' }>;
 }> = ({ block }) => {
@@ -444,7 +590,7 @@ const FormBlock: React.FC<{
       <div className="font-medium text-zinc-900">{block.title}</div>
       {done ? (
         <div className="text-[11px] text-emerald-700 flex items-center gap-1 font-medium">
-          <Check className="w-3.5 h-3.5" /> Параметры переданы агенту
+          <Check className="w-3.5 h-3.5" /> Ответ отправлен
         </div>
       ) : (
         <form
@@ -454,12 +600,12 @@ const FormBlock: React.FC<{
           }}
           className="space-y-2.5"
         >
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div className="space-y-2.5">
             {block.fields.map((f) =>
               f.type === 'toggle' ? (
                 <label
                   key={f.key}
-                  className="sm:col-span-2 flex items-center gap-2 text-zinc-700 cursor-pointer pt-1"
+                  className="flex items-center gap-2 text-zinc-700 cursor-pointer pt-0.5"
                 >
                   <input
                     type="checkbox"
@@ -516,8 +662,8 @@ export const InteractiveBlocks: React.FC<InteractiveBlocksProps> = ({
             return <ChartBlock key={block.id} block={block} />;
           case 'folder':
             return <FolderBlock key={block.id} block={block} />;
-          case 'artifact':
-            return <ArtifactBlock key={block.id} block={block} />;
+          case 'action_card':
+            return <ActionCardBlock key={block.id} block={block} />;
           case 'servers':
             return <ServersBlock key={block.id} block={block} />;
           case 'browser_card':
@@ -528,8 +674,8 @@ export const InteractiveBlocks: React.FC<InteractiveBlocksProps> = ({
                 onOpenBrowser={onOpenBrowser}
               />
             );
-          case 'links':
-            return <LinksBlock key={block.id} block={block} />;
+          case 'media':
+            return <MediaBlock key={block.id} block={block} />;
           case 'form':
             return <FormBlock key={block.id} block={block} />;
         }

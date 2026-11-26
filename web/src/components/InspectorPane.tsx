@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { RefreshCw } from 'lucide-react';
+import { Check, Copy, ExternalLink, RefreshCw } from 'lucide-react';
 import type {
   BotEntity,
   BrowserSession,
@@ -32,6 +32,7 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
   const [selectedMemIdx, setSelectedMemIdx] = useState(0);
   const [draftContent, setDraftContent] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
+  const [copiedUrl, setCopiedUrl] = useState(false);
 
   const currentMem = bot.memoryFiles[selectedMemIdx] ?? bot.memoryFiles[0];
   const displayMem = draftContent !== null ? draftContent : currentMem?.content ?? '';
@@ -99,13 +100,45 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
 
               <div className="rounded-xl border border-zinc-200/80 bg-white overflow-hidden">
                 <div className="px-3 py-1.5 border-b border-zinc-100 flex items-center justify-between gap-2 text-[11px] font-mono text-zinc-400">
-                  <span className="truncate">{bot.browser.url}</span>
-                  <button
-                    title="Обновить"
-                    className="hover:text-zinc-700 cursor-pointer shrink-0"
-                  >
-                    <RefreshCw className="w-3 h-3" />
-                  </button>
+                  {bot.browser.url.startsWith('http') ? (
+                    <a
+                      href={bot.browser.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="flex items-center gap-1 min-w-0 hover:text-zinc-800 hover:underline underline-offset-2"
+                    >
+                      <span className="truncate">{bot.browser.url}</span>
+                      <ExternalLink className="w-3 h-3 shrink-0" />
+                    </a>
+                  ) : (
+                    <span className="truncate">{bot.browser.url}</span>
+                  )}
+                  <div className="flex items-center gap-2 shrink-0">
+                    {bot.browser.url.startsWith('http') && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard.writeText(bot.browser.url);
+                          setCopiedUrl(true);
+                          setTimeout(() => setCopiedUrl(false), 1200);
+                        }}
+                        title="Копировать ссылку"
+                        className="hover:text-zinc-700 cursor-pointer"
+                      >
+                        {copiedUrl ? (
+                          <Check className="w-3 h-3 text-emerald-600" />
+                        ) : (
+                          <Copy className="w-3 h-3" />
+                        )}
+                      </button>
+                    )}
+                    <button
+                      title="Обновить"
+                      className="hover:text-zinc-700 cursor-pointer"
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                    </button>
+                  </div>
                 </div>
 
                 {/* Clean neutral viewport placeholder for live screenshot stream */}

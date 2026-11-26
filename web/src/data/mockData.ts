@@ -675,16 +675,15 @@ export const INITIAL_BOTS: BotEntity[] = [
         senderRole: 'bot',
         senderName: 'Интерактивные блоки',
         timestamp: '00:40',
-        content: '**1. Мультивопрос (single / multi-select + свой вариант)** — когда боту нужно уточнить 2–3 параметра перед стартом:',
+        content: '**1. Пошаговые вопросы** (`1 / 3`, вертикальный список, `Назад` / `Дальше` / `Отправить`):',
         blocks: [
           {
             type: 'questions',
             id: 'blk-q1',
-            title: 'Как разворачиваем новый сервис?',
             items: [
               {
                 id: 'q-srv',
-                question: 'На какой сервер ставим?',
+                question: 'На какой сервер разворачиваем?',
                 options: ['vpbot-host (этот VPS)', 'prod-eu-1', 'files-box-2'],
                 allowCustom: true,
               },
@@ -695,6 +694,12 @@ export const INITIAL_BOTS: BotEntity[] = [
                 options: ['Nginx + SSL', 'Systemd автозапуск', 'Алерты в Telegram', 'Бэкап в Drive'],
                 allowCustom: true,
               },
+              {
+                id: 'q-mode',
+                question: 'Как проверяем перед запуском?',
+                options: ['Сразу выкатить', 'Сначала прогнать Guard + спросить меня'],
+                allowCustom: false,
+              },
             ],
           },
         ],
@@ -704,24 +709,25 @@ export const INITIAL_BOTS: BotEntity[] = [
         senderRole: 'bot',
         senderName: 'Интерактивные блоки',
         timestamp: '00:41',
-        content: '**2. Интерактивный график** — наведи на любую точку (метрики VPS, loss обучения RunPod, цены билетов):',
+        content: '**2. Универсальная карточка (иконка + заголовок + описание + кнопка)** — и для билетов, и для ссылок, и для действий:',
         blocks: [
           {
-            type: 'chart',
-            id: 'blk-chart1',
-            title: 'Train Loss · Qwen2.5-3B Guard LoRA',
-            subtitle: 'RTX 4090 · 400 steps',
-            unit: '',
-            points: [
-              { label: 'step 50', value: 1.84 },
-              { label: 'step 100', value: 1.21 },
-              { label: 'step 150', value: 0.89 },
-              { label: 'step 200', value: 0.64 },
-              { label: 'step 250', value: 0.51 },
-              { label: 'step 300', value: 0.42 },
-              { label: 'step 350', value: 0.36 },
-              { label: 'step 400', value: 0.31 },
-            ],
+            type: 'action_card',
+            id: 'blk-act1',
+            icon: 'plane',
+            title: 'Токио → Сеул · 15 декабря',
+            subtitle: 'Zipair · прямой · вылет 08:55 · $118',
+            actionLabel: 'Открыть',
+            url: 'https://www.aviasales.com/search/TYO1512SEL1',
+          },
+          {
+            type: 'action_card',
+            id: 'blk-act2',
+            icon: 'sparkles',
+            title: 'Attention Is All You Need (arXiv)',
+            subtitle: 'arxiv.org · PDF · 15 страниц · разобрано в MEMORY.md',
+            actionLabel: 'Читать',
+            url: 'https://arxiv.org/abs/1706.03762',
           },
         ],
       },
@@ -730,7 +736,7 @@ export const INITIAL_BOTS: BotEntity[] = [
         senderRole: 'bot',
         senderName: 'Интерактивные блоки',
         timestamp: '00:41',
-        content: '**3. Дерево папки на сервере** — кликни по папке чтобы раскрыть, кликни по файлу чтобы глянуть содержимое:',
+        content: '**3. Дерево папки на сервере** (клик только выделяет файл, без вываливания 3 млн строк в чат):',
         blocks: [
           {
             type: 'folder',
@@ -741,26 +747,11 @@ export const INITIAL_BOTS: BotEntity[] = [
                 name: 'sites-available',
                 type: 'dir',
                 children: [
-                  {
-                    name: 'files.vpbot.dev',
-                    type: 'file',
-                    size: '1.1 KB',
-                    preview: 'server {\n  listen 443 ssl;\n  server_name files.vpbot.dev;\n  root /var/www/files;\n  autoindex on;\n}',
-                  },
-                  {
-                    name: 'vpbot.conf',
-                    type: 'file',
-                    size: '2.4 KB',
-                    preview: 'upstream vpbot_api {\n  server 127.0.0.1:8000;\n}',
-                  },
+                  { name: 'files.vpbot.dev', type: 'file', size: '1.1 KB' },
+                  { name: 'vpbot.conf', type: 'file', size: '2.4 KB' },
                 ],
               },
-              {
-                name: 'nginx.conf',
-                type: 'file',
-                size: '1.8 KB',
-                preview: 'worker_processes auto;\nevents { worker_connections 2048; }',
-              },
+              { name: 'nginx.conf', type: 'file', size: '1.8 KB' },
             ],
           },
         ],
@@ -770,16 +761,25 @@ export const INITIAL_BOTS: BotEntity[] = [
         senderRole: 'bot',
         senderName: 'Интерактивные блоки',
         timestamp: '00:42',
-        content: '**4. Артефакт / Diff файла** — показ изменений перед применением:',
+        content: '**4. Фото и видео** (клик по картинке открывает лайтбокс, видео прямо в плеере):',
         blocks: [
           {
-            type: 'artifact',
-            id: 'blk-diff1',
-            filename: 'files.vpbot.dev (nginx diff)',
-            language: 'nginx',
-            mode: 'diff',
-            content:
-              ' server {\n   listen 443 ssl;\n   server_name files.vpbot.dev;\n-  client_max_body_size 10m;\n+  client_max_body_size 2G;\n+  gzip on;\n   autoindex on;\n }',
+            type: 'media',
+            id: 'blk-media1',
+            items: [
+              {
+                kind: 'image',
+                url: 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?auto=format&fit=crop&w=900&q=80',
+                title: 'render_concept_01.png',
+                meta: '1920×1080 · PNG · 1.4 MB',
+              },
+              {
+                kind: 'video',
+                url: 'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4',
+                title: 'demo_preview.mp4',
+                meta: 'MP4 · 0:05 · 720p',
+              },
+            ],
           },
         ],
       },
@@ -788,15 +788,15 @@ export const INITIAL_BOTS: BotEntity[] = [
         senderRole: 'bot',
         senderName: 'Интерактивные блоки',
         timestamp: '00:42',
-        content: '**5. Сводка по серверам**, **6. Карточка браузера**, **7. Ссылки** и **8. Форма ввода параметров**:',
+        content: '**5. Серверы (в реальных GB/TB)**, **6. Браузер (кликабельный URL + копировать)** и **7. Форма ввода (1 поле на строку)**:',
         blocks: [
           {
             type: 'servers',
             id: 'blk-srv1',
             nodes: [
-              { name: 'vpbot-host', host: '127.0.0.1', cpu: 24, ram: 41, disk: 28, status: 'ok' },
-              { name: 'prod-eu-1', host: '185.214.xx.42', cpu: 37, ram: 62, disk: 54, status: 'ok' },
-              { name: 'files-box-2', host: '91.107.xx.18', cpu: 12, ram: 48, disk: 89, status: 'warn' },
+              { name: 'vpbot-host', host: '127.0.0.1', cpu: 24, ramUsed: '6.5 / 16 GB', diskUsed: '56 / 200 GB', diskPct: 28, status: 'ok' },
+              { name: 'prod-eu-1', host: '185.214.xx.42', cpu: 37, ramUsed: '19.8 / 32 GB', diskUsed: '216 / 400 GB', diskPct: 54, status: 'ok' },
+              { name: 'files-box-2', host: '91.107.xx.18', cpu: 12, ramUsed: '1.9 / 4 GB', diskUsed: '1.78 / 2.0 TB', diskPct: 89, status: 'warn' },
             ],
           },
           {
@@ -808,18 +808,10 @@ export const INITIAL_BOTS: BotEntity[] = [
             note: 'Снят скриншот 1920×1080 · лучший прямой рейс Zipair $118',
           },
           {
-            type: 'links',
-            id: 'blk-lnk1',
-            items: [
-              { title: 'Attention Is All You Need (arXiv)', url: 'https://arxiv.org/abs/1706.03762', domain: 'arxiv.org', note: 'PDF · 15 стр.' },
-              { title: 'DominikScholz/open-bot-avatar', url: 'https://github.com/DominikScholz/open-bot-avatar', domain: 'github.com', note: 'MIT · TypeScript' },
-            ],
-          },
-          {
             type: 'form',
             id: 'blk-form1',
             title: 'Настройка нового домена',
-            submitLabel: 'Применить конфиг',
+            submitLabel: 'Ответить',
             fields: [
               { key: 'domain', label: 'Домен', placeholder: 'app.vpbot.dev', defaultValue: 'app.vpbot.dev' },
               { key: 'port', label: 'Локальный порт', type: 'number', placeholder: '8080', defaultValue: '8080' },
