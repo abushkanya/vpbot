@@ -72,6 +72,77 @@ export interface SecretRequest {
   status: 'pending' | 'submitted' | 'cancelled';
 }
 
+export interface QuestionItem {
+  id: string;
+  question: string;
+  multi?: boolean;
+  options: string[];
+  allowCustom?: boolean;
+}
+
+export interface FileTreeNode {
+  name: string;
+  type: 'dir' | 'file';
+  size?: string;
+  children?: FileTreeNode[];
+  preview?: string;
+}
+
+export type InteractiveBlock =
+  | {
+      type: 'questions';
+      id: string;
+      title?: string;
+      items: QuestionItem[];
+    }
+  | {
+      type: 'chart';
+      id: string;
+      title: string;
+      subtitle?: string;
+      unit: string;
+      points: { label: string; value: number }[];
+    }
+  | {
+      type: 'folder';
+      id: string;
+      rootPath: string;
+      nodes: FileTreeNode[];
+    }
+  | {
+      type: 'artifact';
+      id: string;
+      filename: string;
+      language: string;
+      mode: 'code' | 'diff';
+      content: string;
+    }
+  | {
+      type: 'servers';
+      id: string;
+      nodes: { name: string; host: string; cpu: number; ram: number; disk: number; status: 'ok' | 'warn' }[];
+    }
+  | {
+      type: 'browser_card';
+      id: string;
+      url: string;
+      title: string;
+      engine: string;
+      note: string;
+    }
+  | {
+      type: 'links';
+      id: string;
+      items: { title: string; url: string; domain: string; note?: string }[];
+    }
+  | {
+      type: 'form';
+      id: string;
+      title: string;
+      submitLabel: string;
+      fields: { key: string; label: string; placeholder?: string; type?: 'text' | 'number' | 'toggle'; defaultValue?: string }[];
+    };
+
 export interface ChatMessage {
   id: string;
   senderRole: 'user' | 'bot' | 'system';
@@ -83,6 +154,7 @@ export interface ChatMessage {
   toolCalls?: ToolCall[];
   approval?: ApprovalRequest;
   secretRequest?: SecretRequest;
+  blocks?: InteractiveBlock[];
   isVoice?: boolean;
 }
 

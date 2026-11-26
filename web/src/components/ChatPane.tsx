@@ -23,6 +23,7 @@ import type {
 } from '../types';
 import { BotAvatar, GroupAvatarCluster } from './BotAvatar';
 import { MarkdownMessage } from './MarkdownMessage';
+import { InteractiveBlocks } from './InteractiveBlocks';
 
 interface ChatPaneProps {
   bot: BotEntity;
@@ -191,18 +192,15 @@ const InlineSecretPrompt: React.FC<{
             ))}
           </div>
 
-          <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-500">
-            <label className="flex items-center gap-1.5 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={saveToVault}
-                onChange={(e) => setSaveToVault(e.target.checked)}
-                className="accent-zinc-900 w-3.5 h-3.5 cursor-pointer"
-              />
-              <span>Сохранить в Сейф</span>
-            </label>
-            <span className="text-zinc-400">Мимо LLM · напрямую в браузер</span>
-          </div>
+          <label className="flex items-center gap-1.5 text-[11px] text-zinc-500 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={saveToVault}
+              onChange={(e) => setSaveToVault(e.target.checked)}
+              className="accent-zinc-900 w-3.5 h-3.5 cursor-pointer"
+            />
+            <span>Сохранить в Сейф</span>
+          </label>
 
           <div className="flex items-center gap-2 pt-0.5">
             <button
@@ -323,6 +321,13 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
             content={msg.content}
             formulaCopyMode={formulaCopyMode}
           />
+
+          {msg.blocks && msg.blocks.length > 0 && (
+            <InteractiveBlocks
+              blocks={msg.blocks}
+              onOpenBrowser={onOpenBrowserInspector}
+            />
+          )}
 
           {msg.approval && (
             <InlineApproval
