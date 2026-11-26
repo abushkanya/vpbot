@@ -238,7 +238,7 @@ export type AvatarShape =
 export interface BotGoal {
   title: string;
   description: string;
-  criteria: string[];
+  criteria: { id: string; text: string; done: boolean }[];
   status: 'active' | 'paused' | 'achieved';
   startedAt: string;
 }

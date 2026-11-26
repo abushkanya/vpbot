@@ -562,6 +562,11 @@ export function App() {
                 onRejectAction={handleRejectAction}
                 onSubmitSecret={handleSubmitSecret}
                 onCancelSecret={handleCancelSecret}
+                onUpdateGoal={(botId, goal) =>
+                  setBots((prev) =>
+                    prev.map((b) => (b.id === botId ? { ...b, goal } : b))
+                  )
+                }
                 onOpenBrowserInspector={() => {
                   setInspectorOpen(true);
                   setInspectorTab('live');

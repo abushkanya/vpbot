@@ -13,8 +13,11 @@ import {
   MicOff,
   Minimize2,
   PanelRight,
+  Pause,
+  Play,
   Plus,
   Target,
+  Trash2,
   X,
 } from 'lucide-react';
 import type {
@@ -43,6 +46,7 @@ interface ChatPaneProps {
   onRejectAction: (botId: string, messageId: string) => void;
   onSubmitSecret: (botId: string, messageId: string, saveToVault: boolean) => void;
   onCancelSecret: (botId: string, messageId: string) => void;
+  onUpdateGoal: (botId: string, goal: BotGoal | undefined) => void;
   onOpenBrowserInspector: () => void;
 }
 
@@ -378,27 +382,72 @@ const ActivePlanStrip: React.FC<{
 const ActiveGoalStrip: React.FC<{
   goal?: BotGoal;
   containerClass: string;
-}> = ({ goal, containerClass }) => {
+  onUpdateGoal: (goal: BotGoal | undefined) => void;
+}> = ({ goal, containerClass, onUpdateGoal }) => {
   const [modalOpen, setModalOpen] = useState(false);
+  const [draftTitle, setDraftTitle] = useState('');
+  const [draftDesc, setDraftDesc] = useState('');
+  const [draftCriteria, setDraftCriteria] = useState<
+    { id: string; text: string; done: boolean }[]
+  >([]);
+  const [newCrit, setNewCrit] = useState('');
 
   if (!goal || goal.status === 'achieved') return null;
+
+  const doneCount = goal.criteria.filter((c) => c.done).length;
+
+  const openModal = () => {
+    setDraftTitle(goal.title);
+    setDraftDesc(goal.description);
+    setDraftCriteria(goal.criteria.map((c) => ({ ...c })));
+    setNewCrit('');
+    setModalOpen(true);
+  };
+
+  const handleSave = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!draftTitle.trim()) return;
+    onUpdateGoal({
+      ...goal,
+      title: draftTitle.trim(),
+      description: draftDesc.trim(),
+      criteria: draftCriteria.filter((c) => c.text.trim().length > 0),
+    });
+    setModalOpen(false);
+  };
+
+  const addCriterion = () => {
+    if (!newCrit.trim()) return;
+    setDraftCriteria((prev) => [
+      ...prev,
+      { id: `c-${Date.now()}`, text: newCrit.trim(), done: false },
+    ]);
+    setNewCrit('');
+  };
 
   return (
     <div className="px-4 pt-1 shrink-0">
       <div className={containerClass}>
         <button
           type="button"
-          onClick={() => setModalOpen(true)}
+          onClick={openModal}
           className="w-full px-3 py-1.5 rounded-xl bg-[#FAFAFA] hover:bg-zinc-100/80 border border-zinc-200/70 flex items-center justify-between gap-3 transition-colors cursor-pointer text-left"
         >
           <div className="min-w-0 flex items-center gap-2">
             <Target className="w-3.5 h-3.5 text-zinc-700 shrink-0" />
             <span className="text-xs font-semibold text-zinc-900 shrink-0">Цель:</span>
-            <span className="text-xs font-medium vp-shimmer-text truncate">
+            <span
+              className={`text-xs font-medium truncate ${
+                goal.status === 'active' ? 'vp-shimmer-text' : 'text-zinc-400'
+              }`}
+            >
               {goal.title}
             </span>
           </div>
-          <span className="text-[11px] text-zinc-400 shrink-0">подробнее</span>
+          <span className="font-mono text-[10.5px] text-zinc-400 shrink-0 tabular-nums">
+            {goal.status === 'paused' ? 'пауза · ' : ''}
+            {doneCount}/{goal.criteria.length}
+          </span>
         </button>
       </div>
 
@@ -408,7 +457,8 @@ const ActiveGoalStrip: React.FC<{
             className="fixed inset-0 z-50 bg-zinc-900/25 backdrop-blur-[1px] flex items-center justify-center p-4"
             onClick={() => setModalOpen(false)}
           >
-            <div
+            <form
+              onSubmit={handleSave}
               className="w-full max-w-lg rounded-2xl bg-white border border-zinc-200 shadow-2xl overflow-hidden text-xs"
               onClick={(e) => e.stopPropagation()}
             >
@@ -418,6 +468,9 @@ const ActiveGoalStrip: React.FC<{
                   <h2 className="text-sm font-semibold text-zinc-900 truncate">
                     Цель агента
                   </h2>
+                  <span className="text-[11px] text-zinc-400 font-mono">
+                    {doneCount}/{draftCriteria.length}
+                  </span>
                 </div>
                 <button
                   type="button"
@@ -428,43 +481,140 @@ const ActiveGoalStrip: React.FC<{
                 </button>
               </div>
 
-              <div className="p-5 space-y-4">
+              <div className="p-5 space-y-4 max-h-[70vh] overflow-y-auto">
                 <div className="space-y-1">
-                  <div className="text-[14px] font-semibold text-zinc-900">
-                    {goal.title}
-                  </div>
-                  <div className="text-[11px] text-zinc-400">{goal.startedAt}</div>
+                  <label className="text-[11px] text-zinc-400 block">Название цели</label>
+                  <input
+                    value={draftTitle}
+                    onChange={(e) => setDraftTitle(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-zinc-200 bg-white font-medium text-zinc-900 focus:outline-none focus:border-zinc-400"
+                  />
+                  <div className="text-[10.5px] text-zinc-400">{goal.startedAt}</div>
                 </div>
 
-                <p className="text-xs leading-relaxed text-zinc-600">
-                  {goal.description}
-                </p>
+                <div className="space-y-1">
+                  <label className="text-[11px] text-zinc-400 block">Описание</label>
+                  <textarea
+                    value={draftDesc}
+                    onChange={(e) => setDraftDesc(e.target.value)}
+                    rows={3}
+                    className="w-full px-3 py-2 rounded-lg border border-zinc-200 bg-[#FAFAFA] focus:bg-white text-zinc-700 leading-relaxed focus:outline-none focus:border-zinc-400 resize-y"
+                  />
+                </div>
 
                 <div className="space-y-2 pt-2 border-t border-zinc-100">
                   <div className="text-[11px] font-medium text-zinc-400">
-                    Критерии достижения
+                    Критерии достижения (агент работает, пока все не выполнены)
                   </div>
                   <div className="space-y-1.5">
-                    {goal.criteria.map((c, i) => (
-                      <div key={i} className="flex items-start gap-2 text-zinc-800">
-                        <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-zinc-400 shrink-0" />
-                        <span>{c}</span>
+                    {draftCriteria.map((c) => (
+                      <div key={c.id} className="flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={c.done}
+                          onChange={() =>
+                            setDraftCriteria((prev) =>
+                              prev.map((item) =>
+                                item.id === c.id ? { ...item, done: !item.done } : item
+                              )
+                            )
+                          }
+                          className="accent-zinc-900 w-3.5 h-3.5 cursor-pointer shrink-0"
+                        />
+                        <input
+                          value={c.text}
+                          onChange={(e) =>
+                            setDraftCriteria((prev) =>
+                              prev.map((item) =>
+                                item.id === c.id
+                                  ? { ...item, text: e.target.value }
+                                  : item
+                              )
+                            )
+                          }
+                          className={`flex-1 px-2 py-1 rounded-md border border-transparent hover:border-zinc-200 focus:border-zinc-300 focus:bg-white focus:outline-none ${
+                            c.done ? 'text-zinc-400 line-through' : 'text-zinc-800'
+                          }`}
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDraftCriteria((prev) => prev.filter((x) => x.id !== c.id))
+                          }
+                          className="p-1 text-zinc-300 hover:text-red-600 cursor-pointer shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
                       </div>
                     ))}
+                  </div>
+
+                  <div className="flex gap-2 pt-1">
+                    <input
+                      value={newCrit}
+                      onChange={(e) => setNewCrit(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          addCriterion();
+                        }
+                      }}
+                      placeholder="Добавить критерий…"
+                      className="flex-1 px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white focus:outline-none focus:border-zinc-400"
+                    />
+                    <button
+                      type="button"
+                      onClick={addCriterion}
+                      className="px-2.5 py-1.5 rounded-lg border border-zinc-200 hover:bg-zinc-50 text-zinc-700 cursor-pointer"
+                    >
+                      Добавить
+                    </button>
                   </div>
                 </div>
               </div>
 
-              <div className="px-5 py-3 bg-[#FAFAFA] border-t border-zinc-200/70 flex items-center justify-end gap-2">
+              <div className="px-5 py-3 bg-[#FAFAFA] border-t border-zinc-200/70 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateGoal({
+                        ...goal,
+                        status: goal.status === 'active' ? 'paused' : 'active',
+                      })
+                    }
+                    className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-700 flex items-center gap-1 cursor-pointer"
+                  >
+                    {goal.status === 'active' ? (
+                      <>
+                        <Pause className="w-3 h-3" /> Пауза
+                      </>
+                    ) : (
+                      <>
+                        <Play className="w-3 h-3" /> Продолжить
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onUpdateGoal(undefined);
+                      setModalOpen(false);
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg text-zinc-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                  >
+                    Снять цель
+                  </button>
+                </div>
+
                 <button
-                  type="button"
-                  onClick={() => setModalOpen(false)}
+                  type="submit"
                   className="px-3.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white font-medium cursor-pointer"
                 >
-                  Закрыть
+                  Сохранить
                 </button>
               </div>
-            </div>
+            </form>
           </div>,
           document.body
         )}
@@ -611,6 +761,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   onRejectAction,
   onSubmitSecret,
   onCancelSecret,
+  onUpdateGoal,
   onOpenBrowserInspector,
 }) => {
   const [input, setInput] = useState('');
@@ -893,7 +1044,11 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
       </div>
 
       {/* Active Goal or Active Plan Strip above composer */}
-      <ActiveGoalStrip goal={bot.goal} containerClass={containerClass} />
+      <ActiveGoalStrip
+        goal={bot.goal}
+        containerClass={containerClass}
+        onUpdateGoal={(g) => onUpdateGoal(bot.id, g)}
+      />
       <ActivePlanStrip plan={bot.plan} containerClass={containerClass} />
 
       {/* Compact Stacked Composer (Textarea top, Controls bottom) */}

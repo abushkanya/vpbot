@@ -503,16 +503,16 @@ export const INITIAL_BOTS: BotEntity[] = [
     provider: 'DeepSeek Direct',
     status: 'idle',
     goal: {
-      title: 'Держать все 4 VPS в зелёной зоне (0 ошибок 5xx, диск < 80%)',
+      title: 'Освободить ≥100 GB на files-box-2 и заархивировать бэкапы в Drive',
       description:
-        'Автономно следить за состоянием prod-eu-1, vpbot-host и files-box-2. При превышении порогов — собирать диагностику по SSH, предлагать фикс через HITL и уведомлять в Telegram.',
+        'Агент сам перебирает старые архивы в /var/backups/old, выгружает важные дампы на Google Drive через MCP и после проверки контрольных сумм чистит диск до <65%.',
       criteria: [
-        'Отсутствие 5xx ошибок Nginx на prod-eu-1 за последние 24 часа',
-        'Свободное место на каждом VPS не ниже 20% (сейчас files-box-2 на 89%)',
-        'Все критичные systemd-юниты (nginx, postgresql, vpbot) в статусе active',
+        { id: 'c1', text: 'Проиндексированы все файлы старше 60 дней в /var/backups/old', done: true },
+        { id: 'c2', text: 'Архивы загружены в Google Drive и сверены SHA256-хэши', done: false },
+        { id: 'c3', text: 'Свободно ≥100 GB на диске files-box-2 (занято <65%)', done: false },
       ],
       status: 'active',
-      startedAt: 'Запущена 3 дня назад · фоновый режим',
+      startedAt: 'Итерация #4 · проверяет каждые 15 мин до выполнения',
     },
     mcpIds: ['mcp-telegram'],
     serverIds: ['srv-local', 'srv-prod-eu', 'srv-files'],
