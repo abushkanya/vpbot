@@ -1,11 +1,18 @@
 import React, { useState } from 'react';
 import { Lock, Pencil, Plus, Trash2, X } from 'lucide-react';
-import type { FormulaCopyMode, ProviderConfig, ServerNode, VaultSecret } from '../types';
+import type {
+  FormulaCopyMode,
+  ProviderConfig,
+  ServerNode,
+  UserProfile,
+  VaultSecret,
+} from '../types';
 import { UsagePanel } from './UsagePanel';
 
-type SettingsTab = 'general' | 'providers' | 'vault' | 'servers' | 'usage';
+type SettingsTab = 'profile' | 'general' | 'providers' | 'vault' | 'servers' | 'usage';
 
 interface SettingsModalProps {
+  userProfile: UserProfile;
   servers: ServerNode[];
   providers: ProviderConfig[];
   vault: VaultSecret[];
@@ -14,6 +21,7 @@ interface SettingsModalProps {
   guardModel: string;
   reviewerModel: string;
   summarizerModel: string;
+  onChangeUserProfile: (profile: UserProfile) => void;
   onChangeFormulaCopyMode: (mode: FormulaCopyMode) => void;
   onChangeGuardModel: (m: string) => void;
   onChangeReviewerModel: (m: string) => void;
@@ -29,6 +37,7 @@ interface SettingsModalProps {
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
+  userProfile,
   servers,
   providers,
   vault,
@@ -37,6 +46,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   guardModel,
   reviewerModel,
   summarizerModel,
+  onChangeUserProfile,
   onChangeFormulaCopyMode,
   onChangeGuardModel,
   onChangeReviewerModel,
@@ -50,7 +60,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onAddServer,
   onClose,
 }) => {
-  const [tab, setTab] = useState<SettingsTab>('providers');
+  const [tab, setTab] = useState<SettingsTab>('profile');
 
   // Vault add form
   const [showAddSecret, setShowAddSecret] = useState(false);
@@ -79,6 +89,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   );
 
   const nav: { id: SettingsTab; label: string }[] = [
+    { id: 'profile', label: 'Профиль' },
     { id: 'general', label: 'Общее' },
     { id: 'providers', label: 'Провайдеры' },
     { id: 'vault', label: 'Сейф' },
@@ -184,6 +195,70 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
 
           <div className="flex-1 overflow-y-auto p-5 space-y-5 text-xs">
+            {/* PROFILE */}
+            {tab === 'profile' && (
+              <div className="space-y-5 max-w-xl">
+                <div className="space-y-1.5">
+                  <label className="font-medium text-zinc-900 block">Имя</label>
+                  <input
+                    value={userProfile.name}
+                    onChange={(e) =>
+                      onChangeUserProfile({ ...userProfile, name: e.target.value })
+                    }
+                    placeholder="Как к тебе обращаться"
+                    className="w-full px-3 py-2 rounded-lg border border-zinc-200 bg-white focus:outline-none focus:border-zinc-400"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="font-medium text-zinc-900">
+                      О себе <span className="font-mono text-[11px] text-zinc-400 font-normal">USER.md</span>
+                    </label>
+                    <label className="flex items-center gap-1.5 text-[11px] text-zinc-500 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={userProfile.allowAgentsToEditAbout}
+                        onChange={(e) =>
+                          onChangeUserProfile({
+                            ...userProfile,
+                            allowAgentsToEditAbout: e.target.checked,
+                          })
+                        }
+                        className="accent-zinc-900 w-3.5 h-3.5 cursor-pointer"
+                      />
+                      <span>Агенты могут дополнять</span>
+                    </label>
+                  </div>
+                  <textarea
+                    value={userProfile.about}
+                    onChange={(e) =>
+                      onChangeUserProfile({ ...userProfile, about: e.target.value })
+                    }
+                    rows={5}
+                    className="w-full px-3 py-2.5 rounded-xl border border-zinc-200 bg-[#FAFAFA] focus:bg-white font-mono text-[11.5px] leading-relaxed focus:outline-none focus:border-zinc-400 resize-y"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="font-medium text-zinc-900 block">
+                    Правила для ботов <span className="font-mono text-[11px] text-zinc-400 font-normal">RULES.md</span>
+                  </label>
+                  <textarea
+                    value={userProfile.globalRules}
+                    onChange={(e) =>
+                      onChangeUserProfile({
+                        ...userProfile,
+                        globalRules: e.target.value,
+                      })
+                    }
+                    rows={6}
+                    className="w-full px-3 py-2.5 rounded-xl border border-zinc-200 bg-[#FAFAFA] focus:bg-white font-mono text-[11.5px] leading-relaxed focus:outline-none focus:border-zinc-400 resize-y"
+                  />
+                </div>
+              </div>
+            )}
+
             {/* GENERAL */}
             {tab === 'general' && (
               <div className="space-y-5 max-w-lg">

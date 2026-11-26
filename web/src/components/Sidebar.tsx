@@ -16,6 +16,7 @@ interface SidebarProps {
   bots: BotEntity[];
   activeBotId: string;
   activeSection: NavSection;
+  userName: string;
   onSelectBot: (botId: string) => void;
   onSelectSection: (section: NavSection) => void;
   onOpenNewBot: () => void;
@@ -64,6 +65,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   bots,
   activeBotId,
   activeSection,
+  userName,
   onSelectBot,
   onSelectSection,
   onOpenNewBot,
@@ -330,11 +332,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
             className="w-full px-2 py-1.5 rounded-xl hover:bg-zinc-200/50 flex items-center gap-2.5 transition-colors cursor-pointer"
           >
             <div className="w-7 h-7 rounded-full bg-zinc-900 text-white text-[11px] font-semibold flex items-center justify-center shrink-0">
-              N
+              {(userName.trim()[0] ?? 'U').toUpperCase()}
             </div>
             <div className="min-w-0 flex-1 text-left">
               <div className="text-xs font-medium text-zinc-900 truncate leading-tight">
-                Nyaa
+                {userName || 'Пользователь'}
               </div>
               <div className="text-[10.5px] text-zinc-400 truncate leading-tight">
                 vpbot-host

@@ -20,6 +20,7 @@ import type {
   PublishedApp,
   ServerNode,
   TriggerRule,
+  UserProfile,
   VaultSecret,
 } from './types';
 import { Sidebar } from './components/Sidebar';
@@ -40,6 +41,14 @@ export function App() {
   const [apps, setApps] = useState<PublishedApp[]>(INITIAL_APPS);
   const [providers, setProviders] = useState<ProviderConfig[]>(INITIAL_PROVIDERS);
   const [vault, setVault] = useState<VaultSecret[]>(INITIAL_VAULT);
+  const [userProfile, setUserProfile] = useState<UserProfile>({
+    name: 'Nyaa',
+    about:
+      '- 15 лет опыта в разработке и DevOps.\n- Основной сервер: VPS 4 vCPU / 16 GB RAM / 200 GB NVMe.\n- Часовой пояс: UTC+9.\n- Предпочтения по перелётам: прямые рейсы, вылет не раньше 08:00.',
+    allowAgentsToEditAbout: true,
+    globalRules:
+      '- Отвечай коротко, по делу, без корпоративной вежливости.\n- Перед любыми mutating-командами на серверах и тратой денег (RunPod) всегда вызывай HITL-подтверждение.\n- Для Gmail, Google Drive и TikTok используй подключённые MCP, а не браузер.',
+  });
 
   const [activeBotId, setActiveBotId] = useState<string>('bot-batya');
   const [activeSection, setActiveSection] = useState<NavSection>('chat');
@@ -484,6 +493,7 @@ export function App() {
                 bots={bots}
                 activeBotId={activeBotId}
                 activeSection={activeSection}
+                userName={userProfile.name}
                 onSelectBot={(id) => {
                   setActiveBotId(id);
                   setMobileMenuOpen(false);
@@ -519,6 +529,7 @@ export function App() {
             bots={bots}
             activeBotId={activeBotId}
             activeSection={activeSection}
+            userName={userProfile.name}
             onSelectBot={setActiveBotId}
             onSelectSection={setActiveSection}
             onOpenNewBot={() => setShowNewBotModal(true)}
@@ -635,6 +646,7 @@ export function App() {
 
       {showSettingsModal && (
         <SettingsModal
+          userProfile={userProfile}
           servers={servers}
           providers={providers}
           vault={vault}
@@ -643,6 +655,7 @@ export function App() {
           guardModel={guardModel}
           reviewerModel={reviewerModel}
           summarizerModel={summarizerModel}
+          onChangeUserProfile={setUserProfile}
           onChangeFormulaCopyMode={setFormulaCopyMode}
           onChangeGuardModel={setGuardModel}
           onChangeReviewerModel={setReviewerModel}

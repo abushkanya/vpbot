@@ -55,6 +55,13 @@ export interface ApprovalRequest {
   status: 'pending' | 'approved' | 'rejected';
 }
 
+export interface UserProfile {
+  name: string;
+  about: string;
+  allowAgentsToEditAbout: boolean;
+  globalRules: string;
+}
+
 export interface VaultSecret {
   id: string;
   ref: string;
