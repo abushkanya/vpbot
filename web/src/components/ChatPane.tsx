@@ -5,6 +5,7 @@ import {
   ArrowUp,
   ChevronDown,
   ChevronRight,
+  Lock,
   Maximize2,
   Mic,
   MicOff,
@@ -17,6 +18,7 @@ import type {
   BotEntity,
   ChatMessage,
   FormulaCopyMode,
+  SecretRequest,
   ToolCall,
 } from '../types';
 import { BotAvatar, GroupAvatarCluster } from './BotAvatar';
@@ -32,6 +34,8 @@ interface ChatPaneProps {
   onSendMessage: (botId: string, text: string, isVoice?: boolean) => void;
   onApproveAction: (botId: string, messageId: string, editedCommand?: string) => void;
   onRejectAction: (botId: string, messageId: string) => void;
+  onSubmitSecret: (botId: string, messageId: string, saveToVault: boolean) => void;
+  onCancelSecret: (botId: string, messageId: string) => void;
   onOpenBrowserInspector: () => void;
 }
 
@@ -143,12 +147,98 @@ const InlineApproval: React.FC<{
   );
 };
 
+const InlineSecretPrompt: React.FC<{
+  req: SecretRequest;
+  onSubmit: (saveToVault: boolean) => void;
+  onCancel: () => void;
+}> = ({ req, onSubmit, onCancel }) => {
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [saveToVault, setSaveToVault] = useState(false);
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const hasAll = req.fields.every((f) => (values[f.key] ?? '').trim().length > 0);
+    if (!hasAll) return;
+    setValues({});
+    onSubmit(saveToVault);
+  };
+
+  return (
+    <div className="mt-3 rounded-xl border border-zinc-200 bg-[#FAFAFA] p-3 text-xs space-y-2.5">
+      <div className="flex items-center justify-between gap-2">
+        <span className="font-medium text-zinc-900 flex items-center gap-1.5">
+          <Lock className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+          {req.title}
+        </span>
+        <span className="font-mono text-[11px] text-zinc-400">{req.targetDomain}</span>
+      </div>
+
+      {req.status === 'pending' ? (
+        <form onSubmit={handleSubmit} className="space-y-2.5">
+          <div className="space-y-2">
+            {req.fields.map((f) => (
+              <input
+                key={f.key}
+                type={f.isPassword ? 'password' : 'text'}
+                autoComplete="off"
+                value={values[f.key] ?? ''}
+                onChange={(e) =>
+                  setValues((prev) => ({ ...prev, [f.key]: e.target.value }))
+                }
+                placeholder={f.label}
+                className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white font-mono text-xs focus:outline-none focus:border-zinc-400"
+              />
+            ))}
+          </div>
+
+          <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-500">
+            <label className="flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={saveToVault}
+                onChange={(e) => setSaveToVault(e.target.checked)}
+                className="accent-zinc-900 w-3.5 h-3.5 cursor-pointer"
+              />
+              <span>Сохранить в Сейф</span>
+            </label>
+            <span className="text-zinc-400">Мимо LLM · напрямую в браузер</span>
+          </div>
+
+          <div className="flex items-center gap-2 pt-0.5">
+            <button
+              type="submit"
+              className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-medium transition-colors cursor-pointer"
+            >
+              Передать напрямую
+            </button>
+            <button
+              type="button"
+              onClick={onCancel}
+              className="px-2.5 py-1.5 rounded-lg text-zinc-500 hover:bg-zinc-200/60 text-xs transition-colors cursor-pointer"
+            >
+              Отмена
+            </button>
+          </div>
+        </form>
+      ) : (
+        <div className="text-[11px] text-zinc-500">
+          {req.status === 'submitted'
+            ? 'Передано напрямую в браузер (скрыто от модели)'
+            : 'Отменено'}
+        </div>
+      )}
+    </div>
+  );
+};
+
 interface MessageRowProps {
   msg: ChatMessage;
   bot: BotEntity;
   formulaCopyMode: FormulaCopyMode;
   onApproveAction: (botId: string, messageId: string, editedCommand?: string) => void;
   onRejectAction: (botId: string, messageId: string) => void;
+  onSubmitSecret: (botId: string, messageId: string, saveToVault: boolean) => void;
+  onCancelSecret: (botId: string, messageId: string) => void;
   onOpenBrowserInspector: () => void;
 }
 
@@ -159,6 +249,8 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
     formulaCopyMode,
     onApproveAction,
     onRejectAction,
+    onSubmitSecret,
+    onCancelSecret,
     onOpenBrowserInspector,
   }) => {
     if (msg.senderRole === 'system') {
@@ -239,6 +331,14 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
               onReject={() => onRejectAction(bot.id, msg.id)}
             />
           )}
+
+          {msg.secretRequest && (
+            <InlineSecretPrompt
+              req={msg.secretRequest}
+              onSubmit={(save) => onSubmitSecret(bot.id, msg.id, save)}
+              onCancel={() => onCancelSecret(bot.id, msg.id)}
+            />
+          )}
         </div>
       </div>
     );
@@ -257,6 +357,8 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   onSendMessage,
   onApproveAction,
   onRejectAction,
+  onSubmitSecret,
+  onCancelSecret,
   onOpenBrowserInspector,
 }) => {
   const [input, setInput] = useState('');
@@ -490,6 +592,8 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                     formulaCopyMode={formulaCopyMode}
                     onApproveAction={onApproveAction}
                     onRejectAction={onRejectAction}
+                    onSubmitSecret={onSubmitSecret}
+                    onCancelSecret={onCancelSecret}
                     onOpenBrowserInspector={onOpenBrowserInspector}
                   />
                 </div>

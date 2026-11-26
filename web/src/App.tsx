@@ -7,6 +7,7 @@ import {
   INITIAL_PROVIDERS,
   INITIAL_SERVERS,
   INITIAL_TRIGGERS,
+  INITIAL_VAULT,
 } from './data/mockData';
 import type {
   BotEntity,
@@ -19,6 +20,7 @@ import type {
   PublishedApp,
   ServerNode,
   TriggerRule,
+  VaultSecret,
 } from './types';
 import { Sidebar } from './components/Sidebar';
 import { ChatPane } from './components/ChatPane';
@@ -37,6 +39,7 @@ export function App() {
   const [triggers, setTriggers] = useState(INITIAL_TRIGGERS);
   const [apps, setApps] = useState<PublishedApp[]>(INITIAL_APPS);
   const [providers, setProviders] = useState<ProviderConfig[]>(INITIAL_PROVIDERS);
+  const [vault, setVault] = useState<VaultSecret[]>(INITIAL_VAULT);
 
   const [activeBotId, setActiveBotId] = useState<string>('bot-batya');
   const [activeSection, setActiveSection] = useState<NavSection>('chat');
@@ -394,6 +397,62 @@ export function App() {
     );
   };
 
+  const handleSubmitSecret = (
+    botId: string,
+    messageId: string,
+    saveToVault: boolean
+  ) => {
+    setBots((prev) =>
+      prev.map((b) => {
+        if (b.id !== botId) return b;
+        const updatedMsgs = b.messages.map((m) =>
+          m.id === messageId && m.secretRequest
+            ? {
+                ...m,
+                secretRequest: { ...m.secretRequest, status: 'submitted' as const },
+              }
+            : m
+        );
+        return {
+          ...b,
+          messages: [
+            ...updatedMsgs,
+            {
+              id: `sec-done-${Date.now()}`,
+              senderRole: 'bot',
+              senderName: b.name,
+              senderBadge: b.model,
+              timestamp: nowTime(),
+              content: saveToVault
+                ? 'Код подставлен напрямую в браузер, сессия `hh.ru` сохранена в Сейфе. Продолжаю отклик.'
+                : 'Код подставлен напрямую в браузер (не сохранял в Сейф). Продолжаю отклик.',
+            },
+          ],
+        };
+      })
+    );
+  };
+
+  const handleCancelSecret = (botId: string, messageId: string) => {
+    setBots((prev) =>
+      prev.map((b) =>
+        b.id === botId
+          ? {
+              ...b,
+              messages: b.messages.map((m) =>
+                m.id === messageId && m.secretRequest
+                  ? {
+                      ...m,
+                      secretRequest: { ...m.secretRequest, status: 'cancelled' as const },
+                    }
+                  : m
+              ),
+            }
+          : b
+      )
+    );
+  };
+
   const handleLogout = () => {
     setLogoutToast(true);
     setTimeout(() => setLogoutToast(false), 2000);
@@ -486,6 +545,8 @@ export function App() {
                 onSendMessage={handleSendMessage}
                 onApproveAction={handleApproveAction}
                 onRejectAction={handleRejectAction}
+                onSubmitSecret={handleSubmitSecret}
+                onCancelSecret={handleCancelSecret}
                 onOpenBrowserInspector={() => {
                   setInspectorOpen(true);
                   setInspectorTab('live');
@@ -576,6 +637,7 @@ export function App() {
         <SettingsModal
           servers={servers}
           providers={providers}
+          vault={vault}
           enabledModels={enabledModels}
           formulaCopyMode={formulaCopyMode}
           guardModel={guardModel}
@@ -589,6 +651,15 @@ export function App() {
           onToggleProviderModel={handleToggleProviderModel}
           onAddProviderModel={handleAddProviderModel}
           onRemoveProviderModel={handleRemoveProviderModel}
+          onAddVaultSecret={(sec) =>
+            setVault((prev) => [
+              { ...sec, id: `sec-${Date.now()}`, updatedAt: 'Сейчас' },
+              ...prev,
+            ])
+          }
+          onRemoveVaultSecret={(id) =>
+            setVault((prev) => prev.filter((s) => s.id !== id))
+          }
           onAddServer={handleAddServer}
           onClose={() => setShowSettingsModal(false)}
         />

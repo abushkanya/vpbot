@@ -55,6 +55,23 @@ export interface ApprovalRequest {
   status: 'pending' | 'approved' | 'rejected';
 }
 
+export interface VaultSecret {
+  id: string;
+  ref: string;
+  kind: 'login' | 'api_key' | 'ssh_key';
+  domains: string[];
+  fields: string[];
+  updatedAt: string;
+}
+
+export interface SecretRequest {
+  id: string;
+  title: string;
+  targetDomain: string;
+  fields: { key: string; label: string; isPassword?: boolean }[];
+  status: 'pending' | 'submitted' | 'cancelled';
+}
+
 export interface ChatMessage {
   id: string;
   senderRole: 'user' | 'bot' | 'system';
@@ -65,6 +82,7 @@ export interface ChatMessage {
   content: string;
   toolCalls?: ToolCall[];
   approval?: ApprovalRequest;
+  secretRequest?: SecretRequest;
   isVoice?: boolean;
 }
 

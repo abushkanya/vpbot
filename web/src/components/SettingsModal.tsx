@@ -1,13 +1,14 @@
 import React, { useState } from 'react';
-import { Pencil, Plus, Trash2, X } from 'lucide-react';
-import type { FormulaCopyMode, ProviderConfig, ServerNode } from '../types';
+import { Lock, Pencil, Plus, Trash2, X } from 'lucide-react';
+import type { FormulaCopyMode, ProviderConfig, ServerNode, VaultSecret } from '../types';
 import { UsagePanel } from './UsagePanel';
 
-type SettingsTab = 'general' | 'providers' | 'servers' | 'usage';
+type SettingsTab = 'general' | 'providers' | 'vault' | 'servers' | 'usage';
 
 interface SettingsModalProps {
   servers: ServerNode[];
   providers: ProviderConfig[];
+  vault: VaultSecret[];
   enabledModels: string[];
   formulaCopyMode: FormulaCopyMode;
   guardModel: string;
@@ -21,6 +22,8 @@ interface SettingsModalProps {
   onToggleProviderModel: (providerId: string, modelId: string) => void;
   onAddProviderModel: (providerId: string, modelId: string) => void;
   onRemoveProviderModel: (providerId: string, modelId: string) => void;
+  onAddVaultSecret: (secret: Omit<VaultSecret, 'id' | 'updatedAt'>) => void;
+  onRemoveVaultSecret: (id: string) => void;
   onAddServer: (srv: Omit<ServerNode, 'id' | 'status' | 'cpu' | 'ram' | 'disk'>) => void;
   onClose: () => void;
 }
@@ -28,6 +31,7 @@ interface SettingsModalProps {
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   servers,
   providers,
+  vault,
   enabledModels,
   formulaCopyMode,
   guardModel,
@@ -41,10 +45,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onToggleProviderModel,
   onAddProviderModel,
   onRemoveProviderModel,
+  onAddVaultSecret,
+  onRemoveVaultSecret,
   onAddServer,
   onClose,
 }) => {
   const [tab, setTab] = useState<SettingsTab>('providers');
+
+  // Vault add form
+  const [showAddSecret, setShowAddSecret] = useState(false);
+  const [secRef, setSecRef] = useState('');
+  const [secKind, setSecKind] = useState<VaultSecret['kind']>('login');
+  const [secDomains, setSecDomains] = useState('');
+  const [secLogin, setSecLogin] = useState('');
+  const [secSecretValue, setSecSecretValue] = useState('');
 
   // Add OpenAI-compatible provider state
   const [showAddProv, setShowAddProv] = useState(false);
@@ -67,9 +81,35 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const nav: { id: SettingsTab; label: string }[] = [
     { id: 'general', label: 'Общее' },
     { id: 'providers', label: 'Провайдеры' },
+    { id: 'vault', label: 'Сейф' },
     { id: 'servers', label: 'Серверы (SSH)' },
     { id: 'usage', label: 'Расходы' },
   ];
+
+  const handleCreateSecret = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!secRef.trim() || !secSecretValue.trim()) return;
+    const domains = secDomains
+      .split(',')
+      .map((d) => d.trim())
+      .filter(Boolean);
+    onAddVaultSecret({
+      ref: secRef.trim(),
+      kind: secKind,
+      domains: domains.length > 0 ? domains : ['any'],
+      fields:
+        secKind === 'login'
+          ? ['login', 'password']
+          : secKind === 'ssh_key'
+          ? ['private_key']
+          : [secRef.trim().toUpperCase()],
+    });
+    setSecRef('');
+    setSecDomains('');
+    setSecLogin('');
+    setSecSecretValue('');
+    setShowAddSecret(false);
+  };
 
   const handleCreateProvider = (e: React.FormEvent) => {
     e.preventDefault();
@@ -400,6 +440,133 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       </div>
                     );
                   })}
+                </div>
+              </div>
+            )}
+
+            {/* VAULT */}
+            {tab === 'vault' && (
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <div className="font-medium text-zinc-900">
+                      Сейф секретов (AES-256-GCM на VPS)
+                    </div>
+                    <div className="text-[11px] text-zinc-400">
+                      Модели видят только имена и домены — сырые значения подставляются бэкендом вслепую.
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => setShowAddSecret((v) => !v)}
+                    className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white font-medium flex items-center gap-1.5 cursor-pointer shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Добавить
+                  </button>
+                </div>
+
+                {showAddSecret && (
+                  <form
+                    onSubmit={handleCreateSecret}
+                    className="p-3.5 rounded-xl border border-zinc-200 bg-[#FAFAFA] space-y-2.5"
+                  >
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <input
+                        value={secRef}
+                        onChange={(e) => setSecRef(e.target.value)}
+                        placeholder="Имя (напр. aviasales_login)"
+                        className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white font-mono"
+                        required
+                      />
+                      <select
+                        value={secKind}
+                        onChange={(e) => setSecKind(e.target.value as VaultSecret['kind'])}
+                        className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white cursor-pointer"
+                      >
+                        <option value="login">Логин + пароль</option>
+                        <option value="api_key">API-ключ / ENV</option>
+                        <option value="ssh_key">SSH-ключ</option>
+                      </select>
+                      <input
+                        value={secDomains}
+                        onChange={(e) => setSecDomains(e.target.value)}
+                        placeholder="Домены (hh.ru, id.hh.ru)"
+                        className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white font-mono"
+                      />
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {secKind === 'login' && (
+                        <input
+                          value={secLogin}
+                          onChange={(e) => setSecLogin(e.target.value)}
+                          placeholder="Логин / email"
+                          className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white font-mono"
+                        />
+                      )}
+                      <input
+                        type="password"
+                        value={secSecretValue}
+                        onChange={(e) => setSecSecretValue(e.target.value)}
+                        placeholder={
+                          secKind === 'login'
+                            ? 'Пароль (шифруется, не виден LLM)'
+                            : 'Секретное значение'
+                        }
+                        className={`px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white font-mono ${
+                          secKind !== 'login' ? 'sm:col-span-2' : ''
+                        }`}
+                        required
+                      />
+                    </div>
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowAddSecret(false)}
+                        className="px-2.5 py-1 rounded-lg text-zinc-500 hover:bg-zinc-200/60 cursor-pointer"
+                      >
+                        Отмена
+                      </button>
+                      <button
+                        type="submit"
+                        className="px-3 py-1 rounded-lg bg-zinc-900 text-white font-medium cursor-pointer"
+                      >
+                        Сохранить в Сейф
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                <div className="divide-y divide-zinc-200/70 border-y border-zinc-200/70">
+                  {vault.map((sec) => (
+                    <div
+                      key={sec.id}
+                      className="py-3 flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-2">
+                          <Lock className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                          <span className="font-mono font-medium text-zinc-900">
+                            {sec.ref}
+                          </span>
+                          <span className="font-mono text-[10.5px] text-zinc-400">
+                            {sec.kind} · {sec.fields.join(', ')}
+                          </span>
+                        </div>
+                        <div className="font-mono text-[11px] text-zinc-400">
+                          Домены: {sec.domains.join(', ')} · обновлено: {sec.updatedAt}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-3 shrink-0">
+                        <span className="font-mono text-zinc-400">••••••••</span>
+                        <button
+                          onClick={() => onRemoveVaultSecret(sec.id)}
+                          title="Удалить секрет"
+                          className="p-1 text-zinc-400 hover:text-red-600 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </div>
             )}

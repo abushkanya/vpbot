@@ -6,7 +6,35 @@ import type {
   PublishedApp,
   ServerNode,
   TriggerRule,
+  VaultSecret,
 } from '../types';
+
+export const INITIAL_VAULT: VaultSecret[] = [
+  {
+    id: 'sec-hh',
+    ref: 'hh_account',
+    kind: 'login',
+    domains: ['hh.ru', 'id.hh.ru'],
+    fields: ['login', 'password'],
+    updatedAt: '3 дня назад',
+  },
+  {
+    id: 'sec-runpod',
+    ref: 'runpod_api_key',
+    kind: 'api_key',
+    domains: ['api.runpod.io'],
+    fields: ['RUNPOD_API_KEY'],
+    updatedAt: 'Вчера',
+  },
+  {
+    id: 'sec-ssh-prod',
+    ref: 'prod_eu_deploy_key',
+    kind: 'ssh_key',
+    domains: ['185.214.xx.42'],
+    fields: ['ed25519_private_key'],
+    updatedAt: '2 недели назад',
+  },
+];
 
 export const INITIAL_SERVERS: ServerNode[] = [
   {
@@ -583,6 +611,22 @@ export const INITIAL_BOTS: BotEntity[] = [
             status: 'done',
           },
         ],
+      },
+      {
+        id: 'rm3',
+        senderRole: 'bot',
+        senderName: 'Ресерчер & HH',
+        senderBadge: 'glm-4-plus',
+        timestamp: '19:24',
+        content:
+          'Чтобы откликнуться на первую вакансию, `hh.ru` запросил одноразовый код входа из SMS/почты. Введи его ниже — уйдёт напрямую в браузер, модель его не увидит.',
+        secretRequest: {
+          id: 'sr-hh-2fa',
+          title: 'Код подтверждения hh.ru (2FA)',
+          targetDomain: 'id.hh.ru',
+          fields: [{ key: 'otp', label: 'Одноразовый код', isPassword: true }],
+          status: 'pending',
+        },
       },
     ],
     plan: [
