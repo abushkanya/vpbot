@@ -9,47 +9,14 @@ interface AddMcpModalProps {
 
 type ModalTab = 'remote' | 'stdio' | 'json';
 
-const QUICK_REMOTE_PRESETS = [
-  {
-    name: 'notion-mcp',
-    label: 'Notion',
-    url: 'https://mcp.notion.com/mcp',
-    category: 'Продуктивность' as const,
-    description: 'Страницы, базы данных и поиск в Notion через официальный OAuth 2.1',
-  },
-  {
-    name: 'linear-mcp',
-    label: 'Linear',
-    url: 'https://mcp.linear.app/mcp',
-    category: 'Продуктивность' as const,
-    description: 'Задачи, циклы и проекты Linear',
-  },
-  {
-    name: 'github-mcp',
-    label: 'GitHub',
-    url: 'https://api.githubcopilot.com/mcp/',
-    category: 'DevOps' as const,
-    description: 'Репозитории, PR, Issues и GitHub Actions',
-  },
-  {
-    name: 'google-workspace-mcp',
-    label: 'Google Workspace',
-    url: 'https://mcp.vpbot.dev/google/mcp',
-    category: 'Google' as const,
-    description: 'Gmail, Drive, Calendar и Docs по OAuth 2.1',
-  },
-];
-
 export const AddMcpModal: React.FC<AddMcpModalProps> = ({ onClose, onAdd }) => {
   const [tab, setTab] = useState<ModalTab>('remote');
 
   // Remote (Streamable HTTP / SSE)
   const [name, setName] = useState('');
-  const [description, setDescription] = useState('');
   const [url, setUrl] = useState('');
   const [transport, setTransport] = useState<'http' | 'sse'>('http');
   const [authType, setAuthType] = useState<'oauth' | 'headers' | 'none'>('oauth');
-  const [category, setCategory] = useState<McpServer['category']>('Продуктивность');
   const [headers, setHeaders] = useState<{ key: string; value: string }[]>([
     { key: 'Authorization', value: 'Bearer ' },
   ]);
@@ -76,26 +43,16 @@ export const AddMcpModal: React.FC<AddMcpModalProps> = ({ onClose, onAdd }) => {
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  const applyPreset = (p: (typeof QUICK_REMOTE_PRESETS)[number]) => {
-    setName(p.name);
-    setUrl(p.url);
-    setDescription(p.description);
-    setCategory(p.category);
-    setTransport('http');
-    setAuthType('oauth');
-  };
-
   const handleSubmitRemote = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !url.trim()) return;
     onAdd({
       name: name.trim(),
       description:
-        description.trim() ||
-        (authType === 'oauth'
-          ? 'Удалённый MCP (Streamable HTTP · OAuth 2.1 PKCE)'
-          : 'Удалённый MCP сервер'),
-      category,
+        authType === 'oauth'
+          ? 'Удалённый MCP (OAuth 2.1)'
+          : 'Удалённый MCP сервер',
+      category: 'Продуктивность',
       transport,
       authType,
       endpoint: url.trim(),
@@ -170,12 +127,7 @@ export const AddMcpModal: React.FC<AddMcpModalProps> = ({ onClose, onAdd }) => {
       >
         {/* Header */}
         <div className="px-5 py-3.5 border-b border-zinc-200/70 flex items-center justify-between shrink-0">
-          <div>
-            <h2 className="text-sm font-semibold text-zinc-900">Подключить MCP сервер</h2>
-            <p className="text-[11px] text-zinc-400">
-              Streamable HTTP + OAuth 2.1 (RFC 9728 / PKCE), локальный stdio или JSON
-            </p>
-          </div>
+          <h2 className="text-sm font-semibold text-zinc-900">Подключить MCP</h2>
           <button
             onClick={onClose}
             className="w-7 h-7 rounded-md hover:bg-zinc-100 text-zinc-400 hover:text-zinc-700 flex items-center justify-center cursor-pointer"
@@ -210,23 +162,6 @@ export const AddMcpModal: React.FC<AddMcpModalProps> = ({ onClose, onAdd }) => {
         <div className="flex-1 overflow-y-auto p-5 text-xs">
           {tab === 'remote' && (
             <form onSubmit={handleSubmitRemote} className="space-y-4">
-              {/* Quick OAuth presets */}
-              <div className="space-y-1.5">
-                <div className="text-[11px] text-zinc-400">Быстрые пресеты (OAuth 2.1):</div>
-                <div className="flex flex-wrap gap-1.5">
-                  {QUICK_REMOTE_PRESETS.map((p) => (
-                    <button
-                      key={p.name}
-                      type="button"
-                      onClick={() => applyPreset(p)}
-                      className="px-2.5 py-1 rounded-lg border border-zinc-200 bg-[#FAFAFA] hover:bg-zinc-100 text-zinc-700 font-medium cursor-pointer transition-colors"
-                    >
-                      {p.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <label className="text-zinc-600 font-medium">Название</label>
