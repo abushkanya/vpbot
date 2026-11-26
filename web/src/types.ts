@@ -2,7 +2,15 @@ export type BotStatus = 'idle' | 'working' | 'waiting_approval' | 'error';
 
 export type NavSection = 'chat' | 'automations' | 'apps' | 'mcp';
 
-export type InspectorTab = 'live' | 'memory' | 'tools';
+export type InspectorTab = 'preview' | 'console' | 'browser' | 'memory' | 'tools';
+
+export interface DocumentAnnotation {
+  id: string;
+  docTitle: string;
+  location: string;
+  quote: string;
+  comment: string;
+}
 
 export type FormulaCopyMode = 'dual' | 'latex-delimited' | 'latex-raw' | 'mathml';
 

@@ -12,6 +12,7 @@ import {
 import type {
   BotEntity,
   BrowserSession,
+  DocumentAnnotation,
   FormulaCopyMode,
   InspectorTab,
   McpServer,
@@ -53,7 +54,10 @@ export function App() {
   const [activeBotId, setActiveBotId] = useState<string>('bot-batya');
   const [activeSection, setActiveSection] = useState<NavSection>('chat');
   const [inspectorOpen, setInspectorOpen] = useState(true);
-  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('live');
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('preview');
+  const [sidebarWidth, setSidebarWidth] = useState(235);
+  const [inspectorWidth, setInspectorWidth] = useState(430);
+  const [annotations, setAnnotations] = useState<DocumentAnnotation[]>([]);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [showNewBotModal, setShowNewBotModal] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
@@ -466,6 +470,61 @@ export function App() {
     );
   };
 
+  const startDragResize = (side: 'left' | 'right', e: React.MouseEvent) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = side === 'left' ? sidebarWidth : inspectorWidth;
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+
+    const onMove = (ev: MouseEvent) => {
+      const dx = ev.clientX - startX;
+      if (side === 'left') {
+        setSidebarWidth(Math.max(185, Math.min(340, startW + dx)));
+      } else {
+        setInspectorWidth(Math.max(300, Math.min(760, startW - dx)));
+      }
+    };
+
+    const onUp = () => {
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  const handleRunConsoleCommand = (botId: string, host: string, cmd: string) => {
+    const out =
+      cmd === 'clear'
+        ? null
+        : cmd.includes('df')
+        ? 'Filesystem      Size  Used Avail Use% Mounted on\n/dev/vda1       200G   56G  144G  28% /'
+        : cmd.includes('uptime')
+        ? '01:28:14 up 18 days,  4:12,  1 user,  load average: 0.24, 0.31, 0.28'
+        : cmd.includes('nginx -t')
+        ? 'nginx: configuration file /etc/nginx/nginx.conf test is successful'
+        : `executed "${cmd}" on ${host} (exit 0)`;
+
+    setBots((prev) =>
+      prev.map((b) => {
+        if (b.id !== botId) return b;
+        if (out === null) return { ...b, terminal: [] };
+        return {
+          ...b,
+          terminal: [
+            ...b.terminal,
+            { id: `c-${Date.now()}`, host, text: `$ ${cmd}`, type: 'cmd' },
+            { id: `o-${Date.now() + 1}`, host, text: out, type: 'ok' },
+          ],
+        };
+      })
+    );
+  };
+
   const handleLogout = () => {
     setLogoutToast(true);
     setTimeout(() => setLogoutToast(false), 2000);
@@ -487,8 +546,8 @@ export function App() {
         <div className="w-8" />
       </div>
 
-      {/* Main 2 + 6 + 4 Grid */}
-      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 relative">
+      {/* Main Resizable Split Workspace */}
+      <div className="flex-1 min-h-0 flex relative overflow-hidden">
         {/* Mobile Sidebar Drawer */}
         {mobileMenuOpen && (
           <div className="lg:hidden fixed inset-0 z-40 flex">
@@ -527,8 +586,11 @@ export function App() {
           </div>
         )}
 
-        {/* Left Column (2 / 12) */}
-        <div className="hidden lg:block lg:col-span-2 min-h-0 overflow-hidden">
+        {/* Left Resizable Sidebar */}
+        <div
+          className="hidden lg:block h-full shrink-0 overflow-hidden"
+          style={{ width: sidebarWidth }}
+        >
           <Sidebar
             bots={bots}
             activeBotId={activeBotId}
@@ -542,19 +604,27 @@ export function App() {
           />
         </div>
 
+        {/* Left Resize Handle */}
+        <div
+          onMouseDown={(e) => startDragResize('left', e)}
+          title="Потяни для изменения ширины"
+          className="hidden lg:block w-1 -ml-0.5 cursor-col-resize hover:bg-blue-400/50 active:bg-blue-500/60 transition-colors shrink-0 z-10"
+        />
+
         {/* Center + Right Columns */}
         {activeSection === 'chat' ? (
           <>
-            <div
-              className={`min-h-0 overflow-hidden ${
-                inspectorOpen ? 'lg:col-span-6' : 'lg:col-span-10'
-              }`}
-            >
+            <div className="flex-1 min-w-0 h-full overflow-hidden">
               <ChatPane
                 bot={activeBot}
                 availableModels={enabledModels}
                 inspectorOpen={inspectorOpen}
                 formulaCopyMode={formulaCopyMode}
+                annotations={annotations}
+                onClearAnnotations={() => setAnnotations([])}
+                onRemoveAnnotation={(id) =>
+                  setAnnotations((prev) => prev.filter((a) => a.id !== id))
+                }
                 onToggleInspector={() => setInspectorOpen((v) => !v)}
                 onChangeModel={handleChangeModel}
                 onSendMessage={handleSendMessage}
@@ -569,28 +639,50 @@ export function App() {
                 }
                 onOpenBrowserInspector={() => {
                   setInspectorOpen(true);
-                  setInspectorTab('live');
+                  setInspectorTab('browser');
                 }}
               />
             </div>
 
             {inspectorOpen && (
-              <div className="hidden lg:block lg:col-span-4 min-h-0 overflow-hidden">
-                <InspectorPane
-                  bot={activeBot}
-                  activeTab={inspectorTab}
-                  allMcps={mcps}
-                  allServers={servers}
-                  onChangeTab={setInspectorTab}
-                  onChangeBrowserEngine={handleChangeBrowserEngine}
-                  onSaveMemoryFile={handleSaveMemoryFile}
-                  onToggleBotMcp={handleToggleBotMcp}
+              <>
+                {/* Right Resize Handle */}
+                <div
+                  onMouseDown={(e) => startDragResize('right', e)}
+                  title="Потяни для изменения ширины"
+                  className="hidden lg:block w-1 -mr-0.5 cursor-col-resize hover:bg-blue-400/50 active:bg-blue-500/60 transition-colors shrink-0 z-10"
                 />
-              </div>
+                <div
+                  className="hidden lg:block h-full shrink-0 overflow-hidden"
+                  style={{ width: inspectorWidth }}
+                >
+                  <InspectorPane
+                    bot={activeBot}
+                    activeTab={inspectorTab}
+                    allMcps={mcps}
+                    allServers={servers}
+                    annotations={annotations}
+                    onChangeTab={setInspectorTab}
+                    onChangeBrowserEngine={handleChangeBrowserEngine}
+                    onSaveMemoryFile={handleSaveMemoryFile}
+                    onToggleBotMcp={handleToggleBotMcp}
+                    onAddAnnotation={(ann) =>
+                      setAnnotations((prev) => [
+                        ...prev,
+                        { ...ann, id: `ann-${Date.now()}` },
+                      ])
+                    }
+                    onRemoveAnnotation={(id) =>
+                      setAnnotations((prev) => prev.filter((a) => a.id !== id))
+                    }
+                    onRunConsoleCommand={handleRunConsoleCommand}
+                  />
+                </div>
+              </>
             )}
           </>
         ) : (
-          <div className="lg:col-span-10 min-h-0 overflow-hidden">
+          <div className="flex-1 min-w-0 h-full overflow-hidden">
             <WorkspacePages
               section={activeSection}
               triggers={triggers}

@@ -25,6 +25,7 @@ import type {
   BotEntity,
   BotGoal,
   ChatMessage,
+  DocumentAnnotation,
   FormulaCopyMode,
   PlanStep,
   SecretRequest,
@@ -39,6 +40,9 @@ interface ChatPaneProps {
   availableModels: string[];
   inspectorOpen: boolean;
   formulaCopyMode: FormulaCopyMode;
+  annotations: DocumentAnnotation[];
+  onClearAnnotations: () => void;
+  onRemoveAnnotation: (id: string) => void;
   onToggleInspector: () => void;
   onChangeModel: (botId: string, model: string) => void;
   onSendMessage: (botId: string, text: string, isVoice?: boolean) => void;
@@ -754,6 +758,9 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   availableModels,
   inspectorOpen,
   formulaCopyMode,
+  annotations,
+  onClearAnnotations,
+  onRemoveAnnotation,
   onToggleInspector,
   onChangeModel,
   onSendMessage,
@@ -879,8 +886,21 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
 
   const handleSend = () => {
     const trimmed = input.trim();
-    if (!trimmed) return;
-    onSendMessage(bot.id, trimmed, false);
+    if (!trimmed && annotations.length === 0) return;
+
+    let payload = trimmed;
+    if (annotations.length > 0) {
+      const annBlock = annotations
+        .map(
+          (a) =>
+            `> **${a.docTitle} (${a.location})** — «${a.quote}»\n> Комментарий: ${a.comment}`
+        )
+        .join('\n\n');
+      payload = trimmed ? `${annBlock}\n\n${trimmed}` : annBlock;
+      onClearAnnotations();
+    }
+
+    onSendMessage(bot.id, payload, false);
     setInput('');
   };
 
@@ -1043,6 +1063,46 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
         )}
       </div>
 
+      {/* Pending Document Annotations Batch above composer */}
+      {annotations.length > 0 && (
+        <div className="px-4 pt-1 shrink-0">
+          <div
+            className={`${containerClass} rounded-xl bg-[#FAFAFA] border border-zinc-200/80 px-3 py-2 text-xs space-y-1.5`}
+          >
+            <div className="flex items-center justify-between text-[11px] text-zinc-500">
+              <span className="font-medium text-zinc-800">
+                Комментарии к документу ({annotations.length})
+              </span>
+              <button
+                type="button"
+                onClick={onClearAnnotations}
+                className="text-zinc-400 hover:text-zinc-700 cursor-pointer"
+              >
+                Очистить
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {annotations.map((a) => (
+                <span
+                  key={a.id}
+                  className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-white border border-zinc-200 text-[11px] text-zinc-700 max-w-full"
+                >
+                  <span className="font-mono text-zinc-400 shrink-0">{a.location}:</span>
+                  <span className="truncate max-w-[180px]">{a.comment}</span>
+                  <button
+                    type="button"
+                    onClick={() => onRemoveAnnotation(a.id)}
+                    className="text-zinc-400 hover:text-red-600 cursor-pointer shrink-0"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Active Goal or Active Plan Strip above composer */}
       <ActiveGoalStrip
         goal={bot.goal}
@@ -1184,7 +1244,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
               <button
                 type="button"
                 onClick={handleSend}
-                disabled={!input.trim()}
+                disabled={!input.trim() && annotations.length === 0}
                 className="w-7 h-7 rounded-lg bg-zinc-900 hover:bg-zinc-800 disabled:bg-zinc-200 disabled:text-zinc-400 text-white flex items-center justify-center transition-colors cursor-pointer"
               >
                 <ArrowUp className="w-3.5 h-3.5" />
