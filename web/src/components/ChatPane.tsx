@@ -3,7 +3,7 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   ArrowDown,
   ArrowUp,
-  Brain,
+  Check,
   ChevronDown,
   ChevronRight,
   Lock,
@@ -371,8 +371,35 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   const [isRecording, setIsRecording] = useState(false);
   const [fullWidth, setFullWidth] = useState(false);
   const [reasoningEffort, setReasoningEffort] = useState<'off' | 'low' | 'medium' | 'high'>('medium');
+  const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const modelPickerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!modelPickerOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (modelPickerRef.current && !modelPickerRef.current.contains(e.target as Node)) {
+        setModelPickerOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setModelPickerOpen(false);
+    };
+    document.addEventListener('mousedown', onDocClick);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [modelPickerOpen]);
+
+  const reasoningLabel: Record<'off' | 'low' | 'medium' | 'high', string> = {
+    off: 'Off',
+    low: 'Low',
+    medium: 'Medium',
+    high: 'High',
+  };
 
   const allMessages = bot.messages;
 
@@ -632,7 +659,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
           />
 
           <div className="px-2 pb-1.5 flex items-center justify-between gap-2">
-            {/* Left: + | Model | Reasoning effort */}
+            {/* Left: + | Custom Model & Reasoning Popover */}
             <div className="flex items-center gap-1 min-w-0">
               <button
                 type="button"
@@ -643,38 +670,80 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
               </button>
 
               {bot.kind === 'single' && (
-                <select
-                  value={bot.model}
-                  onChange={(e) => onChangeModel(bot.id, e.target.value)}
-                  title="Модель"
-                  className="h-7 text-[11.5px] font-mono text-zinc-600 hover:text-zinc-900 bg-transparent hover:bg-zinc-200/50 rounded-lg px-2 focus:outline-none cursor-pointer max-w-[165px] truncate"
-                >
-                  {availableModels.map((m) => (
-                    <option key={m} value={m}>
-                      {m}
-                    </option>
-                  ))}
-                </select>
-              )}
+                <div ref={modelPickerRef} className="relative min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setModelPickerOpen((v) => !v)}
+                    className={`h-7 px-2 rounded-lg flex items-center gap-1.5 text-xs transition-colors cursor-pointer max-w-full ${
+                      modelPickerOpen
+                        ? 'bg-zinc-200/70'
+                        : 'hover:bg-zinc-200/50'
+                    }`}
+                  >
+                    <span className="font-semibold text-zinc-800 truncate">
+                      {bot.model}
+                    </span>
+                    <span className="text-zinc-400 font-normal shrink-0">
+                      {reasoningLabel[reasoningEffort]}
+                    </span>
+                    <ChevronDown className="w-3 h-3 text-zinc-400 shrink-0" />
+                  </button>
 
-              <div className="inline-flex items-center h-7 rounded-lg hover:bg-zinc-200/50 px-1.5 text-zinc-500 hover:text-zinc-900 transition-colors">
-                <Brain className="w-3.5 h-3.5 shrink-0 mr-1 text-zinc-400" />
-                <select
-                  value={reasoningEffort}
-                  onChange={(e) =>
-                    setReasoningEffort(
-                      e.target.value as 'off' | 'low' | 'medium' | 'high'
-                    )
-                  }
-                  title="Уровень рассуждений"
-                  className="text-[11.5px] bg-transparent focus:outline-none cursor-pointer"
-                >
-                  <option value="off">Без дум</option>
-                  <option value="low">Low</option>
-                  <option value="medium">Medium</option>
-                  <option value="high">High</option>
-                </select>
-              </div>
+                  {modelPickerOpen && (
+                    <div className="absolute bottom-full left-0 mb-2 w-64 rounded-xl bg-white border border-zinc-200 shadow-xl z-30 overflow-hidden">
+                      {/* Models list */}
+                      <div className="p-1.5 max-h-52 overflow-y-auto">
+                        <div className="px-2 py-1 text-[10.5px] font-medium text-zinc-400">
+                          Модель
+                        </div>
+                        {availableModels.map((m) => {
+                          const active = m === bot.model;
+                          return (
+                            <button
+                              key={m}
+                              type="button"
+                              onClick={() => onChangeModel(bot.id, m)}
+                              className={`w-full px-2 py-1.5 rounded-lg text-left text-xs flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                                active
+                                  ? 'bg-zinc-100 text-zinc-900 font-medium'
+                                  : 'text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900'
+                              }`}
+                            >
+                              <span className="font-mono text-[11.5px] truncate">{m}</span>
+                              {active && (
+                                <Check className="w-3.5 h-3.5 text-zinc-900 shrink-0" />
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {/* Reasoning effort segmented control */}
+                      <div className="p-2 border-t border-zinc-100 bg-[#FAFAFA] space-y-1.5">
+                        <div className="px-0.5 text-[10.5px] font-medium text-zinc-400">
+                          Рассуждения
+                        </div>
+                        <div className="grid grid-cols-4 gap-1 bg-zinc-200/60 p-0.5 rounded-lg text-[11px]">
+                          {(['off', 'low', 'medium', 'high'] as const).map((lvl) => (
+                            <button
+                              key={lvl}
+                              type="button"
+                              onClick={() => setReasoningEffort(lvl)}
+                              className={`py-1 rounded-md transition-colors cursor-pointer ${
+                                reasoningEffort === lvl
+                                  ? 'bg-white text-zinc-900 font-medium shadow-2xs'
+                                  : 'text-zinc-500 hover:text-zinc-800'
+                              }`}
+                            >
+                              {reasoningLabel[lvl]}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Right: Mic | Send */}
