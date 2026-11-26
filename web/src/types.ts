@@ -2,7 +2,7 @@ export type BotStatus = 'idle' | 'working' | 'waiting_approval' | 'error';
 
 export type NavSection = 'chat' | 'automations' | 'apps' | 'mcp';
 
-export type InspectorTab = 'live' | 'plan' | 'memory' | 'tools';
+export type InspectorTab = 'live' | 'memory' | 'tools';
 
 export type FormulaCopyMode = 'dual' | 'latex-delimited' | 'latex-raw' | 'mathml';
 
@@ -177,6 +177,7 @@ export interface ChatMessage {
   approval?: ApprovalRequest;
   secretRequest?: SecretRequest;
   blocks?: InteractiveBlock[];
+  completedPlan?: PlanStep[];
   isVoice?: boolean;
 }
 

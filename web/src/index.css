@@ -92,6 +92,31 @@
   filter: drop-shadow(0 1px 3px rgba(245, 158, 11, 0.35));
 }
 
+@keyframes vp-text-wave {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.vp-shimmer-text {
+  background: linear-gradient(
+    90deg,
+    #71717a 0%,
+    #71717a 35%,
+    #09090b 50%,
+    #71717a 65%,
+    #71717a 100%
+  );
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: vp-text-wave 2.6s linear infinite;
+}
+
 /* Interactive KaTeX formulas — don't override KaTeX internal layout */
 .vp-markdown .katex {
   cursor: pointer;

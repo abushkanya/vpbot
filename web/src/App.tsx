@@ -199,6 +199,11 @@ export function App() {
           (m) => m.approval && m.approval.status === 'pending'
         );
 
+        const completedSteps = b.plan.map((p) => ({
+          ...p,
+          status: 'done' as const,
+        }));
+
         return {
           ...b,
           status: stillPending ? 'waiting_approval' : 'idle',
@@ -218,11 +223,10 @@ export function App() {
                 b.id === 'bot-batya'
                   ? 'Готово — `nginx -t` прошёл, сервис перезагружен. `files.vpbot.dev` отвечает 200 OK.'
                   : 'Под RTX 4090 поднят, обучение стартовало. Напишу, как веса соберутся.',
+              completedPlan: completedSteps.length > 0 ? completedSteps : undefined,
             },
           ],
-          plan: b.plan.map((p) =>
-            p.status === 'in_progress' ? { ...p, status: 'done' as const } : p
-          ),
+          plan: [],
           terminal: [
             ...b.terminal,
             {

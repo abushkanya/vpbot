@@ -19,6 +19,7 @@ import type {
   BotEntity,
   ChatMessage,
   FormulaCopyMode,
+  PlanStep,
   SecretRequest,
   ToolCall,
 } from '../types';
@@ -230,6 +231,146 @@ const InlineSecretPrompt: React.FC<{
   );
 };
 
+const CompletedPlanCard: React.FC<{ steps: PlanStep[] }> = ({ steps }) => {
+  const [open, setOpen] = useState(false);
+
+  return (
+    <div className="mt-2.5 rounded-xl border border-zinc-200/80 bg-[#FAFAFA] overflow-hidden text-xs">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="w-full px-3 py-2 flex items-center justify-between gap-2 hover:bg-zinc-100/70 transition-colors cursor-pointer"
+      >
+        <span className="flex items-center gap-1.5 text-zinc-700 font-medium">
+          {open ? (
+            <ChevronDown className="w-3.5 h-3.5 text-zinc-400" />
+          ) : (
+            <ChevronRight className="w-3.5 h-3.5 text-zinc-400" />
+          )}
+          <span>План выполнен</span>
+          <span className="font-mono text-[11px] text-zinc-400 font-normal">
+            {steps.length}/{steps.length}
+          </span>
+        </span>
+        <span className="text-[11px] text-emerald-700 flex items-center gap-1">
+          <Check className="w-3 h-3" /> готово
+        </span>
+      </button>
+
+      {open && (
+        <div className="px-3.5 pb-3 pt-1 space-y-1.5 border-t border-zinc-200/60 bg-white">
+          {steps.map((s) => (
+            <div key={s.id} className="flex items-start gap-2 text-zinc-500">
+              <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
+              <span>{s.title}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
+
+const ActivePlanStrip: React.FC<{
+  plan: PlanStep[];
+  containerClass: string;
+}> = ({ plan, containerClass }) => {
+  const [expanded, setExpanded] = useState(false);
+
+  const hasIncomplete = plan.some((p) => p.status !== 'done');
+  if (plan.length === 0 || !hasIncomplete) return null;
+
+  const activeIdx = plan.findIndex((p) => p.status === 'in_progress');
+  const currentIdx = activeIdx !== -1 ? activeIdx : plan.findIndex((p) => p.status === 'pending');
+  const currentStep = plan[currentIdx] ?? plan[0];
+  const prevStep = currentIdx > 0 ? plan[currentIdx - 1] : null;
+  const nextStep = currentIdx < plan.length - 1 ? plan[currentIdx + 1] : null;
+  const doneCount = plan.filter((p) => p.status === 'done').length;
+
+  return (
+    <div className="px-4 pt-1 shrink-0">
+      <div
+        className={`${containerClass} relative`}
+        onMouseEnter={() => setExpanded(true)}
+        onMouseLeave={() => setExpanded(false)}
+      >
+        {/* Expanded full plan popover upward */}
+        {expanded && (
+          <div className="absolute bottom-full left-0 right-0 mb-1.5 rounded-xl bg-white border border-zinc-200 shadow-lg p-3 z-20 text-xs space-y-2">
+            <div className="flex items-center justify-between text-[11px] text-zinc-400">
+              <span className="font-medium text-zinc-700">План выполнения</span>
+              <span className="font-mono tabular-nums">
+                {doneCount} / {plan.length}
+              </span>
+            </div>
+            <div className="space-y-1.5">
+              {plan.map((s) => (
+                <div key={s.id} className="flex items-start gap-2">
+                  <span
+                    className={`mt-1.5 w-1.5 h-1.5 rounded-full shrink-0 ${
+                      s.status === 'done'
+                        ? 'bg-emerald-500'
+                        : s.status === 'in_progress'
+                        ? 'bg-zinc-900'
+                        : 'bg-zinc-300'
+                    }`}
+                  />
+                  <span
+                    className={
+                      s.status === 'done'
+                        ? 'text-zinc-400 line-through'
+                        : s.status === 'in_progress'
+                        ? 'text-zinc-900 font-medium'
+                        : 'text-zinc-600'
+                    }
+                  >
+                    {s.title}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Compact 1-line strip with shimmering current goal & 3 connected dots */}
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          className="w-full px-3 py-1.5 rounded-xl bg-[#FAFAFA] hover:bg-zinc-100/80 border border-zinc-200/70 flex items-center justify-between gap-3 transition-colors cursor-pointer"
+        >
+          <div className="min-w-0 flex items-center gap-2">
+            <span className="text-xs font-medium vp-shimmer-text truncate">
+              {currentStep.title}
+            </span>
+          </div>
+
+          {/* 3 connected dots (prev — current — next) */}
+          <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center">
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  prevStep ? 'bg-zinc-400' : 'bg-zinc-200'
+                }`}
+              />
+              <span className="w-3 h-[1.5px] bg-zinc-300" />
+              <span className="w-2.5 h-2.5 rounded-full bg-zinc-900 ring-2 ring-zinc-200" />
+              <span className="w-3 h-[1.5px] bg-zinc-300" />
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  nextStep ? 'bg-zinc-300' : 'bg-zinc-200/50'
+                }`}
+              />
+            </div>
+            <span className="font-mono text-[10.5px] text-zinc-400 tabular-nums">
+              {currentIdx + 1}/{plan.length}
+            </span>
+          </div>
+        </button>
+      </div>
+    </div>
+  );
+};
+
 interface MessageRowProps {
   msg: ChatMessage;
   bot: BotEntity;
@@ -328,6 +469,10 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
               blocks={msg.blocks}
               onOpenBrowser={onOpenBrowserInspector}
             />
+          )}
+
+          {msg.completedPlan && msg.completedPlan.length > 0 && (
+            <CompletedPlanCard steps={msg.completedPlan} />
           )}
 
           {msg.approval && (
@@ -645,6 +790,9 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
           </button>
         )}
       </div>
+
+      {/* Active Plan Strip above composer */}
+      <ActivePlanStrip plan={bot.plan} containerClass={containerClass} />
 
       {/* Compact Stacked Composer (Textarea top, Controls bottom) */}
       <div className="px-4 pb-3 pt-1.5 shrink-0">
