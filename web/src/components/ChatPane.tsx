@@ -370,7 +370,9 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   const [input, setInput] = useState('');
   const [isRecording, setIsRecording] = useState(false);
   const [fullWidth, setFullWidth] = useState(false);
-  const [reasoningEffort, setReasoningEffort] = useState<'off' | 'low' | 'medium' | 'high'>('medium');
+  const [reasoningEffort, setReasoningEffort] = useState<
+    'off' | 'low' | 'medium' | 'high' | 'max'
+  >('medium');
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -394,11 +396,20 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
     };
   }, [modelPickerOpen]);
 
-  const reasoningLabel: Record<'off' | 'low' | 'medium' | 'high', string> = {
+  const reasoningLabel: Record<'off' | 'low' | 'medium' | 'high' | 'max', string> = {
     off: 'Off',
     low: 'Low',
     medium: 'Medium',
     high: 'High',
+    max: 'Max',
+  };
+
+  const reasoningShort: Record<'off' | 'low' | 'medium' | 'high' | 'max', string> = {
+    off: 'Off',
+    low: 'Low',
+    medium: 'Med',
+    high: 'High',
+    max: 'Max',
   };
 
   const allMessages = bot.messages;
@@ -690,7 +701,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                   </button>
 
                   {modelPickerOpen && (
-                    <div className="absolute bottom-full left-0 mb-2 w-64 rounded-xl bg-white border border-zinc-200 shadow-xl z-30 overflow-hidden">
+                    <div className="absolute bottom-full left-0 mb-2 w-72 rounded-xl bg-white border border-zinc-200 shadow-xl z-30 overflow-hidden">
                       {/* Models list */}
                       <div className="p-1.5 max-h-52 overflow-y-auto">
                         <div className="px-2 py-1 text-[10.5px] font-medium text-zinc-400">
@@ -723,8 +734,8 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                         <div className="px-0.5 text-[10.5px] font-medium text-zinc-400">
                           Рассуждения
                         </div>
-                        <div className="grid grid-cols-4 gap-1 bg-zinc-200/60 p-0.5 rounded-lg text-[11px]">
-                          {(['off', 'low', 'medium', 'high'] as const).map((lvl) => (
+                        <div className="grid grid-cols-5 gap-0.5 bg-zinc-200/60 p-0.5 rounded-lg text-[11px]">
+                          {(['off', 'low', 'medium', 'high', 'max'] as const).map((lvl) => (
                             <button
                               key={lvl}
                               type="button"
@@ -735,7 +746,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                                   : 'text-zinc-500 hover:text-zinc-800'
                               }`}
                             >
-                              {reasoningLabel[lvl]}
+                              {reasoningShort[lvl]}
                             </button>
                           ))}
                         </div>
