@@ -842,6 +842,17 @@ export function App() {
             setVault((prev) => prev.filter((s) => s.id !== id))
           }
           onAddServer={handleAddServer}
+          onRemoveServer={(id) =>
+            setServers((prev) => prev.filter((s) => s.id !== id))
+          }
+          onConfigureServerWithBot={(hostName, hostAddr) => {
+            setActiveBotId('bot-batya');
+            setActiveSection('chat');
+            handleSendMessage(
+              'bot-batya',
+              `Донастрой новый хост ${hostName} (${hostAddr}): проверь ОС, базовые утилиты и настрой сбор метрик (CPU/RAM/Disk) для vpbot.`
+            );
+          }}
           onClose={() => setShowSettingsModal(false)}
         />
       )}

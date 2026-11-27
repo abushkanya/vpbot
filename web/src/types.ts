@@ -315,8 +315,12 @@ export interface ServerNode {
   id: string;
   name: string;
   host: string;
+  port?: number;
   user: string;
   isLocal?: boolean;
+  connectionType?: 'local' | 'ssh' | 'reverse';
+  shell?: 'bash' | 'pwsh';
+  telemetryConfigured?: boolean;
   specs: string;
   status: 'online' | 'warning' | 'offline';
   cpu: number;

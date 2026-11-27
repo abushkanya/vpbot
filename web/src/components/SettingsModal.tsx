@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Lock, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { Lock, Pencil, Plus, Sparkles, Trash2, X } from 'lucide-react';
 import type {
   FormulaCopyMode,
   ProviderConfig,
@@ -8,6 +8,7 @@ import type {
   VaultSecret,
 } from '../types';
 import { UsagePanel } from './UsagePanel';
+import { AddServerModal } from './AddServerModal';
 
 type SettingsTab = 'profile' | 'general' | 'providers' | 'vault' | 'servers' | 'usage';
 
@@ -33,6 +34,8 @@ interface SettingsModalProps {
   onAddVaultSecret: (secret: Omit<VaultSecret, 'id' | 'updatedAt'>) => void;
   onRemoveVaultSecret: (id: string) => void;
   onAddServer: (srv: Omit<ServerNode, 'id' | 'status' | 'cpu' | 'ram' | 'disk'>) => void;
+  onRemoveServer: (id: string) => void;
+  onConfigureServerWithBot: (hostName: string, hostAddr: string) => void;
   onClose: () => void;
 }
 
@@ -58,6 +61,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onAddVaultSecret,
   onRemoveVaultSecret,
   onAddServer,
+  onRemoveServer,
+  onConfigureServerWithBot,
   onClose,
 }) => {
   const [tab, setTab] = useState<SettingsTab>('profile');
@@ -81,9 +86,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [newModelInput, setNewModelInput] = useState('');
 
   // Servers & General
-  const [srvName, setSrvName] = useState('');
-  const [srvHost, setSrvHost] = useState('');
-  const [srvUser, setSrvUser] = useState('root');
+  const [showAddServerModal, setShowAddServerModal] = useState(false);
   const [whisperEndpoint, setWhisperEndpoint] = useState(
     'https://api.groq.com/openai/v1/audio/transcriptions'
   );
@@ -93,7 +96,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     { id: 'general', label: 'Общее' },
     { id: 'providers', label: 'Провайдеры' },
     { id: 'vault', label: 'Сейф' },
-    { id: 'servers', label: 'Серверы (SSH)' },
+    { id: 'servers', label: 'Серверы' },
     { id: 'usage', label: 'Расходы' },
   ];
 
@@ -130,20 +133,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setProvUrl('');
     setProvKey('');
     setShowAddProv(false);
-  };
-
-  const handleAddServer = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!srvName.trim() || !srvHost.trim()) return;
-    onAddServer({
-      name: srvName.trim(),
-      host: srvHost.trim(),
-      user: srvUser.trim() || 'root',
-      specs: 'SSH Host',
-      tags: ['ssh'],
-    });
-    setSrvName('');
-    setSrvHost('');
   };
 
   return (
@@ -648,52 +637,77 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             {/* SERVERS */}
             {tab === 'servers' && (
-              <>
-                <form onSubmit={handleAddServer} className="flex gap-2">
-                  <input
-                    value={srvName}
-                    onChange={(e) => setSrvName(e.target.value)}
-                    placeholder="Имя хоста"
-                    className="flex-1 px-2.5 py-1.5 rounded-lg border border-zinc-200"
-                  />
-                  <input
-                    value={srvHost}
-                    onChange={(e) => setSrvHost(e.target.value)}
-                    placeholder="IP / Host"
-                    className="flex-1 px-2.5 py-1.5 rounded-lg border border-zinc-200 font-mono"
-                  />
-                  <input
-                    value={srvUser}
-                    onChange={(e) => setSrvUser(e.target.value)}
-                    placeholder="user"
-                    className="w-20 px-2.5 py-1.5 rounded-lg border border-zinc-200 font-mono"
-                  />
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="text-[11px] text-zinc-400">
+                    Приватные ключи генерируются и хранятся в базе VPS. Для ПК за NAT доступен обратный коннект.
+                  </div>
                   <button
-                    type="submit"
-                    className="px-3 py-1.5 rounded-lg bg-zinc-900 text-white font-medium cursor-pointer"
+                    type="button"
+                    onClick={() => setShowAddServerModal(true)}
+                    className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white font-medium flex items-center gap-1.5 cursor-pointer shrink-0"
                   >
-                    Добавить
+                    <Plus className="w-3.5 h-3.5" /> Добавить хост
                   </button>
-                </form>
+                </div>
 
-                <div className="divide-y divide-zinc-200/70 border-t border-zinc-200/70">
+                <div className="divide-y divide-zinc-200/70 border-y border-zinc-200/70">
                   {servers.map((s) => (
                     <div key={s.id} className="py-3 flex items-center justify-between gap-3">
-                      <div>
-                        <div className="font-medium text-zinc-900">{s.name}</div>
-                        <div className="font-mono text-[11px] text-zinc-400">
-                          {s.user}@{s.host} · {s.specs}
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="font-medium text-zinc-900 truncate">{s.name}</span>
+                          {s.connectionType === 'reverse' && (
+                            <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-zinc-100 text-zinc-600">
+                              reverse · {s.shell ?? 'sh'}
+                            </span>
+                          )}
+                        </div>
+                        <div className="font-mono text-[11px] text-zinc-400 truncate">
+                          {s.user}@{s.host}
+                          {s.port && s.port !== 22 ? `:${s.port}` : ''} · {s.specs}
                         </div>
                       </div>
-                      <span className="font-mono text-[11px] text-zinc-500">
-                        {s.status === 'offline'
-                          ? 'offline'
-                          : `CPU ${s.cpu}% · RAM ${s.ram}% · Disk ${s.disk}%`}
-                      </span>
+
+                      <div className="flex items-center gap-3 shrink-0">
+                        {s.telemetryConfigured === false ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onConfigureServerWithBot(
+                                s.name,
+                                `${s.user}@${s.host}${s.port && s.port !== 22 ? `:${s.port}` : ''}`
+                              );
+                              onClose();
+                            }}
+                            className="px-2 py-1 rounded-md border border-zinc-200 hover:bg-zinc-50 text-[11px] text-zinc-700 flex items-center gap-1 cursor-pointer"
+                          >
+                            <Sparkles className="w-3 h-3 text-amber-500" />
+                            Донастроить
+                          </button>
+                        ) : (
+                          <span className="font-mono text-[11px] text-zinc-500">
+                            {s.status === 'offline'
+                              ? 'offline'
+                              : `CPU ${s.cpu}% · RAM ${s.ram}% · Disk ${s.disk}%`}
+                          </span>
+                        )}
+
+                        {!s.isLocal && (
+                          <button
+                            type="button"
+                            onClick={() => onRemoveServer(s.id)}
+                            title="Удалить хост и ключ"
+                            className="p-1 text-zinc-400 hover:text-red-600 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
                     </div>
                   ))}
                 </div>
-              </>
+              </div>
             )}
 
             {/* USAGE */}
@@ -701,6 +715,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
         </div>
       </div>
+
+      {showAddServerModal && (
+        <AddServerModal
+          onAdd={onAddServer}
+          onConfigureWithBot={(hostName, hostAddr) => {
+            onConfigureServerWithBot(hostName, hostAddr);
+            onClose();
+          }}
+          onClose={() => setShowAddServerModal(false)}
+        />
+      )}
     </div>
   );
 };
