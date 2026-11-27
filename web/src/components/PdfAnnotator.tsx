@@ -4,8 +4,6 @@ import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import 'pdfjs-dist/web/pdf_viewer.css';
 import {
-  ChevronLeft,
-  ChevronRight,
   MessageSquarePlus,
   Trash2,
   ZoomIn,
@@ -21,6 +19,131 @@ interface PdfAnnotatorProps {
   onRemoveAnnotation: (id: string) => void;
 }
 
+interface PdfPageItemProps {
+  pdfDoc: pdfjsLib.PDFDocumentProxy;
+  pageNumber: number;
+  containerWidth: number;
+  scale: number;
+  scrollRoot: HTMLDivElement | null;
+  onBecomeVisible: (pageNum: number) => void;
+}
+
+const PdfPageItem: React.FC<PdfPageItemProps> = React.memo(
+  ({ pdfDoc, pageNumber, containerWidth, scale, scrollRoot, onBecomeVisible }) => {
+    const wrapperRef = useRef<HTMLDivElement>(null);
+    const canvasRef = useRef<HTMLCanvasElement>(null);
+    const textLayerRef = useRef<HTMLDivElement>(null);
+    const [inView, setInView] = useState(pageNumber <= 2);
+    const [dims, setDims] = useState<{ w: number; h: number }>({
+      w: Math.max(260, containerWidth - 32),
+      h: Math.round(Math.max(260, containerWidth - 32) * 1.294),
+    });
+
+    // Lazy-trigger rendering when page nears viewport + track current page
+    useEffect(() => {
+      const el = wrapperRef.current;
+      if (!el) return;
+      const io = new IntersectionObserver(
+        (entries) => {
+          const entry = entries[0];
+          if (!entry) return;
+          if (entry.isIntersecting) {
+            setInView(true);
+            if (entry.intersectionRatio >= 0.35) {
+              onBecomeVisible(pageNumber);
+            }
+          }
+        },
+        {
+          root: scrollRoot,
+          rootMargin: '450px 0px',
+          threshold: [0, 0.35, 0.6],
+        }
+      );
+      io.observe(el);
+      return () => io.disconnect();
+    }, [scrollRoot, pageNumber, onBecomeVisible]);
+
+    useEffect(() => {
+      if (!inView || !canvasRef.current || !textLayerRef.current) return;
+      let cancelled = false;
+      let renderTask: pdfjsLib.RenderTask | null = null;
+
+      const render = async () => {
+        const page = await pdfDoc.getPage(pageNumber);
+        if (cancelled) return;
+
+        const availableW = Math.max(260, containerWidth - 32);
+        const baseViewport = page.getViewport({ scale: 1 });
+        const fitScale = (availableW / baseViewport.width) * scale;
+        const viewport = page.getViewport({ scale: fitScale });
+
+        setDims({ w: Math.floor(viewport.width), h: Math.floor(viewport.height) });
+
+        const canvas = canvasRef.current!;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+
+        const dpr = window.devicePixelRatio || 1;
+        canvas.width = Math.floor(viewport.width * dpr);
+        canvas.height = Math.floor(viewport.height * dpr);
+        canvas.style.width = `${viewport.width}px`;
+        canvas.style.height = `${viewport.height}px`;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        renderTask = page.render({ canvasContext: ctx, viewport, canvas });
+        try {
+          await renderTask.promise;
+        } catch {
+          return;
+        }
+        if (cancelled) return;
+
+        const textLayerDiv = textLayerRef.current!;
+        textLayerDiv.innerHTML = '';
+        textLayerDiv.style.width = `${viewport.width}px`;
+        textLayerDiv.style.height = `${viewport.height}px`;
+        textLayerDiv.style.setProperty('--scale-factor', String(fitScale));
+
+        const textContent = await page.getTextContent();
+        if (cancelled) return;
+
+        const textLayer = new pdfjsLib.TextLayer({
+          textContentSource: textContent,
+          container: textLayerDiv,
+          viewport,
+        });
+        await textLayer.render();
+      };
+
+      render();
+
+      return () => {
+        cancelled = true;
+        renderTask?.cancel();
+      };
+    }, [inView, pdfDoc, pageNumber, containerWidth, scale]);
+
+    return (
+      <div
+        ref={wrapperRef}
+        data-page-number={pageNumber}
+        className="vp-pdf-page relative bg-white shadow-sm border border-zinc-200/80 shrink-0"
+        style={{ width: dims.w, minHeight: dims.h }}
+      >
+        <canvas ref={canvasRef} className="block" />
+        <div
+          ref={textLayerRef}
+          className="textLayer absolute inset-0 overflow-hidden select-text"
+        />
+        <span className="absolute bottom-1.5 right-2 pointer-events-none font-mono text-[10px] text-zinc-300">
+          {pageNumber}
+        </span>
+      </div>
+    );
+  }
+);
+
 export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
   annotations,
   onAddAnnotation,
@@ -30,7 +153,7 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
   const docTitle = 'attention.pdf';
 
   const [pdfDoc, setPdfDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null);
-  const [pageNum, setPageNum] = useState(1);
+  const [currentPage, setCurrentPage] = useState(1);
   const [numPages, setNumPages] = useState(0);
   const [scale, setScale] = useState(1.0);
   const [containerWidth, setContainerWidth] = useState(400);
@@ -47,14 +170,13 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
   const [commentInput, setCommentInput] = useState('');
 
   const containerRef = useRef<HTMLDivElement>(null);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const textLayerRef = useRef<HTMLDivElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
 
-  // Watch panel resize so PDF crisply refits to new width
+  // Watch panel resize so all PDF pages crisply refit
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
+    setContainerWidth(Math.floor(el.clientWidth || 400));
     let timer: number | undefined;
     const ro = new ResizeObserver((entries) => {
       const w = Math.floor(entries[0]?.contentRect.width ?? 400);
@@ -97,10 +219,11 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
       }
     };
     const onMouseDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
       if (
         popoverRef.current &&
-        !popoverRef.current.contains(e.target as Node) &&
-        !textLayerRef.current?.contains(e.target as Node)
+        !popoverRef.current.contains(target) &&
+        !target?.closest('.textLayer')
       ) {
         setPendingSelection(null);
         setShowCommentBox(false);
@@ -126,7 +249,7 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
         if (cancelled) return;
         setPdfDoc(doc);
         setNumPages(doc.numPages);
-        setPageNum(1);
+        setCurrentPage(1);
         setLoading(false);
       })
       .catch((err) => {
@@ -141,89 +264,34 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
     };
   }, [pdfUrl]);
 
-  // Render active page + selectable TextLayer
-  useEffect(() => {
-    if (!pdfDoc || !canvasRef.current || !textLayerRef.current) return;
-    let cancelled = false;
-    let renderTask: pdfjsLib.RenderTask | null = null;
-
-    const renderPage = async () => {
-      const page = await pdfDoc.getPage(pageNum);
-      if (cancelled) return;
-
-      const availableW = Math.max(260, containerWidth - 32);
-      const baseViewport = page.getViewport({ scale: 1 });
-      const fitScale = (availableW / baseViewport.width) * scale;
-      const viewport = page.getViewport({ scale: fitScale });
-
-      const canvas = canvasRef.current!;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
-
-      const dpr = window.devicePixelRatio || 1;
-      canvas.width = Math.floor(viewport.width * dpr);
-      canvas.height = Math.floor(viewport.height * dpr);
-      canvas.style.width = `${viewport.width}px`;
-      canvas.style.height = `${viewport.height}px`;
-
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-      renderTask = page.render({ canvasContext: ctx, viewport, canvas });
-      try {
-        await renderTask.promise;
-      } catch {
-        return;
-      }
-      if (cancelled) return;
-
-      // Render selectable PDF.js TextLayer aligned over canvas
-      const textLayerDiv = textLayerRef.current!;
-      textLayerDiv.innerHTML = '';
-      textLayerDiv.style.width = `${viewport.width}px`;
-      textLayerDiv.style.height = `${viewport.height}px`;
-      textLayerDiv.style.setProperty('--scale-factor', String(fitScale));
-
-      const textContent = await page.getTextContent();
-      if (cancelled) return;
-
-      const textLayer = new pdfjsLib.TextLayer({
-        textContentSource: textContent,
-        container: textLayerDiv,
-        viewport,
-      });
-      await textLayer.render();
-    };
-
-    renderPage();
-
-    return () => {
-      cancelled = true;
-      renderTask?.cancel();
-    };
-  }, [pdfDoc, pageNum, scale, containerWidth]);
-
   const handleMouseUp = () => {
     const sel = window.getSelection();
     const text = sel?.toString().replace(/\s+/g, ' ').trim() ?? '';
-    if (
-      text.length >= 2 &&
-      sel &&
-      sel.rangeCount > 0 &&
-      textLayerRef.current?.contains(sel.anchorNode)
-    ) {
-      const rect = sel.getRangeAt(0).getBoundingClientRect();
-      const clampedX = Math.max(160, Math.min(window.innerWidth - 180, rect.left + rect.width / 2));
-      const preferAbove = rect.top > 110;
-      const y = preferAbove ? rect.top - 10 : rect.bottom + 10;
+    if (!sel || sel.rangeCount === 0 || text.length < 2) return;
 
-      setPendingSelection({
-        quote: text.slice(0, 260),
-        location: `Стр. ${pageNum}`,
-        x: clampedX,
-        y,
-      });
-      setShowCommentBox(false);
-    }
+    const anchorEl =
+      sel.anchorNode instanceof HTMLElement
+        ? sel.anchorNode
+        : sel.anchorNode?.parentElement;
+    const pageEl = anchorEl?.closest('.vp-pdf-page') as HTMLElement | null;
+    if (!pageEl) return;
+
+    const detectedPage = pageEl.dataset.pageNumber ?? String(currentPage);
+    const rect = sel.getRangeAt(0).getBoundingClientRect();
+    const clampedX = Math.max(
+      160,
+      Math.min(window.innerWidth - 180, rect.left + rect.width / 2)
+    );
+    const preferAbove = rect.top > 110;
+    const y = preferAbove ? rect.top - 10 : rect.bottom + 10;
+
+    setPendingSelection({
+      quote: text.slice(0, 260),
+      location: `Стр. ${detectedPage}`,
+      x: clampedX,
+      y,
+    });
+    setShowCommentBox(false);
   };
 
   const handleSubmitAnnotation = (e: React.FormEvent) => {
@@ -241,6 +309,8 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
     window.getSelection()?.removeAllRanges();
   };
 
+  const pageNumbers = Array.from({ length: numPages }, (_, i) => i + 1);
+
   return (
     <div className="flex-1 min-h-0 flex flex-col">
       {/* Toolbar */}
@@ -250,31 +320,9 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
         </span>
 
         <div className="flex items-center gap-1 shrink-0">
-          <button
-            type="button"
-            disabled={pageNum <= 1}
-            onClick={() => {
-              setPendingSelection(null);
-              setPageNum((p) => Math.max(1, p - 1));
-            }}
-            className="p-1 rounded-md hover:bg-zinc-100 disabled:opacity-30 text-zinc-600 cursor-pointer"
-          >
-            <ChevronLeft className="w-3.5 h-3.5" />
-          </button>
-          <span className="font-mono text-[11px] text-zinc-600 tabular-nums px-1">
-            {pageNum}/{numPages || '–'}
+          <span className="font-mono text-[11px] text-zinc-500 tabular-nums px-1">
+            Стр. {currentPage} / {numPages || '–'}
           </span>
-          <button
-            type="button"
-            disabled={pageNum >= numPages}
-            onClick={() => {
-              setPendingSelection(null);
-              setPageNum((p) => Math.min(numPages, p + 1));
-            }}
-            className="p-1 rounded-md hover:bg-zinc-100 disabled:opacity-30 text-zinc-600 cursor-pointer"
-          >
-            <ChevronRight className="w-3.5 h-3.5" />
-          </button>
 
           <span className="w-px h-3.5 bg-zinc-200 mx-1" />
 
@@ -305,7 +353,7 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
         </div>
       </div>
 
-      {/* Real PDF Page Viewport + Selectable TextLayer */}
+      {/* Continuous Scroll All-Pages PDF Viewport */}
       <div
         ref={containerRef}
         onMouseUp={handleMouseUp}
@@ -314,26 +362,27 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
             setPendingSelection(null);
           }
         }}
-        className="flex-1 overflow-auto p-4 bg-zinc-100/70 flex flex-col items-center gap-3"
+        className="flex-1 overflow-auto p-4 bg-zinc-100/70 flex flex-col items-center gap-4"
       >
         {loading && (
           <div className="py-12 text-xs text-zinc-400">Загружаю PDF…</div>
         )}
-        {error && (
-          <div className="py-12 text-xs text-red-600">{error}</div>
-        )}
+        {error && <div className="py-12 text-xs text-red-600">{error}</div>}
 
-        <div
-          className={`relative bg-white shadow-sm border border-zinc-200/80 ${
-            loading || error ? 'hidden' : 'block'
-          }`}
-        >
-          <canvas ref={canvasRef} className="block" />
-          <div
-            ref={textLayerRef}
-            className="textLayer absolute inset-0 overflow-hidden select-text"
-          />
-        </div>
+        {!loading &&
+          !error &&
+          pdfDoc &&
+          pageNumbers.map((num) => (
+            <PdfPageItem
+              key={num}
+              pdfDoc={pdfDoc}
+              pageNumber={num}
+              containerWidth={containerWidth}
+              scale={scale}
+              scrollRoot={containerRef.current}
+              onBecomeVisible={setCurrentPage}
+            />
+          ))}
       </div>
 
       {/* Floating Selection Popover anchored right at highlighted text */}
