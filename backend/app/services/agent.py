@@ -11,7 +11,7 @@ from typing import Any
 from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langchain_core.tools import tool
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -24,7 +24,9 @@ from app.models import (
     ServerHostRow,
     TriggerRuleRow,
     UserProfileRow,
+    VaultSecretRow,
 )
+from app.routers.console import get_console_recent
 from app.services.browser_manager import browser_manager
 from app.services.compaction import (
     compact_bot_history,
@@ -33,6 +35,7 @@ from app.services.compaction import (
 from app.services.guard import evaluate_command_safety
 from app.services.llm import build_chat_model, record_usage
 from app.services.mcp_manager import build_langchain_tools_for_mcps, inspect_mcp_server
+from app.services.vault import vault_crypto
 from app.services.workspace import (
     bot_workspace_dir,
     build_topic_index,
@@ -108,8 +111,35 @@ def _build_system_prompt(
     now_str = datetime.now().strftime("%Y-%m-%d (%A) %H:%M")
     volatile_parts: list[str] = [
         f"Current local date/time: {now_str}\n"
-        "For web browsing tasks, use browser_* tools (browser_open, browser_snapshot, browser_click, browser_fill, browser_select, browser_scroll, browser_wait) — never call run_command to check the date, sleep, or curl websites."
+        "For web browsing tasks, use browser_* tools (browser_open, browser_snapshot, browser_click, browser_fill, browser_select, browser_scroll, browser_wait, browser_eval) — never call run_command to check the date, sleep, or curl websites.\n"
+        "When presenting a flight/ticket, link, structured result card, chart, server telemetry, file tree, form, or asking the user to choose from options, ALWAYS call show_action_card or show_ui_block to render a real interactive UI card instead of drawing ASCII boxes."
     ]
+    if bot.kind == "group" and bot.members_json:
+        try:
+            members = json.loads(bot.members_json)
+            if isinstance(members, list) and members:
+                m_desc = ", ".join(f"{m.get('name')} ({m.get('role', '')})" for m in members)
+                volatile_parts.append(
+                    f"## Group Room Members\nMembers in this room: {m_desc}.\n"
+                    "Coordinate work across the team using delegate_to_bot when a specialist member should handle a subtask, and synthesize a clear joint result."
+                )
+        except Exception:
+            pass
+    if bot.goal_json:
+        try:
+            goal = json.loads(bot.goal_json)
+            if isinstance(goal, dict) and goal.get("title"):
+                crit_lines = [
+                    f"- [{'x' if c.get('done') else ' '}] {c.get('text', '')}"
+                    for c in (goal.get("criteria") or [])
+                ]
+                volatile_parts.append(
+                    f"## Active Goal\nTitle: {goal.get('title')}\n"
+                    + ("\n".join(crit_lines) if crit_lines else "")
+                    + "\nWhen you believe criteria are met, call evaluate_goal_with_judge."
+                )
+        except Exception:
+            pass
     if memory:
         volatile_parts.append(f"## MEMORY.md\n{memory}")
     if topic_index:
@@ -137,6 +167,7 @@ async def _build_tools(
     allowed_servers: list[ServerHostRow],
     attached_mcps: list[McpServerRow],
     tool_log: list[dict[str, Any]],
+    blocks_log: list[dict[str, Any]],
 ) -> list[Any]:
     guard_mode = profile.guard_mode if profile and profile.guard_mode else "auto"
 
@@ -529,6 +560,283 @@ async def _build_tools(
         return out
 
     @tool
+    async def list_triggers() -> str:
+        """List all configured automations (cron, webhook, script triggers) across vpbot."""
+        t0 = time.perf_counter()
+        async with async_session_factory() as tool_db:
+            rows = (await tool_db.execute(select(TriggerRuleRow))).scalars().all()
+        lines = [
+            f"- {r.id} | {r.name} | type={r.type} | schedule={r.schedule} | bot={r.bot_id} | enabled={r.enabled} | last={r.last_run}"
+            for r in rows
+        ]
+        out = "\n".join(lines) if lines else "No automations configured yet."
+        _log("trigger.list", "system", "", out[:400], int((time.perf_counter() - t0) * 1000))
+        return out
+
+    @tool
+    async def create_cron_trigger(name: str, cron_expr: str, prompt: str, target_bot_id: str = "") -> str:
+        """Create a recurring Cron automation (5-field cron expression like '0 9 * * *' or '*/15 * * * *')."""
+        t0 = time.perf_counter()
+        tid = f"trg-{int(time.time() * 1000)}"
+        async with async_session_factory() as tool_db:
+            trg = TriggerRuleRow(
+                id=tid,
+                name=name.strip(),
+                type="cron",
+                schedule=cron_expr.strip(),
+                bot_id=target_bot_id.strip() or bot.id,
+                prompt=prompt.strip(),
+                enabled=True,
+                last_run="Никогда",
+                last_status="ok",
+            )
+            tool_db.add(trg)
+            await tool_db.commit()
+        out = f"Created cron trigger '{name.strip()}' (id={tid}, schedule='{cron_expr.strip()}')"
+        _log("trigger.create_cron", "system", f"{name} ({cron_expr})", out, int((time.perf_counter() - t0) * 1000))
+        return out
+
+    @tool
+    async def create_webhook_trigger(name: str, slug: str, prompt: str, target_bot_id: str = "") -> str:
+        """Create a Webhook automation triggered by POST /hooks/<slug> from external services."""
+        t0 = time.perf_counter()
+        tid = f"trg-{int(time.time() * 1000)}"
+        clean_slug = slug.strip().lstrip("/")
+        if not clean_slug.startswith("hooks/"):
+            endpoint = f"POST /hooks/{clean_slug}"
+        else:
+            endpoint = f"POST /{clean_slug}"
+        async with async_session_factory() as tool_db:
+            trg = TriggerRuleRow(
+                id=tid,
+                name=name.strip(),
+                type="webhook",
+                schedule=endpoint,
+                bot_id=target_bot_id.strip() or bot.id,
+                prompt=prompt.strip(),
+                enabled=True,
+                last_run="Никогда",
+                last_status="ok",
+            )
+            tool_db.add(trg)
+            await tool_db.commit()
+        out = f"Created webhook trigger '{name.strip()}' (id={tid}, endpoint='{endpoint}')"
+        _log("trigger.create_webhook", "system", endpoint, out, int((time.perf_counter() - t0) * 1000))
+        return out
+
+    @tool
+    async def toggle_trigger(trigger_id: str) -> str:
+        """Enable or disable an automation by its trigger ID."""
+        t0 = time.perf_counter()
+        async with async_session_factory() as tool_db:
+            trg = await tool_db.get(TriggerRuleRow, trigger_id.strip())
+            if not trg:
+                return f"Trigger '{trigger_id}' not found."
+            trg.enabled = not trg.enabled
+            await tool_db.commit()
+            state = "enabled" if trg.enabled else "disabled"
+        out = f"Trigger '{trigger_id}' is now {state}."
+        _log("trigger.toggle", "system", trigger_id, out, int((time.perf_counter() - t0) * 1000))
+        return out
+
+    @tool
+    async def delete_trigger(trigger_id: str) -> str:
+        """Delete an automation by its trigger ID."""
+        t0 = time.perf_counter()
+        async with async_session_factory() as tool_db:
+            res = await tool_db.execute(delete(TriggerRuleRow).where(TriggerRuleRow.id == trigger_id.strip()))
+            await tool_db.commit()
+            if res.rowcount == 0:
+                return f"Trigger '{trigger_id}' not found."
+        out = f"Deleted trigger '{trigger_id}'."
+        _log("trigger.delete", "system", trigger_id, out, int((time.perf_counter() - t0) * 1000))
+        return out
+
+    @tool
+    def console_read_recent(server_name: str = "local", max_lines: int = 40) -> str:
+        """Read recent output and user-typed commands from the shared interactive Console PTY for an allowed host."""
+        t0 = time.perf_counter()
+        target = None
+        for s in allowed_servers:
+            if server_name in ("local", "localhost") and s.is_local:
+                target = s
+                break
+            if s.name.lower() == server_name.lower() or s.id == server_name:
+                target = s
+                break
+        if not target and allowed_servers:
+            target = allowed_servers[0]
+        if not target:
+            return "No allowed hosts."
+        out = get_console_recent(target.id, max_lines=max(5, min(120, max_lines)))
+        _log("console.read", "ssh", target.name, out[:400], int((time.perf_counter() - t0) * 1000))
+        return f"Recent interactive console ({target.name}):\n{out}"
+
+    @tool
+    async def list_vault_secrets() -> str:
+        """List Vault secret references (refs, domains, field names) permitted for this bot. Raw secret values are never exposed."""
+        t0 = time.perf_counter()
+        allowed_vault_ids = set(json.loads(bot.vault_ids_json or "[]"))
+        async with async_session_factory() as tool_db:
+            rows = (await tool_db.execute(select(VaultSecretRow))).scalars().all()
+        permitted = [r for r in rows if r.id in allowed_vault_ids]
+        lines = [
+            f"- {r.ref} (kind={r.kind}, domains={json.loads(r.domains_json or '[]')}, fields={json.loads(r.fields_json or '[]')})"
+            for r in permitted
+        ]
+        out = "\n".join(lines) if lines else "No Vault secrets are attached to this bot."
+        _log("vault.list", "system", "", out[:400], int((time.perf_counter() - t0) * 1000))
+        return out
+
+    @tool
+    async def vault_fill_browser(secret_ref: str, field_name: str, target: str) -> str:
+        """Securely decrypt a permitted Vault secret field server-side and fill it directly into a browser input (@eN or CSS selector) without exposing the secret in chat."""
+        t0 = time.perf_counter()
+        allowed_vault_ids = set(json.loads(bot.vault_ids_json or "[]"))
+        async with async_session_factory() as tool_db:
+            row = (
+                await tool_db.execute(select(VaultSecretRow).where(VaultSecretRow.ref == secret_ref.strip()))
+            ).scalar_one_or_none()
+        if not row or row.id not in allowed_vault_ids:
+            err = f"Access denied: Vault secret '{secret_ref}' is not permitted for this bot."
+            _log("vault.fill_browser", "browser", f"{secret_ref}.{field_name} -> {target}", err, 0, "error")
+            return err
+        try:
+            payload = vault_crypto.decrypt_json(row.payload_enc)
+            val = payload.get(field_name)
+            if val is None:
+                return f"Field '{field_name}' not found in '{secret_ref}'. Available: {list(payload.keys())}"
+            res = await browser_manager.fill_target(bot.id, target, str(val), press_enter=False)
+            safe_out = f"Filled '{target}' securely from {secret_ref}.{field_name}."
+            _log("vault.fill_browser", "browser", f"{secret_ref}.{field_name} -> {target}", safe_out, int((time.perf_counter() - t0) * 1000))
+            return safe_out if not res.startswith("Fill failed") else res
+        except Exception as exc:
+            err = f"Vault fill failed: {type(exc).__name__}: {exc}"
+            _log("vault.fill_browser", "browser", f"{secret_ref}.{field_name}", err, int((time.perf_counter() - t0) * 1000), "error")
+            return err
+
+    @tool
+    def show_action_card(
+        title: str,
+        subtitle: str,
+        action_label: str,
+        url: str = "",
+        icon: str = "sparkles",
+    ) -> str:
+        """Render a clean interactive Action Card in the chat (icon: 'plane' | 'globe' | 'file' | 'sparkles' | 'server'). Use for flights, links, reports, and key results."""
+        t0 = time.perf_counter()
+        valid_icons = {"globe", "plane", "file", "sparkles", "server"}
+        blk = {
+            "type": "action_card",
+            "id": f"blk-{int(time.time() * 1000)}-{len(blocks_log)}",
+            "icon": icon if icon in valid_icons else "sparkles",
+            "title": title.strip(),
+            "subtitle": subtitle.strip(),
+            "actionLabel": action_label.strip() or "Открыть",
+            "url": url.strip() or None,
+        }
+        blocks_log.append(blk)
+        out = f"Rendered action_card: {blk['title']}"
+        _log("ui.action_card", "system", title, out, int((time.perf_counter() - t0) * 1000))
+        return out
+
+    @tool
+    def show_ui_block(block_json: str) -> str:
+        """Render any interactive UI card in chat by JSON. Supported types:
+        - questions: {"type":"questions","items":[{"id":"q1","question":"...","options":["A","B"],"multi":false,"allowCustom":true}]}
+        - chart: {"type":"chart","title":"...","subtitle":"...","unit":"USD","points":[{"label":"18 Dec","value":447}]}
+        - form: {"type":"form","title":"...","submitLabel":"Отправить","fields":[{"key":"k","label":"L","placeholder":"...","type":"text"}]}
+        - folder: {"type":"folder","rootPath":"/path","nodes":[{"name":"file.py","type":"file","size":"2 KB"}]}
+        - servers: {"type":"servers","nodes":[{"name":"vps","host":"1.2.3.4","cpu":20,"ramUsed":"2/16 GB","diskUsed":"40/200 GB","diskPct":20,"status":"ok"}]}
+        - media: {"type":"media","items":[{"kind":"image","url":"https://...","title":"..."}]}
+        - action_card: {"type":"action_card","icon":"plane","title":"...","subtitle":"...","actionLabel":"Открыть","url":"https://..."}
+        """
+        t0 = time.perf_counter()
+        try:
+            data = json.loads(block_json)
+        except Exception as exc:
+            return f"Invalid JSON for show_ui_block: {exc}"
+        if not isinstance(data, dict) or data.get("type") not in {
+            "questions", "chart", "folder", "action_card", "servers", "media", "form"
+        }:
+            return "Invalid block type. Must be one of: questions, chart, folder, action_card, servers, media, form."
+        data.setdefault("id", f"blk-{int(time.time() * 1000)}-{len(blocks_log)}")
+        blocks_log.append(data)
+        out = f"Rendered UI block type={data['type']}"
+        _log("ui.block", "system", data["type"], out, int((time.perf_counter() - t0) * 1000))
+        return out
+
+    @tool
+    async def set_bot_goal(title: str, criteria_csv: str) -> str:
+        """Set or update this bot/group's active Goal with comma-separated acceptance criteria."""
+        t0 = time.perf_counter()
+        criteria = [
+            {"id": f"c-{i+1}", "text": c.strip(), "done": False}
+            for i, c in enumerate(criteria_csv.split(","))
+            if c.strip()
+        ]
+        goal_obj = {
+            "title": title.strip(),
+            "status": "active",
+            "progress": 0,
+            "judgeModel": bot.model,
+            "criteria": criteria,
+        }
+        async with async_session_factory() as tool_db:
+            row = await tool_db.get(BotRow, bot.id)
+            if row:
+                row.goal_json = json.dumps(goal_obj, ensure_ascii=False)
+                await tool_db.commit()
+        bot.goal_json = json.dumps(goal_obj, ensure_ascii=False)
+        out = f"Goal set: '{title.strip()}' ({len(criteria)} criteria)"
+        _log("goal.set", "system", title, out, int((time.perf_counter() - t0) * 1000))
+        return out
+
+    @tool
+    async def evaluate_goal_with_judge(summary_of_work: str) -> str:
+        """Run the Judge model to verify each acceptance criterion of this bot's active Goal and update progress."""
+        t0 = time.perf_counter()
+        if not bot.goal_json:
+            return "No active goal set for this bot."
+        goal_obj = json.loads(bot.goal_json)
+        criteria = goal_obj.get("criteria") or []
+        judge_prompt = (
+            "You are a strict Task Judge. Verify which goal acceptance criteria are genuinely satisfied "
+            "based on the reported evidence. Return ONLY JSON: "
+            '{"results": [{"id": "c-1", "done": true, "note": "..."}], "verdict": "..."}.\n'
+            f"Goal: {goal_obj.get('title')}\n"
+            f"Criteria: {json.dumps(criteria, ensure_ascii=False)}\n"
+            f"Evidence:\n{summary_of_work[:4000]}"
+        )
+        async with async_session_factory() as tool_db:
+            judge_llm = await build_chat_model(tool_db, model_id=goal_obj.get("judgeModel") or bot.model)
+            resp = await judge_llm.ainvoke([HumanMessage(content=judge_prompt)])
+            raw = resp.content if isinstance(resp.content, str) else str(resp.content)
+            start, end = raw.find("{"), raw.rfind("}")
+            verdict = raw
+            if start != -1 and end > start:
+                try:
+                    parsed = json.loads(raw[start : end + 1])
+                    res_map = {r["id"]: bool(r.get("done")) for r in parsed.get("results", []) if "id" in r}
+                    for c in criteria:
+                        if c["id"] in res_map:
+                            c["done"] = res_map[c["id"]]
+                    done_cnt = sum(1 for c in criteria if c.get("done"))
+                    goal_obj["progress"] = int((done_cnt / max(1, len(criteria))) * 100)
+                    goal_obj["status"] = "done" if done_cnt == len(criteria) and criteria else "active"
+                    verdict = parsed.get("verdict") or f"Judge verified {done_cnt}/{len(criteria)} criteria."
+                    row = await tool_db.get(BotRow, bot.id)
+                    if row:
+                        row.goal_json = json.dumps(goal_obj, ensure_ascii=False)
+                        await tool_db.commit()
+                    bot.goal_json = json.dumps(goal_obj, ensure_ascii=False)
+                except Exception:
+                    pass
+        out = f"Judge evaluation: {verdict} (progress={goal_obj.get('progress', 0)}%)"
+        _log("goal.judge", "system", goal_obj.get("title", ""), out, int((time.perf_counter() - t0) * 1000))
+        return out
+
+    @tool
     async def browser_close() -> str:
         """Close this bot's browser instance to free RAM."""
         t0 = time.perf_counter()
@@ -546,7 +854,19 @@ async def _build_tools(
         run_command,
         list_mcp_servers,
         configure_mcp_server,
+        list_triggers,
+        create_cron_trigger,
+        create_webhook_trigger,
         create_script_trigger,
+        toggle_trigger,
+        delete_trigger,
+        console_read_recent,
+        list_vault_secrets,
+        vault_fill_browser,
+        show_action_card,
+        show_ui_block,
+        set_bot_goal,
+        evaluate_goal_with_judge,
         publish_site,
         browser_open,
         browser_new_tab,
@@ -563,8 +883,45 @@ async def _build_tools(
         browser_close,
     ]
 
-    # --- Orchestrator-only tools (create bots, create group rooms, delegate) ---
+    # --- Group rooms can also delegate to specialist bots ---
+    if bot.kind == "group" or bot.is_orchestrator:
+
+        @tool
+        async def delegate_to_bot(bot_name: str, task: str) -> str:
+            """Delegate a task to another bot by name and return its response."""
+            t0 = time.perf_counter()
+            async with async_session_factory() as tool_db:
+                all_bots = (await tool_db.execute(select(BotRow))).scalars().all()
+                target = next((b for b in all_bots if b.name.lower() == bot_name.strip().lower()), None)
+                if not target:
+                    out = f"Bot '{bot_name}' not found. Available: {[b.name for b in all_bots]}"
+                    _log("orchestrator.delegate", "system", bot_name, out, 0, "error")
+                    return out
+                res = await run_bot_turn(tool_db, target, task)
+                target_name = target.name
+            dur = int((time.perf_counter() - t0) * 1000)
+            reply = str(res.get("content", ""))
+            _log("orchestrator.delegate", "system", f"{target_name}: {task[:120]}", reply[:400], dur)
+            return f"[{target_name}]: {reply}"
+
+        tools_list.append(delegate_to_bot)
+
+    # --- Orchestrator-only tools (full CRUD over bots, permissions, and group rooms) ---
     if bot.is_orchestrator:
+
+        @tool
+        async def list_bots() -> str:
+            """List all bots and group rooms with their IDs, models, workspaces, hosts, MCPs, and Vault permissions."""
+            t0 = time.perf_counter()
+            async with async_session_factory() as tool_db:
+                rows = (await tool_db.execute(select(BotRow))).scalars().all()
+            lines = [
+                f"- {b.id} | {b.name} ({b.kind}) | model={b.model} | orch={b.is_orchestrator} | ws={b.workspace_dir} | servers={b.server_ids_json} | mcps={b.mcp_ids_json} | vault={b.vault_ids_json}"
+                for b in rows
+            ]
+            out = "\n".join(lines) if lines else "No bots found."
+            _log("orchestrator.list_bots", "system", "", out[:400], int((time.perf_counter() - t0) * 1000))
+            return out
 
         @tool
         async def create_bot(
@@ -575,9 +932,12 @@ async def _build_tools(
             rules_md: str = "",
             workspace_dir: str = "",
             allow_local_host: bool = True,
+            server_names: str = "",
             mcp_names: str = "",
+            vault_refs: str = "",
+            is_orchestrator: bool = False,
         ) -> str:
-            """Create a new specialized bot with custom role, model, SOUL.md, RULES.md, workspace, and MCP/host permissions."""
+            """Create a new specialized bot with full control over role, model, SOUL.md, RULES.md, workspace, hosts, MCPs, Vault secrets, and orchestrator privileges."""
             t0 = time.perf_counter()
             bid = f"bot-{int(time.time() * 1000)}"
             ws = Path(workspace_dir).expanduser() if workspace_dir.strip() else bot_workspace_dir(bid)
@@ -587,17 +947,31 @@ async def _build_tools(
             write_bot_file(bid, "MEMORY.md", "# Long-Term Memory\n\n")
 
             mcp_ids: list[str] = []
+            server_ids: list[str] = ["srv-local"] if allow_local_host else []
+            vault_ids: list[str] = []
             async with async_session_factory() as tool_db:
+                if server_names.strip():
+                    wanted_s = {n.strip().lower() for n in server_names.split(",") if n.strip()}
+                    all_s = (await tool_db.execute(select(ServerHostRow))).scalars().all()
+                    for s in all_s:
+                        if s.name.lower() in wanted_s or s.id.lower() in wanted_s:
+                            if s.id not in server_ids:
+                                server_ids.append(s.id)
                 if mcp_names.strip():
-                    wanted = {n.strip().lower() for n in mcp_names.split(",") if n.strip()}
+                    wanted_m = {n.strip().lower() for n in mcp_names.split(",") if n.strip()}
                     all_m = (await tool_db.execute(select(McpServerRow))).scalars().all()
-                    mcp_ids = [m.id for m in all_m if m.name.lower() in wanted]
+                    mcp_ids = [m.id for m in all_m if m.name.lower() in wanted_m or m.id.lower() in wanted_m]
+                if vault_refs.strip():
+                    wanted_v = {n.strip().lower() for n in vault_refs.split(",") if n.strip()}
+                    all_v = (await tool_db.execute(select(VaultSecretRow))).scalars().all()
+                    vault_ids = [v.id for v in all_v if v.ref.lower() in wanted_v or v.id.lower() in wanted_v]
 
                 initials = "".join(w[0].upper() for w in name.strip().split()[:2]) or "B"
                 new_bot = BotRow(
                     id=bid,
                     name=name.strip(),
                     kind="single",
+                    is_orchestrator=bool(is_orchestrator),
                     avatar_text=initials,
                     avatar_shape="rocket",
                     avatar_color="#34D399",
@@ -607,9 +981,9 @@ async def _build_tools(
                     provider_id=bot.provider_id,
                     status="idle",
                     workspace_dir=str(ws),
-                    server_ids_json=json.dumps(["srv-local"] if allow_local_host else []),
+                    server_ids_json=json.dumps(server_ids),
                     mcp_ids_json=json.dumps(mcp_ids),
-                    vault_ids_json="[]",
+                    vault_ids_json=json.dumps(vault_ids),
                 )
                 tool_db.add(new_bot)
                 tool_db.add(
@@ -623,8 +997,95 @@ async def _build_tools(
                 )
                 await tool_db.commit()
                 created_name, created_model = new_bot.name, new_bot.model
-            out = f"Created bot '{created_name}' (id={bid}, model={created_model}, workspace={ws}, mcps={len(mcp_ids)})"
+            out = f"Created bot '{created_name}' (id={bid}, model={created_model}, workspace={ws}, servers={len(server_ids)}, mcps={len(mcp_ids)}, vault={len(vault_ids)})"
             _log("orchestrator.create_bot", "system", name, out, int((time.perf_counter() - t0) * 1000))
+            return out
+
+        @tool
+        async def update_bot(
+            bot_name_or_id: str,
+            new_name: str = "",
+            role: str = "",
+            model: str = "",
+            workspace_dir: str = "",
+            server_names: str = "",
+            mcp_names: str = "",
+            vault_refs: str = "",
+            soul_md: str = "",
+            rules_md: str = "",
+            is_orchestrator: str = "",
+        ) -> str:
+            """Update an existing bot's settings, workspace, SOUL.md, RULES.md, hosts, MCP servers, or Vault permissions (pass non-empty strings for fields to change; use 'NONE' to clear a permission list)."""
+            t0 = time.perf_counter()
+            async with async_session_factory() as tool_db:
+                all_bots = (await tool_db.execute(select(BotRow))).scalars().all()
+                q = bot_name_or_id.strip().lower()
+                target = next((b for b in all_bots if b.id.lower() == q or b.name.lower() == q), None)
+                if not target:
+                    return f"Bot '{bot_name_or_id}' not found."
+                if new_name.strip():
+                    target.name = new_name.strip()
+                if role.strip():
+                    target.role = role.strip()
+                if model.strip():
+                    target.model = model.strip()
+                if workspace_dir.strip():
+                    ws = Path(workspace_dir).expanduser()
+                    ws.mkdir(parents=True, exist_ok=True)
+                    target.workspace_dir = str(ws)
+                if is_orchestrator.strip().lower() in ("true", "false"):
+                    target.is_orchestrator = is_orchestrator.strip().lower() == "true"
+                if server_names.strip():
+                    if server_names.strip().upper() == "NONE":
+                        target.server_ids_json = "[]"
+                    else:
+                        wanted = {n.strip().lower() for n in server_names.split(",") if n.strip()}
+                        all_s = (await tool_db.execute(select(ServerHostRow))).scalars().all()
+                        s_ids = [s.id for s in all_s if s.name.lower() in wanted or s.id.lower() in wanted]
+                        target.server_ids_json = json.dumps(s_ids)
+                if mcp_names.strip():
+                    if mcp_names.strip().upper() == "NONE":
+                        target.mcp_ids_json = "[]"
+                    else:
+                        wanted = {n.strip().lower() for n in mcp_names.split(",") if n.strip()}
+                        all_m = (await tool_db.execute(select(McpServerRow))).scalars().all()
+                        m_ids = [m.id for m in all_m if m.name.lower() in wanted or m.id.lower() in wanted]
+                        target.mcp_ids_json = json.dumps(m_ids)
+                if vault_refs.strip():
+                    if vault_refs.strip().upper() == "NONE":
+                        target.vault_ids_json = "[]"
+                    else:
+                        wanted = {n.strip().lower() for n in vault_refs.split(",") if n.strip()}
+                        all_v = (await tool_db.execute(select(VaultSecretRow))).scalars().all()
+                        v_ids = [v.id for v in all_v if v.ref.lower() in wanted or v.id.lower() in wanted]
+                        target.vault_ids_json = json.dumps(v_ids)
+                if soul_md.strip():
+                    write_bot_file(target.id, "SOUL.md", soul_md)
+                if rules_md.strip():
+                    write_bot_file(target.id, "RULES.md", rules_md)
+                await tool_db.commit()
+                t_name, t_id = target.name, target.id
+            out = f"Updated bot '{t_name}' (id={t_id})."
+            _log("orchestrator.update_bot", "system", bot_name_or_id, out, int((time.perf_counter() - t0) * 1000))
+            return out
+
+        @tool
+        async def delete_bot(bot_name_or_id: str) -> str:
+            """Delete a bot or group room by name or ID (cannot delete self)."""
+            t0 = time.perf_counter()
+            async with async_session_factory() as tool_db:
+                all_bots = (await tool_db.execute(select(BotRow))).scalars().all()
+                q = bot_name_or_id.strip().lower()
+                target = next((b for b in all_bots if b.id.lower() == q or b.name.lower() == q), None)
+                if not target:
+                    return f"Bot '{bot_name_or_id}' not found."
+                if target.id == bot.id:
+                    return "Cannot delete self."
+                t_name = target.name
+                await tool_db.delete(target)
+                await tool_db.commit()
+            out = f"Deleted bot '{t_name}'."
+            _log("orchestrator.delete_bot", "system", bot_name_or_id, out, int((time.perf_counter() - t0) * 1000))
             return out
 
         @tool
@@ -691,25 +1152,7 @@ async def _build_tools(
             _log("orchestrator.create_group", "system", name, out, int((time.perf_counter() - t0) * 1000))
             return out
 
-        @tool
-        async def delegate_to_bot(bot_name: str, task: str) -> str:
-            """Delegate a task to another bot by name and return its response."""
-            t0 = time.perf_counter()
-            async with async_session_factory() as tool_db:
-                all_bots = (await tool_db.execute(select(BotRow))).scalars().all()
-                target = next((b for b in all_bots if b.name.lower() == bot_name.strip().lower()), None)
-                if not target:
-                    out = f"Bot '{bot_name}' not found. Available: {[b.name for b in all_bots]}"
-                    _log("orchestrator.delegate", "system", bot_name, out, 0, "error")
-                    return out
-                res = await run_bot_turn(tool_db, target, task)
-                target_name = target.name
-            dur = int((time.perf_counter() - t0) * 1000)
-            reply = str(res.get("content", ""))
-            _log("orchestrator.delegate", "system", f"{target_name}: {task[:120]}", reply[:400], dur)
-            return f"[{target_name}]: {reply}"
-
-        tools_list.extend([create_bot, create_group_room, delegate_to_bot])
+        tools_list.extend([list_bots, create_bot, update_bot, delete_bot, create_group_room])
 
     mcp_tools = await build_langchain_tools_for_mcps(attached_mcps, tool_log)
     return tools_list + mcp_tools
@@ -761,11 +1204,14 @@ async def run_bot_turn(
     """Run one full LangGraph agent turn, persist assistant message and usage."""
     model_id = model_override or bot.model
     tool_log: list[dict[str, Any]] = []
+    blocks_log: list[dict[str, Any]] = []
 
     profile, allowed_servers, attached_mcps, lc_messages, system_prompt = await _prepare_turn_context(
         db, bot, user_text, model_id
     )
-    all_tools = await _build_tools(db, bot, profile, user_text, allowed_servers, attached_mcps, tool_log)
+    all_tools = await _build_tools(
+        db, bot, profile, user_text, allowed_servers, attached_mcps, tool_log, blocks_log
+    )
 
     llm = await build_chat_model(db, model_id=model_id)
     agent = create_agent(
@@ -806,6 +1252,7 @@ async def run_bot_turn(
         sender_badge=model_id,
         content=reply_text,
         tool_calls_json=json.dumps(tool_log, ensure_ascii=False) if tool_log else None,
+        blocks_json=json.dumps(blocks_log, ensure_ascii=False) if blocks_log else None,
     )
     db.add(reply_row)
     bot.status = "idle"
@@ -821,6 +1268,7 @@ async def run_bot_turn(
         "content": reply_row.content,
         "durationMs": duration_ms,
         "toolCalls": tool_log or None,
+        "blocks": blocks_log or None,
         "usage": {
             "inputTokens": total_in,
             "outputTokens": total_out,
@@ -835,15 +1283,19 @@ async def stream_bot_turn(
     user_text: str,
     model_override: str | None = None,
 ):
-    """Stream token deltas, reasoning deltas, and tool-call updates as SSE JSON payloads."""
+    """Stream token deltas, reasoning deltas, tool-call updates, and UI blocks as SSE JSON payloads."""
     model_id = model_override or bot.model
     tool_log: list[dict[str, Any]] = []
+    blocks_log: list[dict[str, Any]] = []
     emitted_tools = 0
+    emitted_blocks = 0
 
     profile, allowed_servers, attached_mcps, lc_messages, system_prompt = await _prepare_turn_context(
         db, bot, user_text, model_id
     )
-    all_tools = await _build_tools(db, bot, profile, user_text, allowed_servers, attached_mcps, tool_log)
+    all_tools = await _build_tools(
+        db, bot, profile, user_text, allowed_servers, attached_mcps, tool_log, blocks_log
+    )
 
     llm = await build_chat_model(db, model_id=model_id)
     agent = create_agent(
@@ -869,6 +1321,9 @@ async def stream_bot_turn(
             segments.append({"type": "tool", "toolCall": tc_item})
             yield {"type": "tool_call", "toolCall": tc_item}
             emitted_tools += 1
+        while emitted_blocks < len(blocks_log):
+            yield {"type": "block", "block": blocks_log[emitted_blocks]}
+            emitted_blocks += 1
 
         # Ignore internal nested LLM calls (e.g. Guard JSON checks inside tool nodes)
         node_name = meta_ev.get("langgraph_node")
@@ -906,6 +1361,9 @@ async def stream_bot_turn(
         segments.append({"type": "tool", "toolCall": tc_item})
         yield {"type": "tool_call", "toolCall": tc_item}
         emitted_tools += 1
+    while emitted_blocks < len(blocks_log):
+        yield {"type": "block", "block": blocks_log[emitted_blocks]}
+        emitted_blocks += 1
 
     duration_ms = int((time.perf_counter() - t_stream_start) * 1000)
     gen_seconds = max(0.05, time.perf_counter() - (first_token_t or t_stream_start))
@@ -931,6 +1389,7 @@ async def stream_bot_turn(
         content=reply_text,
         tool_calls_json=json.dumps(tool_log, ensure_ascii=False) if tool_log else None,
         segments_json=json.dumps(cleaned_segments, ensure_ascii=False) if cleaned_segments else None,
+        blocks_json=json.dumps(blocks_log, ensure_ascii=False) if blocks_log else None,
     )
     db.add(reply_row)
     bot.status = "idle"
@@ -951,6 +1410,7 @@ async def stream_bot_turn(
             "durationMs": duration_ms,
             "toolCalls": tool_log or None,
             "segments": cleaned_segments or None,
+            "blocks": blocks_log or None,
         },
         "summaryStatus": bot.summary_status,
         "memoryFiles": list_bot_files(bot.id),

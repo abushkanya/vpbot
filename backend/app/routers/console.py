@@ -1,8 +1,10 @@
 """WebSocket live PTY console router for local shell and remote asyncssh hosts."""
 
 import asyncio
+from collections import deque
 import json
 import platform
+import re
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 import asyncssh
@@ -12,6 +14,26 @@ from app.models import ServerHostRow
 from app.services.vault import vault_crypto
 
 router = APIRouter(tags=["console"])
+
+# Shared ring buffer per server_id so agents can inspect recent interactive Console output & user commands
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*[a-zA-Z]")
+CONSOLE_HISTORY: dict[str, deque[str]] = {}
+
+
+def record_console_chunk(server_id: str, chunk: str, prefix: str = "") -> None:
+    clean = _ANSI_RE.sub("", chunk).replace("\r", "")
+    buf = CONSOLE_HISTORY.setdefault(server_id, deque(maxlen=150))
+    for ln in clean.splitlines():
+        s = ln.rstrip()
+        if s:
+            buf.append(f"{prefix}{s}" if prefix else s)
+
+
+def get_console_recent(server_id: str, max_lines: int = 50) -> str:
+    buf = CONSOLE_HISTORY.get(server_id)
+    if not buf:
+        return "(no interactive console output recorded yet for this host)"
+    return "\n".join(list(buf)[-max_lines:])
 
 
 @router.websocket("/ws/console/{server_id}")
@@ -58,6 +80,7 @@ async def _bridge_local_shell(ws: WebSocket, server: ServerHostRow) -> None:
                 if not chunk:
                     break
                 text = chunk.decode("utf-8", errors="replace").replace("\n", "\r\n")
+                record_console_chunk(server.id, text)
                 await ws.send_text(text)
         except Exception:
             pass
@@ -93,6 +116,8 @@ async def _bridge_local_shell(ws: WebSocket, server: ServerHostRow) -> None:
                     continue
                 if raw == "\r":
                     await ws.send_text("\r\n")
+                    if line_buf.strip():
+                        record_console_chunk(server.id, line_buf, prefix="[user] $ ")
                     proc.stdin.write((line_buf + "\n").encode("utf-8"))
                     await proc.stdin.drain()
                     line_buf = ""
@@ -148,7 +173,9 @@ async def _bridge_ssh_pty(ws: WebSocket, server: ServerHostRow) -> None:
                 data = await proc.stdout.read(4096)
                 if not data:
                     break
-                await ws.send_text(data.decode("utf-8", errors="replace"))
+                out_text = data.decode("utf-8", errors="replace")
+                record_console_chunk(server.id, out_text)
+                await ws.send_text(out_text)
         except Exception:
             pass
 

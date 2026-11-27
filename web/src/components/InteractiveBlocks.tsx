@@ -22,12 +22,14 @@ interface InteractiveBlocksProps {
   blocks: InteractiveBlock[];
   onOpenBrowser?: () => void;
   onOpenDocument?: (doc: OpenedDocument) => void;
+  onSendReply?: (text: string) => void;
 }
 
 /* 1. Stepped Question Wizard: one question at a time, vertical option rows separated by lines, Back / Next / Submit */
 const QuestionsBlock: React.FC<{
   block: Extract<InteractiveBlock, { type: 'questions' }>;
-}> = ({ block }) => {
+  onSendReply?: (text: string) => void;
+}> = ({ block, onSendReply }) => {
   const [step, setStep] = useState(0);
   const [selected, setSelected] = useState<Record<string, string[]>>({});
   const [customText, setCustomText] = useState<Record<string, string>>({});
@@ -147,7 +149,20 @@ const QuestionsBlock: React.FC<{
         {isLast ? (
           <button
             type="button"
-            onClick={() => setSubmitted(true)}
+            onClick={() => {
+              setSubmitted(true);
+              if (onSendReply) {
+                const summary = block.items
+                  .map((it) => {
+                    const ans = [...(selected[it.id] ?? [])];
+                    const custom = (customText[it.id] ?? '').trim();
+                    if (custom) ans.push(custom);
+                    return `• ${it.question}: ${ans.length ? ans.join(', ') : '—'}`;
+                  })
+                  .join('\n');
+                onSendReply(summary);
+              }
+            }}
             className="px-3.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white font-medium cursor-pointer transition-colors"
           >
             Отправить
@@ -620,7 +635,8 @@ const MediaBlock: React.FC<{
 /* 8. Single-column Structured Input Form */
 const FormBlock: React.FC<{
   block: Extract<InteractiveBlock, { type: 'form' }>;
-}> = ({ block }) => {
+  onSendReply?: (text: string) => void;
+}> = ({ block, onSendReply }) => {
   const [vals, setVals] = useState<Record<string, string>>(() =>
     Object.fromEntries(block.fields.map((f) => [f.key, f.defaultValue ?? '']))
   );
@@ -638,6 +654,12 @@ const FormBlock: React.FC<{
           onSubmit={(e) => {
             e.preventDefault();
             setDone(true);
+            if (onSendReply) {
+              const summary = block.fields
+                .map((f) => `• ${f.label}: ${vals[f.key] ?? ''}`)
+                .join('\n');
+              onSendReply(`${block.title}\n${summary}`);
+            }
           }}
           className="space-y-2.5"
         >
@@ -692,13 +714,14 @@ const FormBlock: React.FC<{
 export const InteractiveBlocks: React.FC<InteractiveBlocksProps> = ({
   blocks,
   onOpenDocument,
+  onSendReply,
 }) => {
   return (
     <div className="mt-2.5 space-y-2.5">
       {blocks.map((block) => {
         switch (block.type) {
           case 'questions':
-            return <QuestionsBlock key={block.id} block={block} />;
+            return <QuestionsBlock key={block.id} block={block} onSendReply={onSendReply} />;
           case 'chart':
             return <ChartBlock key={block.id} block={block} />;
           case 'folder':
@@ -718,7 +741,7 @@ export const InteractiveBlocks: React.FC<InteractiveBlocksProps> = ({
           case 'media':
             return <MediaBlock key={block.id} block={block} />;
           case 'form':
-            return <FormBlock key={block.id} block={block} />;
+            return <FormBlock key={block.id} block={block} onSendReply={onSendReply} />;
         }
       })}
     </div>

@@ -329,6 +329,22 @@ export function App() {
               .catch(() => {});
           }
         },
+        onBlock: (blk) => {
+          setBots((prev) =>
+            prev.map((b) =>
+              b.id === botId
+                ? {
+                    ...b,
+                    messages: b.messages.map((m) =>
+                      m.id === streamMsgId
+                        ? { ...m, blocks: [...(m.blocks ?? []), blk] }
+                        : m
+                    ),
+                  }
+                : b
+            )
+          );
+        },
         onAbort: () => {
           delete streamControllersRef.current[botId];
         },

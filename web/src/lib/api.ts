@@ -150,6 +150,7 @@ export const api = {
       onToken: (delta: string) => void;
       onReasoning?: (delta: string) => void;
       onToolCall: (tc: NonNullable<BotEntity['messages'][number]['toolCalls']>[number]) => void;
+      onBlock?: (block: NonNullable<BotEntity['messages'][number]['blocks']>[number]) => void;
       onDone: (payload: {
         assistantMessage: BotEntity['messages'][number];
         summaryStatus: string;
@@ -204,6 +205,8 @@ export const api = {
               opts.onReasoning?.(ev.delta);
             } else if (ev.type === 'tool_call' && ev.toolCall) {
               opts.onToolCall(ev.toolCall);
+            } else if (ev.type === 'block' && ev.block) {
+              opts.onBlock?.(ev.block);
             } else if (ev.type === 'done') {
               opts.onDone(ev);
             } else if (ev.type === 'error') {

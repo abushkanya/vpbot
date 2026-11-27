@@ -640,6 +640,7 @@ interface MessageRowProps {
   onCancelSecret: (botId: string, messageId: string) => void;
   onOpenDocument: (doc: OpenedDocument) => void;
   onOpenBrowserInspector: () => void;
+  onSendMessage: (botId: string, text: string, isVoice?: boolean) => void;
 }
 
 const MessageRow: React.FC<MessageRowProps> = React.memo(
@@ -653,6 +654,7 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
     onCancelSecret,
     onOpenDocument,
     onOpenBrowserInspector,
+    onSendMessage,
   }) => {
     if (msg.senderRole === 'system') {
       const isCompaction =
@@ -830,6 +832,7 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
               blocks={msg.blocks}
               onOpenBrowser={onOpenBrowserInspector}
               onOpenDocument={onOpenDocument}
+              onSendReply={(text) => onSendMessage(bot.id, text, false)}
             />
           )}
 
@@ -1167,6 +1170,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                         onCancelSecret={onCancelSecret}
                         onOpenDocument={onOpenDocument}
                         onOpenBrowserInspector={onOpenBrowserInspector}
+                        onSendMessage={onSendMessage}
                       />
                     </div>
                   );

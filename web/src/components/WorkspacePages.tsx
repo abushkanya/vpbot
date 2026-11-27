@@ -18,6 +18,7 @@ import type {
 } from '../types';
 import { AddMcpModal } from './AddMcpModal';
 import { Select } from './Select';
+import { api } from '../lib/api';
 
 interface WorkspacePagesProps {
   section: Exclude<NavSection, 'chat'>;
@@ -342,12 +343,32 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
                         </div>
                       </div>
 
-                      <input
-                        type="checkbox"
-                        checked={mcp.enabled}
-                        onChange={() => onToggleMcp(mcp.id)}
-                        className="accent-zinc-900 w-4 h-4 cursor-pointer shrink-0"
-                      />
+                      <div className="flex items-center gap-2 shrink-0">
+                        {(mcp.authType === 'oauth' || mcp.status === 'needs_auth') && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              api
+                                .startMcpOAuth(mcp.id)
+                                .then((res) => {
+                                  if (res.authorizationUrl) {
+                                    window.open(res.authorizationUrl, '_blank', 'noopener,noreferrer');
+                                  }
+                                })
+                                .catch(() => {});
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-[11px] font-medium cursor-pointer transition-colors"
+                          >
+                            Авторизовать
+                          </button>
+                        )}
+                        <input
+                          type="checkbox"
+                          checked={mcp.enabled}
+                          onChange={() => onToggleMcp(mcp.id)}
+                          className="accent-zinc-900 w-4 h-4 cursor-pointer shrink-0"
+                        />
+                      </div>
                     </div>
                   ))
                 )}
