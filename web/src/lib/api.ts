@@ -1,0 +1,175 @@
+/**
+ * Typed HTTP client for the vpbot FastAPI backend (/api/*).
+ */
+
+import type {
+  BotEntity,
+  McpServer,
+  ProviderConfig,
+  PublishedApp,
+  ServerNode,
+  TriggerRule,
+  UserProfile,
+  VaultSecret,
+} from '../types';
+
+export interface BootstrapPayload {
+  userProfile: UserProfile;
+  systemSettings: {
+    guardModel: string;
+    reviewerModel: string;
+    summarizerModel: string;
+    formulaCopyMode: 'dual' | 'latex-delimited' | 'latex-raw' | 'mathml';
+  };
+  providers: ProviderConfig[];
+  bots: BotEntity[];
+  servers: ServerNode[];
+  mcps: McpServer[];
+  vault: VaultSecret[];
+  triggers: TriggerRule[];
+  apps: PublishedApp[];
+}
+
+async function req<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, {
+    headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
+    ...init,
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`API ${res.status}: ${text || res.statusText}`);
+  }
+  return res.json() as Promise<T>;
+}
+
+export const api = {
+  bootstrap: () => req<BootstrapPayload>('/api/bootstrap'),
+
+  updateProfile: (profile: UserProfile) =>
+    req('/api/profile', { method: 'PUT', body: JSON.stringify(profile) }),
+
+  patchSystemSettings: (patch: Record<string, string>) =>
+    req('/api/settings/system', { method: 'PATCH', body: JSON.stringify(patch) }),
+
+  addProvider: (name: string, baseUrl: string, apiKey: string) =>
+    req<ProviderConfig>('/api/providers', {
+      method: 'POST',
+      body: JSON.stringify({ name, baseUrl, apiKey }),
+    }),
+
+  addProviderModel: (providerId: string, modelId: string) =>
+    req(`/api/providers/${providerId}/models`, {
+      method: 'POST',
+      body: JSON.stringify({ modelId }),
+    }),
+
+  toggleProviderModel: (providerId: string, modelId: string) =>
+    req(`/api/providers/${providerId}/models/${encodeURIComponent(modelId)}/toggle`, {
+      method: 'PATCH',
+    }),
+
+  removeProviderModel: (providerId: string, modelId: string) =>
+    req(`/api/providers/${providerId}/models/${encodeURIComponent(modelId)}`, {
+      method: 'DELETE',
+    }),
+
+  createBot: (body: {
+    name: string;
+    kind: 'single' | 'group';
+    role: string;
+    model: string;
+    avatarShape?: string;
+    avatarColor?: string;
+  }) => req<BotEntity>('/api/bots', { method: 'POST', body: JSON.stringify(body) }),
+
+  patchBot: (botId: string, patch: Record<string, unknown>) =>
+    req(`/api/bots/${botId}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+
+  deleteBot: (botId: string) => req(`/api/bots/${botId}`, { method: 'DELETE' }),
+
+  saveMemoryFile: (botId: string, filename: string, content: string) =>
+    req(`/api/bots/${botId}/files/${encodeURIComponent(filename)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ content }),
+    }),
+
+  deleteMemoryFile: (botId: string, filename: string) =>
+    req(`/api/bots/${botId}/files/${encodeURIComponent(filename)}`, {
+      method: 'DELETE',
+    }),
+
+  toggleBotAccess: (botId: string, kind: 'server' | 'mcp' | 'vault', targetId: string) =>
+    req(`/api/bots/${botId}/access/${kind}/${encodeURIComponent(targetId)}/toggle`, {
+      method: 'POST',
+    }),
+
+  sendMessage: (
+    botId: string,
+    content: string,
+    isVoice = false,
+    model?: string
+  ) =>
+    req<{
+      userMessage: BotEntity['messages'][number];
+      assistantMessage: BotEntity['messages'][number];
+      summaryStatus: string;
+      memoryFiles: BotEntity['memoryFiles'];
+    }>(`/api/bots/${botId}/messages`, {
+      method: 'POST',
+      body: JSON.stringify({ content, isVoice, model }),
+    }),
+
+  addMcp: (body: Omit<McpServer, 'id' | 'toolsCount' | 'status'>) =>
+    req<McpServer & { tools?: unknown[]; error?: string | null }>('/api/mcp', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  toggleMcp: (mcpId: string) =>
+    req<McpServer>(`/api/mcp/${mcpId}/toggle`, { method: 'PATCH' }),
+
+  testMcp: (mcpId: string) =>
+    req(`/api/mcp/${mcpId}/test`, { method: 'POST' }),
+
+  addVaultSecret: (body: {
+    ref: string;
+    kind: VaultSecret['kind'];
+    domains: string[];
+    fields: string[];
+    payload: Record<string, string>;
+  }) => req<VaultSecret>('/api/vault', { method: 'POST', body: JSON.stringify(body) }),
+
+  removeVaultSecret: (id: string) =>
+    req(`/api/vault/${id}`, { method: 'DELETE' }),
+
+  prepareSshServer: (body: { name: string; host: string; port: number; user: string }) =>
+    req<{ server: ServerNode; publicKey: string; installCommand: string }>(
+      '/api/servers/ssh/prepare',
+      { method: 'POST', body: JSON.stringify(body) }
+    ),
+
+  verifySshServer: (serverId: string) =>
+    req<{ ok: boolean; detail: string; server: ServerNode }>(
+      `/api/servers/${serverId}/verify`,
+      { method: 'POST' }
+    ),
+
+  createReverseServer: (body: { name: string; os: 'win' | 'unix' }) =>
+    req<{ server: ServerNode; token: string }>('/api/servers/reverse', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  deleteServer: (id: string) => req(`/api/servers/${id}`, { method: 'DELETE' }),
+
+  createTrigger: (body: Omit<TriggerRule, 'id' | 'lastRun' | 'lastStatus'>) =>
+    req<TriggerRule>('/api/triggers', { method: 'POST', body: JSON.stringify(body) }),
+
+  toggleTrigger: (id: string) =>
+    req(`/api/triggers/${id}/toggle`, { method: 'PATCH' }),
+
+  deleteTrigger: (id: string) =>
+    req(`/api/triggers/${id}`, { method: 'DELETE' }),
+
+  deleteApp: (id: string) => req(`/api/apps/${id}`, { method: 'DELETE' }),
+};

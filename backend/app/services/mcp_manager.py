@@ -8,6 +8,10 @@ from typing import Any
 from urllib.parse import urlparse
 
 import httpx
+try:
+    import httpx2 as _mcp_http  # mcp >= 2.x uses httpx2
+except ImportError:
+    import httpx as _mcp_http  # type: ignore[no-redef]
 from langchain_core.tools import StructuredTool
 from mcp import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
@@ -63,12 +67,9 @@ async def open_mcp_session(row: McpServerRow):
                 yield session
     else:
         headers = _decrypt_headers(row)
-        async with httpx.AsyncClient(headers=headers, timeout=30.0) as http_client:
-            async with streamable_http_client(row.endpoint, http_client=http_client) as (
-                read_stream,
-                write_stream,
-                _get_session_id,
-            ):
+        async with _mcp_http.AsyncClient(headers=headers, timeout=30.0) as http_client:
+            async with streamable_http_client(row.endpoint, http_client=http_client) as streams:
+                read_stream, write_stream = streams[0], streams[1]
                 async with ClientSession(read_stream, write_stream) as session:
                     await session.initialize()
                     yield session
@@ -83,7 +84,11 @@ async def inspect_mcp_server(row: McpServerRow) -> dict[str, Any]:
                 {
                     "name": t.name,
                     "description": t.description or "",
-                    "inputSchema": t.inputSchema or {"type": "object", "properties": {}},
+                    "inputSchema": (
+                        getattr(t, "input_schema", None)
+                        or getattr(t, "inputSchema", None)
+                        or {"type": "object", "properties": {}}
+                    ),
                 }
                 for t in result.tools
             ]
