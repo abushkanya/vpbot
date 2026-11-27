@@ -480,9 +480,11 @@ export function App() {
     const onMove = (ev: MouseEvent) => {
       const dx = ev.clientX - startX;
       if (side === 'left') {
-        setSidebarWidth(Math.max(185, Math.min(340, startW + dx)));
+        const maxLeft = Math.max(260, window.innerWidth - inspectorWidth - 360);
+        setSidebarWidth(Math.max(185, Math.min(maxLeft, startW + dx)));
       } else {
-        setInspectorWidth(Math.max(300, Math.min(760, startW - dx)));
+        const maxRight = Math.max(420, window.innerWidth - sidebarWidth - 320);
+        setInspectorWidth(Math.max(280, Math.min(maxRight, startW - dx)));
       }
     };
 

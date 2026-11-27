@@ -32,6 +32,7 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
   const [pageNum, setPageNum] = useState(1);
   const [numPages, setNumPages] = useState(0);
   const [scale, setScale] = useState(1.0);
+  const [containerWidth, setContainerWidth] = useState(400);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -46,6 +47,25 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const textLayerRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Watch panel resize so PDF crisply refits to new width
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    let timer: number | undefined;
+    const ro = new ResizeObserver((entries) => {
+      const w = Math.floor(entries[0]?.contentRect.width ?? 400);
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        setContainerWidth((prev) => (Math.abs(prev - w) > 8 ? w : prev));
+      }, 90);
+    });
+    ro.observe(el);
+    return () => {
+      window.clearTimeout(timer);
+      ro.disconnect();
+    };
+  }, []);
 
   // Load PDF document
   useEffect(() => {
@@ -84,7 +104,7 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
       const page = await pdfDoc.getPage(pageNum);
       if (cancelled) return;
 
-      const availableW = Math.max(260, (containerRef.current?.clientWidth ?? 390) - 32);
+      const availableW = Math.max(260, containerWidth - 32);
       const baseViewport = page.getViewport({ scale: 1 });
       const fitScale = (availableW / baseViewport.width) * scale;
       const viewport = page.getViewport({ scale: fitScale });
@@ -133,7 +153,7 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
       cancelled = true;
       renderTask?.cancel();
     };
-  }, [pdfDoc, pageNum, scale]);
+  }, [pdfDoc, pageNum, scale, containerWidth]);
 
   const handleMouseUp = () => {
     const sel = window.getSelection();
