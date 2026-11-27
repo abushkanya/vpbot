@@ -198,6 +198,11 @@ export interface ChatMessage {
   senderColor?: string;
   timestamp: string;
   content: string;
+  reasoning?: string;
+  tokensPerSec?: number;
+  durationMs?: number;
+  isStreaming?: boolean;
+  isError?: boolean;
   toolCalls?: ToolCall[];
   approval?: ApprovalRequest;
   secretRequest?: SecretRequest;

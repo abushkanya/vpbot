@@ -144,6 +144,7 @@ export const api = {
       isVoice?: boolean;
       model?: string;
       onToken: (delta: string) => void;
+      onReasoning?: (delta: string) => void;
       onToolCall: (tc: NonNullable<BotEntity['messages'][number]['toolCalls']>[number]) => void;
       onDone: (payload: {
         assistantMessage: BotEntity['messages'][number];
@@ -182,6 +183,8 @@ export const api = {
           const ev = JSON.parse(line.slice(5).trim());
           if (ev.type === 'token' && typeof ev.delta === 'string') {
             opts.onToken(ev.delta);
+          } else if (ev.type === 'reasoning' && typeof ev.delta === 'string') {
+            opts.onReasoning?.(ev.delta);
           } else if (ev.type === 'tool_call' && ev.toolCall) {
             opts.onToolCall(ev.toolCall);
           } else if (ev.type === 'done') {

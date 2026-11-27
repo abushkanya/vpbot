@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.database import get_db
+from app.database import async_session_factory, get_db
 from app.models import BotRow, MessageRow, ProviderRow
 from app.routers.workspace import serialize_bot
 from app.schemas import BotCreateIn, BotPatchIn, ChatSendIn, MemoryFileSaveIn
@@ -221,7 +221,7 @@ async def send_message_stream(
     body: ChatSendIn,
     db: AsyncSession = Depends(get_db),
 ) -> StreamingResponse:
-    """Persist user message and stream assistant tokens + tool calls over SSE."""
+    """Persist user message and stream assistant tokens, reasoning, and tool calls over SSE."""
     bot = await db.get(BotRow, bot_id)
     if not bot:
         raise HTTPException(404, "Bot not found")
@@ -239,17 +239,27 @@ async def send_message_stream(
     await db.commit()
 
     async def event_gen():
-        try:
-            async for payload in stream_bot_turn(
-                db,
-                bot,
-                user_text=body.content,
-                model_override=body.model,
-            ):
-                yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
-        except Exception as exc:
-            bot.status = "error"
-            await db.commit()
-            yield f"data: {json.dumps({'type': 'error', 'message': str(exc)}, ensure_ascii=False)}\n\n"
+        async with async_session_factory() as stream_db:
+            stream_bot = await stream_db.get(BotRow, bot_id)
+            if not stream_bot:
+                yield f"data: {json.dumps({'type': 'error', 'message': 'Bot not found'}, ensure_ascii=False)}\n\n"
+                return
+            try:
+                async for payload in stream_bot_turn(
+                    stream_db,
+                    stream_bot,
+                    user_text=body.content,
+                    model_override=body.model,
+                ):
+                    yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+            except Exception as exc:
+                stream_bot.status = "error"
+                await stream_db.commit()
+                err_text = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+                yield f"data: {json.dumps({'type': 'error', 'message': err_text}, ensure_ascii=False)}\n\n"
 
-    return StreamingResponse(event_gen(), media_type="text/event-stream")
+    return StreamingResponse(
+        event_gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )

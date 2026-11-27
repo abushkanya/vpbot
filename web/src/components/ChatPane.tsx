@@ -702,7 +702,33 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
             <span className="text-[11px] text-zinc-400 tabular-nums">
               {msg.timestamp}
             </span>
+            {msg.tokensPerSec ? (
+              <span
+                title={
+                  msg.durationMs
+                    ? `Время ответа: ${(msg.durationMs / 1000).toFixed(1)}s`
+                    : undefined
+                }
+                className="text-[10.5px] font-mono text-zinc-400/80 tabular-nums"
+              >
+                · {msg.tokensPerSec} tok/s
+              </span>
+            ) : null}
           </div>
+
+          {msg.reasoning && (
+            <details className="mb-2 group">
+              <summary className="list-none cursor-pointer inline-flex items-center gap-1.5 text-[11.5px] text-zinc-400 hover:text-zinc-700 select-none">
+                <ChevronRight className="w-3 h-3 transition-transform group-open:rotate-90" />
+                <span className={msg.isStreaming && !msg.content ? 'vp-shimmer-text font-medium' : ''}>
+                  {msg.isStreaming && !msg.content ? 'Думает…' : 'Размышления'}
+                </span>
+              </summary>
+              <div className="mt-1.5 pl-3 border-l-2 border-zinc-200 text-xs text-zinc-500 whitespace-pre-wrap leading-relaxed max-h-64 overflow-y-auto">
+                {msg.reasoning}
+              </div>
+            </details>
+          )}
 
           {msg.toolCalls && msg.toolCalls.length > 0 && (
             <div className="space-y-1 mb-2.5">
@@ -718,10 +744,23 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
             </div>
           )}
 
-          <MarkdownMessage
-            content={msg.content}
-            formulaCopyMode={formulaCopyMode}
-          />
+          {msg.isError ? (
+            <div className="rounded-xl border border-red-200 bg-red-50/80 px-3 py-2 text-xs text-red-700 font-mono break-words">
+              {msg.content}
+            </div>
+          ) : msg.isStreaming && !msg.content ? (
+            <div className="inline-flex items-center gap-2 py-1 text-xs text-zinc-500">
+              <span className="w-1.5 h-1.5 rounded-full bg-zinc-400 animate-pulse" />
+              <span className="vp-shimmer-text font-medium">
+                {msg.toolCalls && msg.toolCalls.length > 0 ? 'Работает…' : 'Думает…'}
+              </span>
+            </div>
+          ) : (
+            <MarkdownMessage
+              content={msg.content}
+              formulaCopyMode={formulaCopyMode}
+            />
+          )}
 
           {msg.blocks && msg.blocks.length > 0 && (
             <InteractiveBlocks

@@ -618,9 +618,12 @@ async def stream_bot_turn(
     )
 
     chunks: list[str] = []
+    reasoning_chunks: list[str] = []
     total_in = 0
     total_out = 0
     total_cached = 0
+    t_stream_start = time.perf_counter()
+    first_token_t: float | None = None
 
     async for event in agent.astream({"messages": lc_messages}, stream_mode="messages"):
         msg = event[0] if isinstance(event, tuple) else event
@@ -630,9 +633,20 @@ async def stream_bot_turn(
             emitted_tools += 1
 
         if isinstance(msg, AIMessage):
+            extra = getattr(msg, "additional_kwargs", None) or {}
+            r_delta = extra.get("reasoning_content")
+            if isinstance(r_delta, str) and r_delta:
+                if first_token_t is None:
+                    first_token_t = time.perf_counter()
+                reasoning_chunks.append(r_delta)
+                yield {"type": "reasoning", "delta": r_delta}
+
             if isinstance(msg.content, str) and msg.content:
+                if first_token_t is None:
+                    first_token_t = time.perf_counter()
                 chunks.append(msg.content)
                 yield {"type": "token", "delta": msg.content}
+
             meta = getattr(msg, "usage_metadata", None) or {}
             if meta:
                 total_in += int(meta.get("input_tokens", 0) or 0)
@@ -644,7 +658,13 @@ async def stream_bot_turn(
         yield {"type": "tool_call", "toolCall": tool_log[emitted_tools]}
         emitted_tools += 1
 
+    duration_ms = int((time.perf_counter() - t_stream_start) * 1000)
+    gen_seconds = max(0.05, time.perf_counter() - (first_token_t or t_stream_start))
+    est_out = total_out if total_out > 0 else max(1, len(chunks) + len(reasoning_chunks))
+    tokens_per_sec = round(est_out / gen_seconds, 1)
+
     reply_text = "".join(chunks).strip() or "Готово."
+    reasoning_text = "".join(reasoning_chunks).strip() or None
     await record_usage(db, bot.id, model_id, total_in, total_out, total_cached)
 
     reply_row = MessageRow(
@@ -670,6 +690,9 @@ async def stream_bot_turn(
             "senderBadge": reply_row.sender_badge,
             "timestamp": reply_row.created_at.strftime("%H:%M") if reply_row.created_at else "",
             "content": reply_row.content,
+            "reasoning": reasoning_text,
+            "tokensPerSec": tokens_per_sec,
+            "durationMs": duration_ms,
             "toolCalls": tool_log or None,
         },
         "summaryStatus": bot.summary_status,

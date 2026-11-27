@@ -177,6 +177,8 @@ export function App() {
                     senderBadge: targetBot?.model ?? b.model,
                     timestamp: nowTime(),
                     content: '',
+                    reasoning: '',
+                    isStreaming: true,
                     toolCalls: [],
                   },
                 ],
@@ -188,6 +190,22 @@ export function App() {
       await api.streamMessage(botId, text, {
         isVoice,
         model: targetBot?.model,
+        onReasoning: (delta) => {
+          setBots((prev) =>
+            prev.map((b) =>
+              b.id === botId
+                ? {
+                    ...b,
+                    messages: b.messages.map((m) =>
+                      m.id === streamMsgId
+                        ? { ...m, reasoning: (m.reasoning ?? '') + delta }
+                        : m
+                    ),
+                  }
+                : b
+            )
+          );
+        },
         onToken: (delta) => {
           setBots((prev) =>
             prev.map((b) =>
@@ -252,7 +270,12 @@ export function App() {
                     status: 'error',
                     messages: b.messages.map((m) =>
                       m.id === streamMsgId
-                        ? { ...m, content: `Ошибка бэкенда: ${errMsg}` }
+                        ? {
+                            ...m,
+                            isStreaming: false,
+                            isError: true,
+                            content: errMsg,
+                          }
                         : m
                     ),
                   }
