@@ -27,6 +27,7 @@ import type {
   ChatMessage,
   DocumentAnnotation,
   FormulaCopyMode,
+  OpenedDocument,
   PlanStep,
   SecretRequest,
   ToolCall,
@@ -51,6 +52,7 @@ interface ChatPaneProps {
   onSubmitSecret: (botId: string, messageId: string, saveToVault: boolean) => void;
   onCancelSecret: (botId: string, messageId: string) => void;
   onUpdateGoal: (botId: string, goal: BotGoal | undefined) => void;
+  onOpenDocument: (doc: OpenedDocument) => void;
   onOpenBrowserInspector: () => void;
 }
 
@@ -634,6 +636,7 @@ interface MessageRowProps {
   onRejectAction: (botId: string, messageId: string) => void;
   onSubmitSecret: (botId: string, messageId: string, saveToVault: boolean) => void;
   onCancelSecret: (botId: string, messageId: string) => void;
+  onOpenDocument: (doc: OpenedDocument) => void;
   onOpenBrowserInspector: () => void;
 }
 
@@ -646,6 +649,7 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
     onRejectAction,
     onSubmitSecret,
     onCancelSecret,
+    onOpenDocument,
     onOpenBrowserInspector,
   }) => {
     if (msg.senderRole === 'system') {
@@ -723,6 +727,7 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
             <InteractiveBlocks
               blocks={msg.blocks}
               onOpenBrowser={onOpenBrowserInspector}
+              onOpenDocument={onOpenDocument}
             />
           )}
 
@@ -769,6 +774,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   onSubmitSecret,
   onCancelSecret,
   onUpdateGoal,
+  onOpenDocument,
   onOpenBrowserInspector,
 }) => {
   const [input, setInput] = useState('');
@@ -1056,6 +1062,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                         onRejectAction={onRejectAction}
                         onSubmitSecret={onSubmitSecret}
                         onCancelSecret={onCancelSecret}
+                        onOpenDocument={onOpenDocument}
                         onOpenBrowserInspector={onOpenBrowserInspector}
                       />
                     </div>

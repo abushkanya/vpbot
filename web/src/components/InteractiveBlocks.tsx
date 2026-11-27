@@ -16,11 +16,12 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import type { FileTreeNode, InteractiveBlock } from '../types';
+import type { FileTreeNode, InteractiveBlock, OpenedDocument } from '../types';
 
 interface InteractiveBlocksProps {
   blocks: InteractiveBlock[];
   onOpenBrowser?: () => void;
+  onOpenDocument?: (doc: OpenedDocument) => void;
 }
 
 /* 1. Stepped Question Wizard: one question at a time, vertical option rows separated by lines, Back / Next / Submit */
@@ -345,7 +346,8 @@ const FolderBlock: React.FC<{
 /* 4. Universal Action Card (Icon + Title + Subtitle + Action Button) */
 const ActionCardBlock: React.FC<{
   block: Extract<InteractiveBlock, { type: 'action_card' }>;
-}> = ({ block }) => {
+  onOpenDocument?: (doc: OpenedDocument) => void;
+}> = ({ block, onOpenDocument }) => {
   const iconEl = () => {
     switch (block.icon) {
       case 'plane':
@@ -360,6 +362,8 @@ const ActionCardBlock: React.FC<{
         return <Globe className="w-4 h-4 text-zinc-700" />;
     }
   };
+
+  const isLocalPdf = block.url?.endsWith('.pdf') || block.url?.includes('arxiv.org');
 
   return (
     <div className="rounded-xl border border-zinc-200 bg-white px-3.5 py-3 flex items-center justify-between gap-3 text-xs">
@@ -377,7 +381,21 @@ const ActionCardBlock: React.FC<{
         </div>
       </div>
 
-      {block.url ? (
+      {isLocalPdf && onOpenDocument ? (
+        <button
+          type="button"
+          onClick={() =>
+            onOpenDocument({
+              kind: 'pdf',
+              title: 'attention.pdf',
+              url: '/attention.pdf',
+            })
+          }
+          className="px-3 py-1.5 rounded-lg border border-zinc-200 hover:bg-zinc-50 text-zinc-800 font-medium shrink-0 cursor-pointer transition-colors"
+        >
+          Открыть
+        </button>
+      ) : block.url ? (
         <a
           href={block.url}
           target="_blank"
@@ -673,6 +691,7 @@ const FormBlock: React.FC<{
 
 export const InteractiveBlocks: React.FC<InteractiveBlocksProps> = ({
   blocks,
+  onOpenDocument,
 }) => {
   return (
     <div className="mt-2.5 space-y-2.5">
@@ -685,7 +704,13 @@ export const InteractiveBlocks: React.FC<InteractiveBlocksProps> = ({
           case 'folder':
             return <FolderBlock key={block.id} block={block} />;
           case 'action_card':
-            return <ActionCardBlock key={block.id} block={block} />;
+            return (
+              <ActionCardBlock
+                key={block.id}
+                block={block}
+                onOpenDocument={onOpenDocument}
+              />
+            );
           case 'servers':
             return <ServersBlock key={block.id} block={block} />;
           case 'browser_card':

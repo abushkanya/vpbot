@@ -6,6 +6,7 @@ import 'pdfjs-dist/web/pdf_viewer.css';
 import {
   MessageSquarePlus,
   Trash2,
+  X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -14,9 +15,12 @@ import type { DocumentAnnotation, HighlightRect } from '../types';
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 interface PdfAnnotatorProps {
+  title?: string;
+  url?: string;
   annotations: DocumentAnnotation[];
   onAddAnnotation: (ann: Omit<DocumentAnnotation, 'id'>) => void;
   onRemoveAnnotation: (id: string) => void;
+  onClose?: () => void;
 }
 
 interface PdfPageItemProps {
@@ -227,12 +231,15 @@ const PdfPageItem: React.FC<PdfPageItemProps> = React.memo(
 );
 
 export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
+  title = 'attention.pdf',
+  url = '/attention.pdf',
   annotations,
   onAddAnnotation,
   onRemoveAnnotation,
+  onClose,
 }) => {
-  const pdfUrl = '/attention.pdf';
-  const docTitle = 'attention.pdf';
+  const pdfUrl = url;
+  const docTitle = title;
 
   const [pdfDoc, setPdfDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
@@ -478,6 +485,20 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
           >
             <ZoomIn className="w-3.5 h-3.5" />
           </button>
+
+          {onClose && (
+            <>
+              <span className="w-px h-3.5 bg-zinc-200 mx-1" />
+              <button
+                type="button"
+                onClick={onClose}
+                title="Закрыть просмотр"
+                className="p-1 rounded-md hover:bg-zinc-100 text-zinc-400 hover:text-zinc-900 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </>
+          )}
         </div>
       </div>
 

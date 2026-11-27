@@ -2,7 +2,14 @@ export type BotStatus = 'idle' | 'working' | 'waiting_approval' | 'error';
 
 export type NavSection = 'chat' | 'automations' | 'apps' | 'mcp';
 
-export type InspectorTab = 'preview' | 'console' | 'browser' | 'memory' | 'tools';
+export type InspectorTab = 'console' | 'browser' | 'memory' | 'tools';
+
+export interface OpenedDocument {
+  kind: 'pdf' | 'file';
+  title: string;
+  url?: string;
+  content?: string;
+}
 
 export interface HighlightRect {
   x: number;

@@ -3,25 +3,20 @@ import { Check, Copy, ExternalLink, RefreshCw } from 'lucide-react';
 import type {
   BotEntity,
   BrowserSession,
-  DocumentAnnotation,
   InspectorTab,
   McpServer,
   ServerNode,
 } from '../types';
-import { PdfAnnotator } from './PdfAnnotator';
 
 interface InspectorPaneProps {
   bot: BotEntity;
   activeTab: InspectorTab;
   allMcps: McpServer[];
   allServers: ServerNode[];
-  annotations: DocumentAnnotation[];
   onChangeTab: (tab: InspectorTab) => void;
   onChangeBrowserEngine: (botId: string, engine: BrowserSession['engine']) => void;
   onSaveMemoryFile: (botId: string, fileName: string, content: string) => void;
   onToggleBotMcp: (botId: string, mcpId: string) => void;
-  onAddAnnotation: (ann: Omit<DocumentAnnotation, 'id'>) => void;
-  onRemoveAnnotation: (id: string) => void;
   onRunConsoleCommand: (botId: string, host: string, cmd: string) => void;
 }
 
@@ -30,13 +25,10 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
   activeTab,
   allMcps,
   allServers,
-  annotations,
   onChangeTab,
   onChangeBrowserEngine,
   onSaveMemoryFile,
   onToggleBotMcp,
-  onAddAnnotation,
-  onRemoveAnnotation,
   onRunConsoleCommand,
 }) => {
   const [selectedMemIdx, setSelectedMemIdx] = useState(0);
@@ -53,8 +45,7 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
   const currentMem = bot.memoryFiles[selectedMemIdx] ?? bot.memoryFiles[0];
   const displayMem = draftContent !== null ? draftContent : currentMem?.content ?? '';
 
-  const tabs: { id: InspectorTab; label: string; badge?: number }[] = [
-    { id: 'preview', label: 'Просмотр', badge: annotations.length || undefined },
+  const tabs: { id: InspectorTab; label: string }[] = [
     { id: 'console', label: 'Консоль' },
     { id: 'browser', label: 'Браузер' },
     { id: 'memory', label: 'Файлы' },
@@ -96,11 +87,6 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
               }`}
             >
               <span>{t.label}</span>
-              {t.badge ? (
-                <span className="px-1.5 py-0.2 rounded-full bg-zinc-900 text-white text-[10px] font-mono">
-                  {t.badge}
-                </span>
-              ) : null}
             </button>
           );
         })}
@@ -108,16 +94,7 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
 
       {/* Content */}
       <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-        {/* 1. REAL PDF ANNOTATOR (pdfjs-dist) */}
-        {activeTab === 'preview' && (
-          <PdfAnnotator
-            annotations={annotations}
-            onAddAnnotation={onAddAnnotation}
-            onRemoveAnnotation={onRemoveAnnotation}
-          />
-        )}
-
-        {/* 2. INTERACTIVE CONSOLE */}
+        {/* 1. INTERACTIVE CONSOLE */}
         {activeTab === 'console' && (
           <div className="flex-1 min-h-0 flex flex-col p-3 gap-2.5">
             <div className="flex items-center justify-between text-xs shrink-0">

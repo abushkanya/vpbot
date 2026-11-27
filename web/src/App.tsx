@@ -17,6 +17,7 @@ import type {
   InspectorTab,
   McpServer,
   NavSection,
+  OpenedDocument,
   ProviderConfig,
   PublishedApp,
   ServerNode,
@@ -27,6 +28,7 @@ import type {
 import { Sidebar } from './components/Sidebar';
 import { ChatPane } from './components/ChatPane';
 import { InspectorPane } from './components/InspectorPane';
+import { PdfAnnotator } from './components/PdfAnnotator';
 import { SettingsModal } from './components/SettingsModal';
 import { NewBotModal } from './components/NewBotModal';
 import { WorkspacePages } from './components/WorkspacePages';
@@ -54,9 +56,11 @@ export function App() {
   const [activeBotId, setActiveBotId] = useState<string>('bot-batya');
   const [activeSection, setActiveSection] = useState<NavSection>('chat');
   const [inspectorOpen, setInspectorOpen] = useState(true);
-  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('preview');
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('console');
   const [sidebarWidth, setSidebarWidth] = useState(235);
-  const [inspectorWidth, setInspectorWidth] = useState(430);
+  const [docPaneWidth, setDocPaneWidth] = useState(480);
+  const [inspectorWidth, setInspectorWidth] = useState(380);
+  const [openedDoc, setOpenedDoc] = useState<OpenedDocument | null>(null);
   const [annotations, setAnnotations] = useState<DocumentAnnotation[]>([]);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [showNewBotModal, setShowNewBotModal] = useState(false);
@@ -470,21 +474,31 @@ export function App() {
     );
   };
 
-  const startDragResize = (side: 'left' | 'right', e: React.MouseEvent) => {
+  const startDragResize = (side: 'left' | 'doc' | 'right', e: React.MouseEvent) => {
     e.preventDefault();
     const startX = e.clientX;
-    const startW = side === 'left' ? sidebarWidth : inspectorWidth;
+    const startW =
+      side === 'left'
+        ? sidebarWidth
+        : side === 'doc'
+        ? docPaneWidth
+        : inspectorWidth;
     document.body.style.cursor = 'col-resize';
     document.body.style.userSelect = 'none';
 
     const onMove = (ev: MouseEvent) => {
       const dx = ev.clientX - startX;
       if (side === 'left') {
-        const maxLeft = Math.max(260, window.innerWidth - inspectorWidth - 360);
+        const maxLeft = Math.max(240, window.innerWidth - 420);
         setSidebarWidth(Math.max(185, Math.min(maxLeft, startW + dx)));
+      } else if (side === 'doc') {
+        const rightReserved = inspectorOpen ? inspectorWidth : 0;
+        const maxDoc = Math.max(360, window.innerWidth - sidebarWidth - rightReserved - 300);
+        setDocPaneWidth(Math.max(280, Math.min(maxDoc, startW - dx)));
       } else {
-        const maxRight = Math.max(420, window.innerWidth - sidebarWidth - 320);
-        setInspectorWidth(Math.max(280, Math.min(maxRight, startW - dx)));
+        const docReserved = openedDoc ? docPaneWidth : 0;
+        const maxRight = Math.max(360, window.innerWidth - sidebarWidth - docReserved - 300);
+        setInspectorWidth(Math.max(260, Math.min(maxRight, startW - dx)));
       }
     };
 
@@ -639,6 +653,7 @@ export function App() {
                     prev.map((b) => (b.id === botId ? { ...b, goal } : b))
                   )
                 }
+                onOpenDocument={(doc) => setOpenedDoc(doc)}
                 onOpenBrowserInspector={() => {
                   setInspectorOpen(true);
                   setInspectorTab('browser');
@@ -646,6 +661,38 @@ export function App() {
               />
             </div>
 
+            {/* Dynamic 3rd Column: Document / PDF Viewer (appears only when opened) */}
+            {openedDoc && (
+              <>
+                <div
+                  onMouseDown={(e) => startDragResize('doc', e)}
+                  title="Потяни для изменения ширины документа"
+                  className="hidden lg:block w-1 -mr-0.5 cursor-col-resize hover:bg-blue-400/50 active:bg-blue-500/60 transition-colors shrink-0 z-10"
+                />
+                <div
+                  className="hidden lg:flex flex-col h-full shrink-0 overflow-hidden border-l border-zinc-200/70 bg-white"
+                  style={{ width: docPaneWidth }}
+                >
+                  <PdfAnnotator
+                    title={openedDoc.title}
+                    url={openedDoc.url}
+                    annotations={annotations}
+                    onAddAnnotation={(ann) =>
+                      setAnnotations((prev) => [
+                        ...prev,
+                        { ...ann, id: `ann-${Date.now()}` },
+                      ])
+                    }
+                    onRemoveAnnotation={(id) =>
+                      setAnnotations((prev) => prev.filter((a) => a.id !== id))
+                    }
+                    onClose={() => setOpenedDoc(null)}
+                  />
+                </div>
+              </>
+            )}
+
+            {/* 4th Column: Bot Inspector (Console / Browser / Files / Access) */}
             {inspectorOpen && (
               <>
                 {/* Right Resize Handle */}
@@ -663,20 +710,10 @@ export function App() {
                     activeTab={inspectorTab}
                     allMcps={mcps}
                     allServers={servers}
-                    annotations={annotations}
                     onChangeTab={setInspectorTab}
                     onChangeBrowserEngine={handleChangeBrowserEngine}
                     onSaveMemoryFile={handleSaveMemoryFile}
                     onToggleBotMcp={handleToggleBotMcp}
-                    onAddAnnotation={(ann) =>
-                      setAnnotations((prev) => [
-                        ...prev,
-                        { ...ann, id: `ann-${Date.now()}` },
-                      ])
-                    }
-                    onRemoveAnnotation={(id) =>
-                      setAnnotations((prev) => prev.filter((a) => a.id !== id))
-                    }
                     onRunConsoleCommand={handleRunConsoleCommand}
                   />
                 </div>
