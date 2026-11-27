@@ -287,29 +287,88 @@ class BrowserManager:
             return page.locator(f'[data-vpbot-ref="{t[1:]}"]').first
         return page.locator(t).first
 
-    async def click_target(self, bot_id: str, target: str) -> str:
+    async def _capture_page_state(self, page: Page) -> dict[str, str]:
+        try:
+            return await page.evaluate(
+                "() => ({ url: location.href, title: document.title || '', text: (document.body ? document.body.innerText : '').slice(0, 120000) })"
+            )
+        except Exception:
+            return {"url": page.url, "title": "", "text": ""}
+
+    def _describe_page_change(self, before: dict[str, str], after: dict[str, str]) -> str:
+        """Ported from OpenMausBot's describePageChange: tells the agent exactly what changed after an action."""
+        if after["url"] != before["url"]:
+            title_part = f' ("{after["title"]}")' if after["title"] else ""
+            return (
+                f"Page navigated to {after['url']}{title_part}. "
+                "Refs from earlier snapshots no longer apply; call browser_snapshot before acting on refs."
+            )
+        prev_lines = [ln.strip() for ln in before["text"].splitlines() if ln.strip()]
+        next_lines = [ln.strip() for ln in after["text"].splitlines() if ln.strip()]
+        prev_counts: dict[str, int] = {}
+        for ln in prev_lines:
+            prev_counts[ln] = prev_counts.get(ln, 0) + 1
+        added: list[str] = []
+        for ln in next_lines:
+            if prev_counts.get(ln, 0) > 0:
+                prev_counts[ln] -= 1
+            else:
+                added.append(ln)
+        next_counts: dict[str, int] = {}
+        for ln in next_lines:
+            next_counts[ln] = next_counts.get(ln, 0) + 1
+        removed: list[str] = []
+        for ln in prev_lines:
+            if next_counts.get(ln, 0) > 0:
+                next_counts[ln] -= 1
+            else:
+                removed.append(ln)
+
+        if not added and not removed:
+            return "The visible text of the page did not change."
+        parts: list[str] = []
+        if added:
+            parts.append("Appeared: " + ", ".join(repr(x[:120]) for x in added[:12]))
+        if removed:
+            parts.append("Disappeared: " + ", ".join(repr(x[:120]) for x in removed[:8]))
+        return " ".join(parts)
+
+    async def eval_js(self, bot_id: str, expression: str) -> str:
         inst = self._instances.get(bot_id)
         if not inst or not inst.active_page():
             return "Browser is not open."
         page = inst.active_page()
         assert page is not None
         try:
+            res = await page.evaluate(expression)
+            out = str(res)
+            return out[:6000]
+        except Exception as exc:
+            return f"Eval error: {type(exc).__name__}: {exc}"
+
+    async def click_target(self, bot_id: str, target: str) -> str:
+        inst = self._instances.get(bot_id)
+        if not inst or not inst.active_page():
+            return "Browser is not open."
+        page = inst.active_page()
+        assert page is not None
+        before = await self._capture_page_state(page)
+        try:
             loc = self._resolve_locator(page, target)
             try:
                 await loc.click(timeout=6000)
             except Exception:
-                # Fallback 1: visible text match if not a @ref or CSS selector failed
                 if not target.strip().startswith("@e"):
                     try:
                         await page.get_by_text(target.strip(), exact=False).first.click(timeout=4000)
                     except Exception:
                         await loc.click(force=True, timeout=4000)
                 else:
-                    # Fallback 2: force click (handles custom overlays / Bootstrap dropdowns)
                     await loc.click(force=True, timeout=4000)
             await asyncio.sleep(0.45)
-            await self._snapshot(inst)
-            return f"Clicked '{target}'. Current URL: {page.url}"
+            after = await self._capture_page_state(page)
+            diff = self._describe_page_change(before, after)
+            return f"Clicked '{target}'. {diff}"
         except Exception as exc:
             return f"Click failed on '{target}': {type(exc).__name__}: {exc}"
 
@@ -321,6 +380,7 @@ class BrowserManager:
             return "Browser is not open."
         page = inst.active_page()
         assert page is not None
+        before = await self._capture_page_state(page)
         try:
             loc = self._resolve_locator(page, target)
             tag = await loc.evaluate("el => el.tagName.toLowerCase()")
@@ -333,8 +393,9 @@ class BrowserManager:
                 await asyncio.sleep(0.5)
             else:
                 await asyncio.sleep(0.25)
-            await self._snapshot(inst)
-            return f"Filled '{target}' with '{value}'. Current URL: {page.url}"
+            after = await self._capture_page_state(page)
+            diff = self._describe_page_change(before, after)
+            return f"Filled '{target}' with '{value}'. {diff}"
         except Exception as exc:
             return f"Fill failed on '{target}': {type(exc).__name__}: {exc}"
 
@@ -344,9 +405,9 @@ class BrowserManager:
             return "Browser is not open."
         page = inst.active_page()
         assert page is not None
+        before = await self._capture_page_state(page)
         try:
             loc = self._resolve_locator(page, target)
-            # Try matching by value, then by label, then partial label via JS
             try:
                 await loc.select_option(value=value, force=True, timeout=4000)
             except Exception:
@@ -371,8 +432,9 @@ class BrowserManager:
                     if not matched:
                         return f"No option matching '{value}' found in '{target}'."
             await asyncio.sleep(0.35)
-            await self._snapshot(inst)
-            return f"Selected '{value}' in '{target}'. Current URL: {page.url}"
+            after = await self._capture_page_state(page)
+            diff = self._describe_page_change(before, after)
+            return f"Selected '{value}' in '{target}'. {diff}"
         except Exception as exc:
             return f"Select failed on '{target}': {type(exc).__name__}: {exc}"
 
@@ -491,14 +553,17 @@ class BrowserManager:
             return f"Extract failed: {type(exc).__name__}: {exc}"
 
     async def stream_screencast(self, bot_id: str, ws: WebSocket) -> None:
-        """Stream live CDP Page.startScreencast frames and handle interactive user events over WebSocket."""
+        """OpenMausBot / T3Code-style binary JPEG CDP screencast with client-paced ack & direct CDP input."""
         await ws.accept()
         cdp: CDPSession | None = None
         attached_page: Page | None = None
         closed = False
+        unacked_sids: list[int] = []
+        send_lock = asyncio.Lock()
 
         async def _detach_cdp() -> None:
             nonlocal cdp, attached_page
+            unacked_sids.clear()
             if cdp is not None:
                 try:
                     await cdp.send("Page.stopScreencast")
@@ -511,26 +576,13 @@ class BrowserManager:
                 cdp = None
                 attached_page = None
 
-        frame_queue: asyncio.Queue[tuple[str, int | None, str]] = asyncio.Queue(maxsize=2)
+        async def _send_json_safe(payload: dict[str, Any]) -> None:
+            async with send_lock:
+                await ws.send_json(payload)
 
-        async def _frame_sender() -> None:
-            while not closed:
-                try:
-                    data_url, sid, page_url = await frame_queue.get()
-                    if cdp is not None and sid is not None:
-                        await cdp.send("Page.screencastFrameAck", {"sessionId": sid})
-                    await ws.send_json(
-                        {
-                            "type": "frame",
-                            "screenshotUrl": data_url,
-                            "lastUpdated": datetime.now().strftime("%H:%M:%S"),
-                            "url": page_url,
-                        }
-                    )
-                except asyncio.CancelledError:
-                    break
-                except Exception:
-                    break
+        async def _send_bytes_safe(raw: bytes) -> None:
+            async with send_lock:
+                await ws.send_bytes(raw)
 
         async def _attach_page(inst: BotBrowserInstance, page: Page) -> None:
             nonlocal cdp, attached_page
@@ -546,20 +598,21 @@ class BrowserManager:
                         return
                     data = params.get("data")
                     sid = params.get("sessionId")
-                    if data:
-                        data_url = "data:image/jpeg;base64," + data
-                        inst.last_screenshot_b64 = data_url
-                        inst.last_updated = datetime.now().strftime("%H:%M:%S")
-                        # Drop stale queued frame if sender is busy so UI always shows latest frame in order
-                        if frame_queue.full():
-                            try:
-                                frame_queue.get_nowait()
-                            except asyncio.QueueEmpty:
-                                pass
+                    if not data:
+                        return
+                    raw_jpeg = base64.b64decode(data)
+                    inst.last_screenshot_b64 = "data:image/jpeg;base64," + data
+                    inst.last_updated = datetime.now().strftime("%H:%M:%S")
+                    if isinstance(sid, int):
+                        unacked_sids.append(sid)
+
+                    async def _push_bin() -> None:
                         try:
-                            frame_queue.put_nowait((data_url, sid, page.url))
-                        except asyncio.QueueFull:
+                            await _send_bytes_safe(raw_jpeg)
+                        except Exception:
                             pass
+
+                    asyncio.create_task(_push_bin())
 
                 cdp.on("Page.screencastFrame", _on_frame)
                 await cdp.send(
@@ -576,13 +629,13 @@ class BrowserManager:
                 await _detach_cdp()
 
         async def _meta_loop() -> None:
-            """Periodically sync tab list, URL, title, and ensure CDP stays attached to the active tab."""
+            """Sync tabs/URL/title and keep CDP attached to the active tab."""
             while not closed:
                 inst = self._instances.get(bot_id)
                 if not inst or not inst.active_page():
                     await _detach_cdp()
                     try:
-                        await ws.send_json({"type": "state", "state": self.idle_state()})
+                        await _send_json_safe({"type": "state", "state": self.idle_state()})
                     except Exception:
                         break
                     await asyncio.sleep(1.0)
@@ -594,65 +647,80 @@ class BrowserManager:
                     await _attach_page(inst, page)
 
                 try:
-                    snap = await self._snapshot(inst, capture=(inst.last_screenshot_b64 is None))
-                    # Avoid re-sending 80KB base64 JPEG in periodic metadata ticks
+                    snap = await self._snapshot(inst, capture=False)
                     meta_snap = {**snap, "screenshotUrl": None}
-                    await ws.send_json({"type": "state", "state": meta_snap})
+                    await _send_json_safe({"type": "state", "state": meta_snap})
                 except Exception:
                     break
                 await asyncio.sleep(1.0)
 
-        frame_task = asyncio.create_task(_frame_sender())
         meta_task = asyncio.create_task(_meta_loop())
         try:
             while True:
                 msg = await ws.receive_json()
-                action = msg.get("action")
+                mtype = msg.get("type") or msg.get("action")
+                if mtype == "ack":
+                    # Client finished painting a binary frame -> ack Chromium so it sends the next frame
+                    if unacked_sids and cdp is not None:
+                        sid = unacked_sids.pop(0)
+                        try:
+                            await cdp.send("Page.screencastFrameAck", {"sessionId": sid})
+                        except Exception:
+                            pass
+                    continue
+
                 inst = self._instances.get(bot_id)
                 page = inst.active_page() if inst else None
-                if action == "click" and page:
+
+                if mtype == "click" and page and cdp is not None:
                     vp = page.viewport_size or {"width": 1280, "height": 800}
-                    x = max(1, min(vp["width"] - 1, vp["width"] * (float(msg.get("xPct", 50)) / 100.0)))
-                    y = max(1, min(vp["height"] - 1, vp["height"] * (float(msg.get("yPct", 50)) / 100.0)))
-                    await page.mouse.click(x, y)
-                elif action == "wheel" and page:
+                    x = max(1.0, min(vp["width"] - 1.0, vp["width"] * (float(msg.get("xPct", 50)) / 100.0)))
+                    y = max(1.0, min(vp["height"] - 1.0, vp["height"] * (float(msg.get("yPct", 50)) / 100.0)))
+                    await cdp.send("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y})
+                    await cdp.send("Input.dispatchMouseEvent", {"type": "mousePressed", "x": x, "y": y, "button": "left", "clickCount": 1})
+                    await cdp.send("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": x, "y": y, "button": "left", "clickCount": 1})
+                elif mtype == "wheel" and page and cdp is not None:
                     vp = page.viewport_size or {"width": 1280, "height": 800}
-                    x_pct = msg.get("xPct")
-                    y_pct = msg.get("yPct")
-                    if x_pct is not None and y_pct is not None:
-                        x = max(1, min(vp["width"] - 1, vp["width"] * (float(x_pct) / 100.0)))
-                        y = max(1, min(vp["height"] - 1, vp["height"] * (float(y_pct) / 100.0)))
-                        await page.mouse.move(x, y)
-                    delta_x = int(msg.get("deltaX", 0))
-                    delta_y = int(msg.get("deltaY", 200))
-                    await page.mouse.wheel(delta_x, delta_y)
-                elif action == "type" and page:
+                    x = max(1.0, min(vp["width"] - 1.0, vp["width"] * (float(msg.get("xPct", 50)) / 100.0)))
+                    y = max(1.0, min(vp["height"] - 1.0, vp["height"] * (float(msg.get("yPct", 50)) / 100.0)))
+                    dx = float(msg.get("deltaX", 0))
+                    dy = float(msg.get("deltaY", 0))
+                    await cdp.send(
+                        "Input.dispatchMouseEvent",
+                        {
+                            "type": "mouseWheel",
+                            "x": x,
+                            "y": y,
+                            "deltaX": dx,
+                            "deltaY": dy,
+                        },
+                    )
+                elif mtype == "type" and page:
                     text = str(msg.get("text", ""))
                     if text:
                         await page.keyboard.type(text)
                     if bool(msg.get("pressEnter", False)):
                         await page.keyboard.press("Enter")
-                elif action == "key" and page:
+                elif mtype == "key" and page:
                     key = str(msg.get("key", ""))
                     if key:
                         await page.keyboard.press(key)
-                elif action == "navigate":
+                elif mtype == "navigate":
                     await self.navigate(bot_id, str(msg.get("url", "")))
-                elif action == "history":
+                elif mtype == "history":
                     await self.history_nav(bot_id, str(msg.get("dir", "reload")))
-                elif action == "new_tab":
+                elif mtype == "new_tab":
                     await self.new_tab(bot_id, str(msg.get("url", "https://www.google.com")))
-                elif action == "select_tab":
+                elif mtype == "select_tab":
                     await self.select_tab(bot_id, str(msg.get("tabId", "")))
-                elif action == "close_tab":
+                elif mtype == "close_tab":
                     await self.close_tab(bot_id, str(msg.get("tabId", "")))
-                elif action == "control":
+                elif mtype == "control":
                     await self.set_control(bot_id, str(msg.get("control", "user")))
         except (WebSocketDisconnect, Exception):
             pass
         finally:
             closed = True
-            frame_task.cancel()
             meta_task.cancel()
             await _detach_cdp()
 

@@ -62,20 +62,17 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
   const [clickPing, setClickPing] = useState<{ x: number; y: number; key: number } | null>(null);
 
   const addressInputRef = useRef<HTMLInputElement>(null);
-  const imgRef = useRef<HTMLImageElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const wsRef = useRef<WebSocket | null>(null);
-  const wheelAccumRef = useRef<{ dx: number; dy: number; xPct: number; yPct: number; timer: number | null }>({
-    dx: 0,
-    dy: 0,
-    xPct: 50,
-    yPct: 50,
-    timer: null,
-  });
+  const [hasCanvasFrame, setHasCanvasFrame] = useState(false);
+  const pendingWheelRef = useRef<{ dx: number; dy: number; xPct: number; yPct: number } | null>(null);
+  const rafWheelRef = useRef<number | null>(null);
 
   // Keep liveBrowser synced on bot switch or explicit open/close without overwriting live WS frames
   useEffect(() => {
     setLiveBrowser(bot.browser);
+    setHasCanvasFrame(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bot.id, bot.browser.active]);
 
@@ -85,39 +82,76 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
     }
   }, [bot.browser.control]);
 
-  // Live CDP WebSocket screencast & input bridge (stays connected while Browser tab is mounted)
+  // OpenMausBot / T3Code-style binary JPEG -> <canvas> painter with client-paced ACK backpressure
   useEffect(() => {
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const wsUrl = `${proto}//${window.location.host}/ws/browser/${encodeURIComponent(bot.id)}`;
     let closed = false;
     let reconnectTimer: number | null = null;
+    let decoding = false;
+    let waitingJpeg: ArrayBuffer | null = null;
+
+    const paintJpeg = (jpeg: ArrayBuffer, ws: WebSocket) => {
+      const canvas = canvasRef.current;
+      const ctx = canvas?.getContext('2d');
+      if (!canvas || !ctx) {
+        if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'ack' }));
+        return;
+      }
+      decoding = true;
+      createImageBitmap(new Blob([jpeg], { type: 'image/jpeg' }))
+        .then((bitmap) => {
+          if (closed) {
+            bitmap.close();
+            return;
+          }
+          if (canvas.width !== bitmap.width || canvas.height !== bitmap.height) {
+            canvas.width = bitmap.width;
+            canvas.height = bitmap.height;
+          }
+          ctx.drawImage(bitmap, 0, 0);
+          bitmap.close();
+          setHasCanvasFrame(true);
+        })
+        .catch(() => {})
+        .finally(() => {
+          decoding = false;
+          if (!closed && ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: 'ack' }));
+          }
+          const next = waitingJpeg;
+          waitingJpeg = null;
+          if (next && !closed) paintJpeg(next, ws);
+        });
+    };
 
     const connect = () => {
       if (closed) return;
       const ws = new WebSocket(wsUrl);
+      ws.binaryType = 'arraybuffer';
       wsRef.current = ws;
 
       ws.onmessage = (ev) => {
+        if (ev.data instanceof ArrayBuffer) {
+          if (decoding) {
+            waitingJpeg = ev.data;
+            if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'ack' }));
+          } else {
+            paintJpeg(ev.data, ws);
+          }
+          return;
+        }
         try {
           const msg = JSON.parse(ev.data);
-          if (msg.type === 'frame' && msg.screenshotUrl) {
-            setLiveBrowser((prev) => ({
-              ...prev,
-              active: true,
-              screenshotUrl: msg.screenshotUrl,
-              lastUpdated: msg.lastUpdated ?? prev.lastUpdated,
-              url: msg.url ?? prev.url,
-            }));
-          } else if (msg.type === 'state' && msg.state) {
+          if (msg.type === 'state' && msg.state) {
             setLiveBrowser((prev) => ({
               ...prev,
               ...msg.state,
-              // Never overwrite a newer live WS screencast frame with periodic metadata
               screenshotUrl: prev.screenshotUrl || msg.state.screenshotUrl,
             }));
           }
         } catch {
-          // ignore malformed ws frame
+          // ignore malformed ws message
         }
       };
 
@@ -132,6 +166,7 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
     connect();
     return () => {
       closed = true;
+      waitingJpeg = null;
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
       try {
         wsRef.current?.close();
@@ -242,8 +277,8 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
     clientY: number,
     fallbackEl: HTMLElement
   ): { xPct: number; yPct: number } | null => {
-    const img = imgRef.current;
-    const targetRect = img ? img.getBoundingClientRect() : fallbackEl.getBoundingClientRect();
+    const canvas = canvasRef.current;
+    const targetRect = canvas ? canvas.getBoundingClientRect() : fallbackEl.getBoundingClientRect();
     if (!targetRect.width || !targetRect.height) return null;
 
     let contentLeft = targetRect.left;
@@ -251,8 +286,8 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
     let contentWidth = targetRect.width;
     let contentHeight = targetRect.height;
 
-    if (img && img.naturalWidth > 0 && img.naturalHeight > 0) {
-      const imgAspect = img.naturalWidth / img.naturalHeight;
+    if (canvas && canvas.width > 0 && canvas.height > 0) {
+      const imgAspect = canvas.width / canvas.height;
       const boxAspect = targetRect.width / targetRect.height;
       if (boxAspect > imgAspect) {
         contentWidth = targetRect.height * imgAspect;
@@ -269,7 +304,7 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
     return { xPct, yPct };
   };
 
-  // Click on live browser screenshot maps accurately to Playwright viewport %
+  // Click on live browser canvas maps accurately to Chrome viewport %
   const handleViewportClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (control === 'agent') {
       onToggleControl('user');
@@ -292,32 +327,35 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
     }
   };
 
+  // Coalesce wheel deltas to one CDP mouseWheel message per animation frame (OpenMausBot StreamSurface pattern)
   const handleViewportWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     e.preventDefault();
     if (control === 'agent') {
       onToggleControl('user');
     }
     const coords = mapClientToImagePct(e.clientX, e.clientY, e.currentTarget);
-    const acc = wheelAccumRef.current;
-    acc.dx += e.deltaX;
-    acc.dy += e.deltaY;
-    if (coords) {
-      acc.xPct = coords.xPct;
-      acc.yPct = coords.yPct;
-    }
-    if (acc.timer === null) {
-      acc.timer = window.setTimeout(() => {
-        const dx = Math.round(acc.dx);
-        const dy = Math.round(acc.dy);
-        const xPct = acc.xPct;
-        const yPct = acc.yPct;
-        acc.dx = 0;
-        acc.dy = 0;
-        acc.timer = null;
-        if (dx !== 0 || dy !== 0) {
-          sendWs({ action: 'wheel', deltaX: dx, deltaY: dy, xPct, yPct });
+    const prev = pendingWheelRef.current;
+    pendingWheelRef.current = {
+      dx: (prev?.dx ?? 0) + e.deltaX,
+      dy: (prev?.dy ?? 0) + e.deltaY,
+      xPct: coords?.xPct ?? prev?.xPct ?? 50,
+      yPct: coords?.yPct ?? prev?.yPct ?? 50,
+    };
+    if (rafWheelRef.current === null) {
+      rafWheelRef.current = requestAnimationFrame(() => {
+        rafWheelRef.current = null;
+        const w = pendingWheelRef.current;
+        pendingWheelRef.current = null;
+        if (w && (w.dx !== 0 || w.dy !== 0)) {
+          sendWs({
+            action: 'wheel',
+            deltaX: Math.round(w.dx),
+            deltaY: Math.round(w.dy),
+            xPct: w.xPct,
+            yPct: w.yPct,
+          });
         }
-      }, 28);
+      });
     }
   };
 
@@ -682,15 +720,20 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
               : 'h-full max-h-[680px] aspect-[9/19.5] rounded-2xl shadow-xl border-4 border-zinc-800'
           }`}
         >
-          {browser.screenshotUrl ? (
+          <canvas
+            ref={canvasRef}
+            className={`w-full h-full object-contain bg-zinc-50 ${
+              hasCanvasFrame ? 'block' : 'hidden'
+            }`}
+          />
+          {!hasCanvasFrame && browser.screenshotUrl ? (
             <img
-              ref={imgRef}
               src={browser.screenshotUrl}
               alt={browser.title}
               draggable={false}
               className="w-full h-full object-contain bg-zinc-50"
             />
-          ) : (
+          ) : !hasCanvasFrame ? (
             <div className="w-full h-full flex flex-col items-center justify-center bg-zinc-50 px-6 text-center">
               <Globe className="w-7 h-7 text-zinc-300 mb-2" />
               <div className="text-xs font-medium text-zinc-700">{browser.title}</div>
@@ -702,7 +745,7 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
                 {browser.engine}
               </div>
             </div>
-          )}
+          ) : null}
 
           {/* User click feedback ripple */}
           {clickPing && (

@@ -520,6 +520,15 @@ async def _build_tools(
         return f"Waited {sec}s.\n{text}"
 
     @tool
+    async def browser_eval(expression: str) -> str:
+        """Evaluate a JavaScript expression inside the active browser tab (for reading DOM/values or interacting with complex widgets without shelling out)."""
+        t0 = time.perf_counter()
+        out = await browser_manager.eval_js(bot.id, expression)
+        status = "error" if out.startswith("Eval error") else "done"
+        _log("browser.eval", "browser", expression[:120], out[:400], int((time.perf_counter() - t0) * 1000), status)
+        return out
+
+    @tool
     async def browser_close() -> str:
         """Close this bot's browser instance to free RAM."""
         t0 = time.perf_counter()
@@ -550,6 +559,7 @@ async def _build_tools(
         browser_press,
         browser_scroll,
         browser_wait,
+        browser_eval,
         browser_close,
     ]
 
