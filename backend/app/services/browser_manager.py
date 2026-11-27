@@ -402,18 +402,37 @@ class BrowserManager:
             items = await page.evaluate(
                 """(limit) => {
                     document.querySelectorAll('[data-vpbot-ref]').forEach(el => el.removeAttribute('data-vpbot-ref'));
-                    const selector = 'button, a[href], input:not([type="hidden"]), textarea, select, [role="button"], [role="combobox"], [role="option"], [role="gridcell"], td.available:not(.off):not(.disabled), td[data-title]:not(.off):not(.disabled)';
-                    const els = Array.from(document.querySelectorAll(selector));
+                    const interactiveTags = new Set(['button', 'a', 'input', 'textarea', 'select', 'summary']);
+                    const interactiveRoles = new Set([
+                        'button', 'link', 'textbox', 'combobox', 'option',
+                        'menuitem', 'tab', 'checkbox', 'radio', 'switch', 'gridcell'
+                    ]);
+                    const all = Array.from(document.querySelectorAll('*'));
                     const out = [];
                     let idx = 0;
-                    for (const el of els) {
+                    for (const el of all) {
                         const tag = el.tagName.toLowerCase();
+                        if (tag === 'input' && (el.type || '').toLowerCase() === 'hidden') continue;
+                        const role = (el.getAttribute('role') || '').toLowerCase();
                         const style = window.getComputedStyle(el);
                         const r = el.getBoundingClientRect();
                         const isHidden = style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0';
-                        // Keep <select> even if styled by selectpicker, otherwise require visible box
+
+                        const isNative = interactiveTags.has(tag) && (tag !== 'a' || el.hasAttribute('href'));
+                        const isAria = interactiveRoles.has(role);
+                        const isEditable = el.isContentEditable;
+                        const isPointerLeaf = (
+                            style.cursor === 'pointer' &&
+                            el.children.length <= 2 &&
+                            (el.innerText || '').trim().length > 0 &&
+                            (el.innerText || '').trim().length <= 60
+                        );
+
+                        if (!isNative && !isAria && !isEditable && !isPointerLeaf) continue;
                         if (tag !== 'select' && (isHidden || r.width < 4 || r.height < 4)) continue;
                         if (tag !== 'select' && (r.bottom < 0 || r.top > window.innerHeight + 600)) continue;
+                        // Avoid duplicating child pointer elements inside an already-tagged interactive parent
+                        if (!isNative && el.closest('[data-vpbot-ref]')) continue;
 
                         idx += 1;
                         const ref = 'e' + idx;
@@ -436,7 +455,7 @@ class BrowserManager:
                             out.push(`@${ref} select name="${el.name || el.id}" label="${label}" options=[${opts}]`);
                         } else {
                             const txt = (el.innerText || el.value || '').trim().replace(/\\s+/g, ' ').slice(0, 60);
-                            const typeAttr = tag === 'input' ? `[${el.type || 'text'}]` : '';
+                            const typeAttr = tag === 'input' ? `[${el.type || 'text'}]` : (role ? `[role=${role}]` : '');
                             out.push(`@${ref} ${tag}${typeAttr} label="${label}" text="${txt}"`);
                         }
                         if (out.length >= limit) break;
