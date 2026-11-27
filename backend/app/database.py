@@ -15,6 +15,7 @@ engine = create_async_engine(
     settings.resolved_database_url,
     echo=False,
     future=True,
+    connect_args={"timeout": 30} if settings.resolved_database_url.startswith("sqlite") else {},
 )
 
 async_session_factory = async_sessionmaker(

@@ -243,4 +243,28 @@ export const api = {
     req(`/api/triggers/${id}`, { method: 'DELETE' }),
 
   deleteApp: (id: string) => req(`/api/apps/${id}`, { method: 'DELETE' }),
+
+  // Live Playwright Browser endpoints
+  getBrowser: (botId: string) => req<BotEntity['browser']>(`/api/bots/${botId}/browser`),
+
+  openBrowser: (botId: string, engine: string, url = 'https://example.com') =>
+    req<BotEntity['browser']>(`/api/bots/${botId}/browser/open`, {
+      method: 'POST',
+      body: JSON.stringify({ engine, url, control: 'user' }),
+    }),
+
+  closeBrowser: (botId: string) =>
+    req<BotEntity['browser']>(`/api/bots/${botId}/browser/close`, { method: 'POST' }),
+
+  setBrowserControl: (botId: string, control: 'agent' | 'user') =>
+    req<BotEntity['browser']>(`/api/bots/${botId}/browser/control`, {
+      method: 'POST',
+      body: JSON.stringify({ control }),
+    }),
+
+  navigateBrowser: (botId: string, url: string) =>
+    req<BotEntity['browser']>(`/api/bots/${botId}/browser/navigate`, {
+      method: 'POST',
+      body: JSON.stringify({ url }),
+    }),
 };

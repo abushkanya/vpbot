@@ -14,6 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
+from app.database import async_session_factory
 from app.models import (
     BotRow,
     McpServerRow,
@@ -23,6 +24,7 @@ from app.models import (
     TriggerRuleRow,
     UserProfileRow,
 )
+from app.services.browser_manager import browser_manager
 from app.services.compaction import (
     compact_bot_history,
     load_active_context_messages,
@@ -268,8 +270,10 @@ async def _build_tools(
     async def list_mcp_servers() -> str:
         """List all configured MCP servers in vpbot and whether they are attached to this bot."""
         t0 = time.perf_counter()
-        rows = (await db.execute(select(McpServerRow))).scalars().all()
-        cur_ids = set(json.loads(bot.mcp_ids_json or "[]"))
+        async with async_session_factory() as tool_db:
+            rows = (await tool_db.execute(select(McpServerRow))).scalars().all()
+            fresh_bot = await tool_db.get(BotRow, bot.id)
+            cur_ids = set(json.loads((fresh_bot.mcp_ids_json if fresh_bot else bot.mcp_ids_json) or "[]"))
         out = "\n".join(
             f"- {r.name} | {r.transport} | {r.endpoint} | status={r.status} | tools={r.tools_count} | attached={r.id in cur_ids}"
             for r in rows
@@ -287,45 +291,50 @@ async def _build_tools(
     ) -> str:
         """Add or update an MCP server ('http' or 'stdio'), probe its tools, and optionally attach it to this bot."""
         t0 = time.perf_counter()
-        existing = (
-            await db.execute(select(McpServerRow).where(McpServerRow.name == name.strip()))
-        ).scalar_one_or_none()
-        if existing:
-            row = existing
-            row.endpoint = endpoint.strip()
-            row.transport = transport
-            if description:
-                row.description = description
-        else:
-            row = McpServerRow(
-                id=f"mcp-{int(time.time() * 1000)}",
-                name=name.strip(),
-                description=description or f"Configured by {bot.name}",
-                category="Продуктивность",
-                transport=transport,
-                auth_type="none",
-                endpoint=endpoint.strip(),
-                enabled=True,
-            )
-            db.add(row)
-        await db.commit()
-        info = await inspect_mcp_server(row)
-        row.status = info["status"]
-        row.tools_count = info["toolsCount"]
-        if attach_to_me:
-            cur_ids = json.loads(bot.mcp_ids_json or "[]")
-            if row.id not in cur_ids:
-                cur_ids.append(row.id)
-                bot.mcp_ids_json = json.dumps(cur_ids)
-        await db.commit()
+        async with async_session_factory() as tool_db:
+            existing = (
+                await tool_db.execute(select(McpServerRow).where(McpServerRow.name == name.strip()))
+            ).scalar_one_or_none()
+            if existing:
+                row = existing
+                row.endpoint = endpoint.strip()
+                row.transport = transport
+                if description:
+                    row.description = description
+            else:
+                row = McpServerRow(
+                    id=f"mcp-{int(time.time() * 1000)}",
+                    name=name.strip(),
+                    description=description or f"Configured by {bot.name}",
+                    category="Продуктивность",
+                    transport=transport,
+                    auth_type="none",
+                    endpoint=endpoint.strip(),
+                    enabled=True,
+                )
+                tool_db.add(row)
+            await tool_db.commit()
+            info = await inspect_mcp_server(row)
+            row.status = info["status"]
+            row.tools_count = info["toolsCount"]
+            if attach_to_me:
+                fresh_bot = await tool_db.get(BotRow, bot.id)
+                if fresh_bot:
+                    cur_ids = json.loads(fresh_bot.mcp_ids_json or "[]")
+                    if row.id not in cur_ids:
+                        cur_ids.append(row.id)
+                        fresh_bot.mcp_ids_json = json.dumps(cur_ids)
+            await tool_db.commit()
+            srv_name, srv_status, srv_tools = row.name, row.status, row.tools_count
+
         dur = int((time.perf_counter() - t0) * 1000)
         tool_names = [t["name"] for t in info["tools"][:10]]
         out = (
-            f"MCP '{row.name}' saved: status={row.status}, tools={row.tools_count}"
+            f"MCP '{srv_name}' saved: status={srv_status}, tools={srv_tools}"
             + (f" ({', '.join(tool_names)})" if tool_names else "")
             + (f" | error={info['error']}" if info["error"] else "")
         )
-        _log("mcp.configure", "mcp", f"{name} -> {endpoint}", out, dur, "done" if row.status == "connected" else "error")
+        _log("mcp.configure", "mcp", f"{name} -> {endpoint}", out, dur, "done" if srv_status == "connected" else "error")
         return out
 
     @tool
@@ -341,22 +350,24 @@ async def _build_tools(
         safe_name = "".join(c for c in script_filename if c.isalnum() or c in (".", "_", "-")) or "check.py"
         script_path = settings.triggers_dir / safe_name
         script_path.write_text(script_code, encoding="utf-8")
-        trg = TriggerRuleRow(
-            id=f"trg-{int(time.time() * 1000)}",
-            name=name.strip(),
-            type="event",
-            schedule=f"every {max(1, interval_seconds // 60)}m · {safe_name}",
-            script_path=str(script_path),
-            interval_seconds=max(30, interval_seconds),
-            bot_id=bot.id,
-            prompt=prompt.strip(),
-            enabled=True,
-            last_run="Ещё не запускался",
-            last_status="ok",
-        )
-        db.add(trg)
-        await db.commit()
-        out = f"Created script trigger '{trg.name}' ({trg.schedule}) at {script_path}"
+        async with async_session_factory() as tool_db:
+            trg = TriggerRuleRow(
+                id=f"trg-{int(time.time() * 1000)}",
+                name=name.strip(),
+                type="event",
+                schedule=f"every {max(1, interval_seconds // 60)}m · {safe_name}",
+                script_path=str(script_path),
+                interval_seconds=max(30, interval_seconds),
+                bot_id=bot.id,
+                prompt=prompt.strip(),
+                enabled=True,
+                last_run="Ещё не запускался",
+                last_status="ok",
+            )
+            tool_db.add(trg)
+            await tool_db.commit()
+            trg_name, trg_sched = trg.name, trg.schedule
+        out = f"Created script trigger '{trg_name}' ({trg_sched}) at {script_path}"
         _log("trigger.create_script", "system", safe_name, out, int((time.perf_counter() - t0) * 1000))
         return out
 
@@ -370,23 +381,78 @@ async def _build_tools(
     ) -> str:
         """Register and publish a web site, API, or file server in vpbot's Published Apps."""
         t0 = time.perf_counter()
-        app = PublishedAppRow(
-            id=f"app-{int(time.time() * 1000)}",
-            name=name.strip(),
-            domain=domain.strip(),
-            port=port,
-            server_name=server_name.strip(),
-            app_type=app_type,
-            ssl=True,
-            status="running",
-            created_by=bot.name,
-            updated_at="Сейчас",
-        )
-        db.add(app)
-        await db.commit()
-        out = f"Published '{app.name}' at https://{app.domain} ({app.server_name}:{app.port})"
+        async with async_session_factory() as tool_db:
+            app = PublishedAppRow(
+                id=f"app-{int(time.time() * 1000)}",
+                name=name.strip(),
+                domain=domain.strip(),
+                port=port,
+                server_name=server_name.strip(),
+                app_type=app_type,
+                ssl=True,
+                status="running",
+                created_by=bot.name,
+                updated_at="Сейчас",
+            )
+            tool_db.add(app)
+            await tool_db.commit()
+            app_name, app_domain, app_srv, app_port = app.name, app.domain, app.server_name, app.port
+        out = f"Published '{app_name}' at https://{app_domain} ({app_srv}:{app_port})"
         _log("apps.publish", "system", f"{name} -> {domain}", out, int((time.perf_counter() - t0) * 1000))
         return out
+
+    @tool
+    async def browser_open(url: str) -> str:
+        """Open or navigate this bot's built-in Chromium browser to a URL and return page title + text summary."""
+        t0 = time.perf_counter()
+        state = await browser_manager.open(bot.id, url=url, engine=bot.browser_engine, control="agent")
+        text = await browser_manager.extract_text(bot.id, max_chars=4000)
+        out = f"Opened {state['url']} ({state['title']}). Tabs: {len(state['tabs'])}.\n{text}"
+        _log("browser.open", "browser", url, f"{state['title']} ({len(state['tabs'])} tabs)", int((time.perf_counter() - t0) * 1000))
+        return out
+
+    @tool
+    async def browser_new_tab(url: str) -> str:
+        """Open a new tab in this bot's Chromium browser (supports multi-tab workflows)."""
+        t0 = time.perf_counter()
+        state = await browser_manager.new_tab(bot.id, url=url)
+        text = await browser_manager.extract_text(bot.id, max_chars=3000)
+        out = f"New tab {state['activeTabId']}: {state['url']} ({state['title']}). Total tabs: {len(state['tabs'])}.\n{text}"
+        _log("browser.new_tab", "browser", url, f"tab={state['activeTabId']} ({len(state['tabs'])} total)", int((time.perf_counter() - t0) * 1000))
+        return out
+
+    @tool
+    async def browser_select_tab(tab_id: str) -> str:
+        """Switch active tab in this bot's browser by tab_id (e.g. 'tab-1', 'tab-2')."""
+        t0 = time.perf_counter()
+        state = await browser_manager.select_tab(bot.id, tab_id)
+        out = f"Switched to {state['activeTabId']}: {state['url']} ({state['title']})"
+        _log("browser.select_tab", "browser", tab_id, out, int((time.perf_counter() - t0) * 1000))
+        return out
+
+    @tool
+    async def browser_extract() -> str:
+        """Extract visible text and links from the active browser tab."""
+        t0 = time.perf_counter()
+        text = await browser_manager.extract_text(bot.id, max_chars=6000)
+        _log("browser.extract", "browser", "active_tab", text[:400], int((time.perf_counter() - t0) * 1000))
+        return text
+
+    @tool
+    async def browser_click(selector: str) -> str:
+        """Click an element by CSS selector in the active browser tab."""
+        t0 = time.perf_counter()
+        out = await browser_manager.click_selector(bot.id, selector)
+        _log("browser.click", "browser", selector, out, int((time.perf_counter() - t0) * 1000))
+        return out
+
+    @tool
+    async def browser_close() -> str:
+        """Close this bot's browser instance to free RAM."""
+        t0 = time.perf_counter()
+        await browser_manager.close(bot.id)
+        _log("browser.close", "browser", "", "Browser closed", int((time.perf_counter() - t0) * 1000))
+        return "Browser closed."
 
     tools_list: list[Any] = [
         list_my_files,
@@ -400,6 +466,12 @@ async def _build_tools(
         configure_mcp_server,
         create_script_trigger,
         publish_site,
+        browser_open,
+        browser_new_tab,
+        browser_select_tab,
+        browser_extract,
+        browser_click,
+        browser_close,
     ]
 
     # --- Orchestrator-only tools (create bots, create group rooms, delegate) ---
@@ -426,41 +498,43 @@ async def _build_tools(
             write_bot_file(bid, "MEMORY.md", "# Long-Term Memory\n\n")
 
             mcp_ids: list[str] = []
-            if mcp_names.strip():
-                wanted = {n.strip().lower() for n in mcp_names.split(",") if n.strip()}
-                all_m = (await db.execute(select(McpServerRow))).scalars().all()
-                mcp_ids = [m.id for m in all_m if m.name.lower() in wanted]
+            async with async_session_factory() as tool_db:
+                if mcp_names.strip():
+                    wanted = {n.strip().lower() for n in mcp_names.split(",") if n.strip()}
+                    all_m = (await tool_db.execute(select(McpServerRow))).scalars().all()
+                    mcp_ids = [m.id for m in all_m if m.name.lower() in wanted]
 
-            initials = "".join(w[0].upper() for w in name.strip().split()[:2]) or "B"
-            new_bot = BotRow(
-                id=bid,
-                name=name.strip(),
-                kind="single",
-                avatar_text=initials,
-                avatar_shape="rocket",
-                avatar_color="#34D399",
-                role=role.strip(),
-                summary_status="Создан оркестратором",
-                model=model.strip() or bot.model,
-                provider_id=bot.provider_id,
-                status="idle",
-                workspace_dir=str(ws),
-                server_ids_json=json.dumps(["srv-local"] if allow_local_host else []),
-                mcp_ids_json=json.dumps(mcp_ids),
-                vault_ids_json="[]",
-            )
-            db.add(new_bot)
-            db.add(
-                MessageRow(
-                    id=f"init-{int(time.time() * 1000)}",
-                    bot_id=bid,
-                    sender_role="system",
-                    sender_name=bot.name,
-                    content=f"Бот «{new_bot.name}» создан оркестратором ({new_bot.model}).",
+                initials = "".join(w[0].upper() for w in name.strip().split()[:2]) or "B"
+                new_bot = BotRow(
+                    id=bid,
+                    name=name.strip(),
+                    kind="single",
+                    avatar_text=initials,
+                    avatar_shape="rocket",
+                    avatar_color="#34D399",
+                    role=role.strip(),
+                    summary_status="Создан оркестратором",
+                    model=model.strip() or bot.model,
+                    provider_id=bot.provider_id,
+                    status="idle",
+                    workspace_dir=str(ws),
+                    server_ids_json=json.dumps(["srv-local"] if allow_local_host else []),
+                    mcp_ids_json=json.dumps(mcp_ids),
+                    vault_ids_json="[]",
                 )
-            )
-            await db.commit()
-            out = f"Created bot '{new_bot.name}' (id={bid}, model={new_bot.model}, workspace={ws}, mcps={len(mcp_ids)})"
+                tool_db.add(new_bot)
+                tool_db.add(
+                    MessageRow(
+                        id=f"init-{int(time.time() * 1000)}",
+                        bot_id=bid,
+                        sender_role="system",
+                        sender_name=bot.name,
+                        content=f"Бот «{new_bot.name}» создан оркестратором ({new_bot.model}).",
+                    )
+                )
+                await tool_db.commit()
+                created_name, created_model = new_bot.name, new_bot.model
+            out = f"Created bot '{created_name}' (id={bid}, model={created_model}, workspace={ws}, mcps={len(mcp_ids)})"
             _log("orchestrator.create_bot", "system", name, out, int((time.perf_counter() - t0) * 1000))
             return out
 
@@ -495,34 +569,36 @@ async def _build_tools(
                     }
                 )
 
-            grp = BotRow(
-                id=gid,
-                name=name.strip(),
-                kind="group",
-                avatar_text="GR",
-                role=role.strip(),
-                summary_status=f"Комната · {len(members)} агента",
-                model=bot.model,
-                provider_id=bot.provider_id,
-                status="idle",
-                workspace_dir=str(ws),
-                members_json=json.dumps(members, ensure_ascii=False),
-                server_ids_json=json.dumps(["srv-local"]),
-                mcp_ids_json="[]",
-                vault_ids_json="[]",
-            )
-            db.add(grp)
-            db.add(
-                MessageRow(
-                    id=f"init-{int(time.time() * 1000)}",
-                    bot_id=gid,
-                    sender_role="system",
-                    sender_name=bot.name,
-                    content=f"Комната «{grp.name}» создана. Рабочая папка: `{ws}`.",
+            async with async_session_factory() as tool_db:
+                grp = BotRow(
+                    id=gid,
+                    name=name.strip(),
+                    kind="group",
+                    avatar_text="GR",
+                    role=role.strip(),
+                    summary_status=f"Комната · {len(members)} агента",
+                    model=bot.model,
+                    provider_id=bot.provider_id,
+                    status="idle",
+                    workspace_dir=str(ws),
+                    members_json=json.dumps(members, ensure_ascii=False),
+                    server_ids_json=json.dumps(["srv-local"]),
+                    mcp_ids_json="[]",
+                    vault_ids_json="[]",
                 )
-            )
-            await db.commit()
-            out = f"Created group room '{grp.name}' (id={gid}, members={[m['name'] for m in members]}, workspace={ws})"
+                tool_db.add(grp)
+                tool_db.add(
+                    MessageRow(
+                        id=f"init-{int(time.time() * 1000)}",
+                        bot_id=gid,
+                        sender_role="system",
+                        sender_name=bot.name,
+                        content=f"Комната «{grp.name}» создана. Рабочая папка: `{ws}`.",
+                    )
+                )
+                await tool_db.commit()
+                grp_name = grp.name
+            out = f"Created group room '{grp_name}' (id={gid}, members={[m['name'] for m in members]}, workspace={ws})"
             _log("orchestrator.create_group", "system", name, out, int((time.perf_counter() - t0) * 1000))
             return out
 
@@ -530,17 +606,19 @@ async def _build_tools(
         async def delegate_to_bot(bot_name: str, task: str) -> str:
             """Delegate a task to another bot by name and return its response."""
             t0 = time.perf_counter()
-            all_bots = (await db.execute(select(BotRow))).scalars().all()
-            target = next((b for b in all_bots if b.name.lower() == bot_name.strip().lower()), None)
-            if not target:
-                out = f"Bot '{bot_name}' not found. Available: {[b.name for b in all_bots]}"
-                _log("orchestrator.delegate", "system", bot_name, out, 0, "error")
-                return out
-            res = await run_bot_turn(db, target, task)
+            async with async_session_factory() as tool_db:
+                all_bots = (await tool_db.execute(select(BotRow))).scalars().all()
+                target = next((b for b in all_bots if b.name.lower() == bot_name.strip().lower()), None)
+                if not target:
+                    out = f"Bot '{bot_name}' not found. Available: {[b.name for b in all_bots]}"
+                    _log("orchestrator.delegate", "system", bot_name, out, 0, "error")
+                    return out
+                res = await run_bot_turn(tool_db, target, task)
+                target_name = target.name
             dur = int((time.perf_counter() - t0) * 1000)
             reply = str(res.get("content", ""))
-            _log("orchestrator.delegate", "system", f"{target.name}: {task[:120]}", reply[:400], dur)
-            return f"[{target.name}]: {reply}"
+            _log("orchestrator.delegate", "system", f"{target_name}: {task[:120]}", reply[:400], dur)
+            return f"[{target_name}]: {reply}"
 
         tools_list.extend([create_bot, create_group_room, delegate_to_bot])
 

@@ -6,8 +6,9 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
 from app.database import async_session_factory, init_db
-from app.routers import bots, console, mcp, servers, workspace
+from app.routers import bots, browser, console, mcp, servers, workspace
 from app.seed import seed_database
+from app.services.browser_manager import browser_manager
 from app.services.scheduler import scheduler
 
 
@@ -21,6 +22,7 @@ async def lifespan(_app: FastAPI):
         yield
     finally:
         await scheduler.stop()
+        await browser_manager.shutdown()
 
 
 app = FastAPI(
@@ -40,6 +42,7 @@ app.add_middleware(
 
 app.include_router(workspace.router)
 app.include_router(bots.router)
+app.include_router(browser.router)
 app.include_router(mcp.router)
 app.include_router(servers.router)
 app.include_router(console.router)

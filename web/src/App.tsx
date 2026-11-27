@@ -263,6 +263,18 @@ export function App() {
             )
           );
           api
+            .getBrowser(botId)
+            .then((br) => {
+              if (br && br.active) {
+                setBots((prev) =>
+                  prev.map((b) =>
+                    b.id === botId ? { ...b, browser: { ...b.browser, ...br } } : b
+                  )
+                );
+              }
+            })
+            .catch(() => {});
+          api
             .bootstrap()
             .then((fresh) => {
               setMcps(fresh.mcps);
@@ -428,6 +440,17 @@ export function App() {
   };
 
   const handleOpenBrowser = (botId: string, engine: BrowserSession['engine']) => {
+    if (backendOnline) {
+      api
+        .openBrowser(botId, engine)
+        .then((br) =>
+          setBots((prev) =>
+            prev.map((b) => (b.id === botId ? { ...b, browser: { ...b.browser, ...br } } : b))
+          )
+        )
+        .catch(() => {});
+      return;
+    }
     setBots((prev) =>
       prev.map((b) =>
         b.id === botId
@@ -455,6 +478,17 @@ export function App() {
   };
 
   const handleCloseBrowser = (botId: string) => {
+    if (backendOnline) {
+      api
+        .closeBrowser(botId)
+        .then((br) =>
+          setBots((prev) =>
+            prev.map((b) => (b.id === botId ? { ...b, browser: { ...b.browser, ...br } } : b))
+          )
+        )
+        .catch(() => {});
+      return;
+    }
     setBots((prev) =>
       prev.map((b) =>
         b.id === botId
@@ -480,12 +514,26 @@ export function App() {
         b.id === botId ? { ...b, browser: { ...b.browser, control } } : b
       )
     );
+    if (backendOnline) {
+      api.setBrowserControl(botId, control).catch(() => {});
+    }
   };
 
   const handleNavigateBrowser = (botId: string, rawUrl: string) => {
     const trimmed = rawUrl.trim();
     if (!trimmed) return;
     const url = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    if (backendOnline) {
+      api
+        .navigateBrowser(botId, url)
+        .then((br) =>
+          setBots((prev) =>
+            prev.map((b) => (b.id === botId ? { ...b, browser: { ...b.browser, ...br } } : b))
+          )
+        )
+        .catch(() => {});
+      return;
+    }
     setBots((prev) =>
       prev.map((b) =>
         b.id === botId

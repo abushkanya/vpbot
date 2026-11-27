@@ -19,6 +19,7 @@ dependencies = [
     "asyncssh>=2.18.0",
     "mcp>=1.2.0",
     "croniter>=5.0.1",
+    "playwright>=1.65.2",
 ]
 
 [build-system]
