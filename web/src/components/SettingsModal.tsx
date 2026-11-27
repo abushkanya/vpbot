@@ -21,13 +21,19 @@ interface SettingsModalProps {
   enabledModels: string[];
   formulaCopyMode: FormulaCopyMode;
   guardModel: string;
+  guardMode: 'auto' | 'strict' | 'off';
   reviewerModel: string;
   summarizerModel: string;
+  contextWindowTokens: number;
+  compactThresholdTokens: number;
   onChangeUserProfile: (profile: UserProfile) => void;
   onChangeFormulaCopyMode: (mode: FormulaCopyMode) => void;
   onChangeGuardModel: (m: string) => void;
+  onChangeGuardMode: (mode: 'auto' | 'strict' | 'off') => void;
   onChangeReviewerModel: (m: string) => void;
   onChangeSummarizerModel: (m: string) => void;
+  onChangeContextWindowTokens: (n: number) => void;
+  onChangeCompactThresholdTokens: (n: number) => void;
   onAddProvider: (name: string, baseUrl: string, apiKey: string) => void;
   onToggleProviderModel: (providerId: string, modelId: string) => void;
   onAddProviderModel: (providerId: string, modelId: string) => void;
@@ -48,13 +54,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   enabledModels,
   formulaCopyMode,
   guardModel,
+  guardMode,
   reviewerModel,
   summarizerModel,
+  contextWindowTokens,
+  compactThresholdTokens,
   onChangeUserProfile,
   onChangeFormulaCopyMode,
   onChangeGuardModel,
+  onChangeGuardMode,
   onChangeReviewerModel,
   onChangeSummarizerModel,
+  onChangeContextWindowTokens,
+  onChangeCompactThresholdTokens,
   onAddProvider,
   onToggleProviderModel,
   onAddProviderModel,
@@ -352,6 +364,45 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     className="w-full px-3 py-2 rounded-lg border border-zinc-200 font-mono focus:outline-none focus:border-zinc-400"
                   />
                 </div>
+
+                <div className="space-y-2.5 pt-3 border-t border-zinc-200/70">
+                  <div>
+                    <label className="font-medium text-zinc-900 block">
+                      Контекст и авто-компакция (<span className="font-mono">/compact</span>)
+                    </label>
+                    <p className="text-[11px] text-zinc-500">
+                      Старый префикс сжимается в структурированный чекпоинт, последние сообщения сохраняются дословно.
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <label className="text-zinc-500 block">Окно контекста (токенов)</label>
+                      <input
+                        type="number"
+                        step={10000}
+                        min={16000}
+                        value={contextWindowTokens}
+                        onChange={(e) =>
+                          onChangeContextWindowTokens(Number(e.target.value) || 500000)
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-zinc-200 font-mono focus:outline-none focus:border-zinc-400"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-zinc-500 block">Авто-компакция при (токенов)</label>
+                      <input
+                        type="number"
+                        step={10000}
+                        min={8000}
+                        value={compactThresholdTokens}
+                        onChange={(e) =>
+                          onChangeCompactThresholdTokens(Number(e.target.value) || 400000)
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-zinc-200 font-mono focus:outline-none focus:border-zinc-400"
+                      />
+                    </div>
+                  </div>
+                </div>
               </div>
             )}
 
@@ -359,9 +410,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             {tab === 'providers' && (
               <div className="space-y-5">
                 {/* System Role Model Selectors */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pb-4 border-b border-zinc-200/70">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pb-4 border-b border-zinc-200/70">
                   <div className="space-y-1">
-                    <label className="text-zinc-500 block">Верификатор (Guard)</label>
+                    <label className="text-zinc-500 block">Верификатор команд (Guard)</label>
                     <Select
                       value={guardModel}
                       options={enabledModels.map((m) => ({ value: m, label: m }))}
@@ -371,7 +422,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     />
                   </div>
                   <div className="space-y-1">
-                    <label className="text-zinc-500 block">Ревьюер задач (Judge)</label>
+                    <label className="text-zinc-500 block">Режим проверки команд</label>
+                    <Select
+                      value={guardMode}
+                      options={[
+                        { value: 'auto', label: 'Авто (JSON с учётом запроса)' },
+                        { value: 'strict', label: 'Строгий (все изменения через аппрув)' },
+                        { value: 'off', label: 'Выкл (без подтверждений)' },
+                      ]}
+                      onChange={(v) => onChangeGuardMode(v as 'auto' | 'strict' | 'off')}
+                      className="w-full"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-zinc-500 block">Ревьюер целей (Judge)</label>
                     <Select
                       value={reviewerModel}
                       options={enabledModels.map((m) => ({ value: m, label: m }))}

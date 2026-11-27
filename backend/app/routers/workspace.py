@@ -133,9 +133,12 @@ async def bootstrap(db: AsyncSession = Depends(get_db)) -> dict:
         },
         "systemSettings": {
             "guardModel": profile.guard_model if profile else "deepseek-chat",
+            "guardMode": profile.guard_mode if profile else "auto",
             "reviewerModel": profile.reviewer_model if profile else "deepseek-chat",
             "summarizerModel": profile.summarizer_model if profile else "deepseek-chat",
             "formulaCopyMode": profile.formula_copy_mode if profile else "dual",
+            "contextWindowTokens": profile.context_window_tokens if profile else 500000,
+            "compactThresholdTokens": profile.compact_threshold_tokens if profile else 400000,
         },
         "providers": [
             {
@@ -257,12 +260,18 @@ async def patch_system_settings(
         raise HTTPException(404, "Profile not initialized")
     if body.guardModel is not None:
         profile.guard_model = body.guardModel
+    if body.guardMode is not None:
+        profile.guard_mode = body.guardMode
     if body.reviewerModel is not None:
         profile.reviewer_model = body.reviewerModel
     if body.summarizerModel is not None:
         profile.summarizer_model = body.summarizerModel
     if body.formulaCopyMode is not None:
         profile.formula_copy_mode = body.formulaCopyMode
+    if body.contextWindowTokens is not None:
+        profile.context_window_tokens = max(16000, body.contextWindowTokens)
+    if body.compactThresholdTokens is not None:
+        profile.compact_threshold_tokens = max(8000, body.compactThresholdTokens)
     await db.commit()
     return {"ok": True}
 

@@ -21,9 +21,12 @@ class UserProfileRow(Base):
     allow_agents_to_edit_about: Mapped[bool] = mapped_column(Boolean, default=True)
     global_rules: Mapped[str] = mapped_column(Text, default="")
     guard_model: Mapped[str] = mapped_column(String(160), default="deepseek-chat")
+    guard_mode: Mapped[str] = mapped_column(String(16), default="auto")  # auto | strict | off
     reviewer_model: Mapped[str] = mapped_column(String(160), default="deepseek-chat")
     summarizer_model: Mapped[str] = mapped_column(String(160), default="deepseek-chat")
     formula_copy_mode: Mapped[str] = mapped_column(String(32), default="dual")
+    context_window_tokens: Mapped[int] = mapped_column(Integer, default=500000)
+    compact_threshold_tokens: Mapped[int] = mapped_column(Integer, default=400000)
 
 
 class ProviderRow(Base):

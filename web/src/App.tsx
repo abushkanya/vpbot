@@ -68,8 +68,11 @@ export function App() {
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [formulaCopyMode, setFormulaCopyMode] = useState<FormulaCopyMode>('dual');
   const [guardModel, setGuardModel] = useState('deepseek-chat');
+  const [guardMode, setGuardMode] = useState<'auto' | 'strict' | 'off'>('auto');
   const [reviewerModel, setReviewerModel] = useState('deepseek-chat');
   const [summarizerModel, setSummarizerModel] = useState('deepseek-chat');
+  const [contextWindowTokens, setContextWindowTokens] = useState(500000);
+  const [compactThresholdTokens, setCompactThresholdTokens] = useState(400000);
   const [logoutToast, setLogoutToast] = useState(false);
   const [backendOnline, setBackendOnline] = useState(false);
 
@@ -83,9 +86,16 @@ export function App() {
         setBackendOnline(true);
         setUserProfile(data.userProfile);
         setGuardModel(data.systemSettings.guardModel);
+        if (data.systemSettings.guardMode) setGuardMode(data.systemSettings.guardMode);
         setReviewerModel(data.systemSettings.reviewerModel);
         setSummarizerModel(data.systemSettings.summarizerModel);
         setFormulaCopyMode(data.systemSettings.formulaCopyMode);
+        if (data.systemSettings.contextWindowTokens) {
+          setContextWindowTokens(data.systemSettings.contextWindowTokens);
+        }
+        if (data.systemSettings.compactThresholdTokens) {
+          setCompactThresholdTokens(data.systemSettings.compactThresholdTokens);
+        }
         if (data.providers.length > 0) setProviders(data.providers);
         if (data.bots.length > 0) {
           setBots(data.bots);
@@ -258,6 +268,21 @@ export function App() {
               setMcps(fresh.mcps);
               setTriggers(fresh.triggers);
               setServers(fresh.servers);
+              setApps(fresh.apps);
+              // Merge any newly created bots/groups without losing local transient UI state
+              setBots((cur) => {
+                const curMap = new Map(cur.map((b) => [b.id, b]));
+                return fresh.bots.map((fb) => {
+                  const existing = curMap.get(fb.id);
+                  return existing
+                    ? {
+                        ...fb,
+                        browser: existing.browser,
+                        consoleSessions: existing.consoleSessions,
+                      }
+                    : fb;
+                });
+              });
             })
             .catch(() => {});
         },
@@ -1222,18 +1247,45 @@ export function App() {
           enabledModels={enabledModels}
           formulaCopyMode={formulaCopyMode}
           guardModel={guardModel}
+          guardMode={guardMode}
           reviewerModel={reviewerModel}
           summarizerModel={summarizerModel}
+          contextWindowTokens={contextWindowTokens}
+          compactThresholdTokens={compactThresholdTokens}
           onChangeUserProfile={(nextProfile) => {
             setUserProfile(nextProfile);
             if (backendOnline) {
               api.updateProfile(nextProfile).catch(() => {});
             }
           }}
-          onChangeFormulaCopyMode={setFormulaCopyMode}
-          onChangeGuardModel={setGuardModel}
-          onChangeReviewerModel={setReviewerModel}
-          onChangeSummarizerModel={setSummarizerModel}
+          onChangeFormulaCopyMode={(m) => {
+            setFormulaCopyMode(m);
+            if (backendOnline) api.patchSystemSettings({ formulaCopyMode: m }).catch(() => {});
+          }}
+          onChangeGuardModel={(m) => {
+            setGuardModel(m);
+            if (backendOnline) api.patchSystemSettings({ guardModel: m }).catch(() => {});
+          }}
+          onChangeGuardMode={(m) => {
+            setGuardMode(m);
+            if (backendOnline) api.patchSystemSettings({ guardMode: m }).catch(() => {});
+          }}
+          onChangeReviewerModel={(m) => {
+            setReviewerModel(m);
+            if (backendOnline) api.patchSystemSettings({ reviewerModel: m }).catch(() => {});
+          }}
+          onChangeSummarizerModel={(m) => {
+            setSummarizerModel(m);
+            if (backendOnline) api.patchSystemSettings({ summarizerModel: m }).catch(() => {});
+          }}
+          onChangeContextWindowTokens={(n) => {
+            setContextWindowTokens(n);
+            if (backendOnline) api.patchSystemSettings({ contextWindowTokens: n }).catch(() => {});
+          }}
+          onChangeCompactThresholdTokens={(n) => {
+            setCompactThresholdTokens(n);
+            if (backendOnline) api.patchSystemSettings({ compactThresholdTokens: n }).catch(() => {});
+          }}
           onAddProvider={handleAddProvider}
           onToggleProviderModel={handleToggleProviderModel}
           onAddProviderModel={handleAddProviderModel}

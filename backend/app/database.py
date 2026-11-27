@@ -25,11 +25,22 @@ async_session_factory = async_sessionmaker(
 
 
 async def init_db() -> None:
-    """Create all database tables if they do not exist."""
+    """Create all database tables and apply lightweight additive column migrations."""
     import app.models  # noqa: F401
+    from sqlalchemy import text
 
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        # Ensure new columns exist on existing SQLite databases without wiping user data
+        for stmt in [
+            "ALTER TABLE user_profile ADD COLUMN guard_mode VARCHAR(16) DEFAULT 'auto'",
+            "ALTER TABLE user_profile ADD COLUMN context_window_tokens INTEGER DEFAULT 500000",
+            "ALTER TABLE user_profile ADD COLUMN compact_threshold_tokens INTEGER DEFAULT 400000",
+        ]:
+            try:
+                await conn.execute(text(stmt))
+            except Exception:
+                pass
 
 
 async def get_db() -> AsyncGenerator[AsyncSession, None]:

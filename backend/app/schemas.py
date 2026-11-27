@@ -14,9 +14,12 @@ class UserProfileIn(BaseModel):
 
 class SystemSettingsPatch(BaseModel):
     guardModel: str | None = None
+    guardMode: Literal["auto", "strict", "off"] | None = None
     reviewerModel: str | None = None
     summarizerModel: str | None = None
     formulaCopyMode: str | None = None
+    contextWindowTokens: int | None = None
+    compactThresholdTokens: int | None = None
 
 
 class ProviderCreateIn(BaseModel):

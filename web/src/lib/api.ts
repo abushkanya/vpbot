@@ -17,9 +17,12 @@ export interface BootstrapPayload {
   userProfile: UserProfile;
   systemSettings: {
     guardModel: string;
+    guardMode?: 'auto' | 'strict' | 'off';
     reviewerModel: string;
     summarizerModel: string;
     formulaCopyMode: 'dual' | 'latex-delimited' | 'latex-raw' | 'mathml';
+    contextWindowTokens?: number;
+    compactThresholdTokens?: number;
   };
   providers: ProviderConfig[];
   bots: BotEntity[];
@@ -48,7 +51,7 @@ export const api = {
   updateProfile: (profile: UserProfile) =>
     req('/api/profile', { method: 'PUT', body: JSON.stringify(profile) }),
 
-  patchSystemSettings: (patch: Record<string, string>) =>
+  patchSystemSettings: (patch: Record<string, string | number>) =>
     req('/api/settings/system', { method: 'PATCH', body: JSON.stringify(patch) }),
 
   addProvider: (name: string, baseUrl: string, apiKey: string) =>

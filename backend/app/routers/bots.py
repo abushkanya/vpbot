@@ -11,6 +11,7 @@ from app.models import BotRow, MessageRow, ProviderRow
 from app.routers.workspace import serialize_bot
 from app.schemas import BotCreateIn, BotPatchIn, ChatSendIn, MemoryFileSaveIn
 from app.services.agent import run_bot_turn, stream_bot_turn
+from app.services.compaction import compact_bot_history
 from app.services.workspace import (
     bot_workspace_dir,
     delete_bot_file,
@@ -215,6 +216,15 @@ async def send_message(
         raise HTTPException(500, f"Agent execution failed: {exc}") from exc
 
 
+@router.post("/{bot_id}/compact")
+async def compact_bot(bot_id: str, db: AsyncSession = Depends(get_db)) -> dict:
+    """Manually trigger structured context compaction (/compact)."""
+    bot = await db.get(BotRow, bot_id)
+    if not bot:
+        raise HTTPException(404, "Bot not found")
+    return await compact_bot_history(db, bot)
+
+
 @router.post("/{bot_id}/messages/stream")
 async def send_message_stream(
     bot_id: str,
@@ -225,6 +235,25 @@ async def send_message_stream(
     bot = await db.get(BotRow, bot_id)
     if not bot:
         raise HTTPException(404, "Bot not found")
+
+    # Handle /compact slash command directly
+    if body.content.strip().lower() == "/compact":
+        async def compact_gen():
+            async with async_session_factory() as stream_db:
+                stream_bot = await stream_db.get(BotRow, bot_id)
+                if not stream_bot:
+                    return
+                res = await compact_bot_history(stream_db, stream_bot, model_override=body.model)
+                cp_msg = res.get("checkpointMessage") or {
+                    "id": f"cmp-{int(time.time() * 1000)}",
+                    "senderRole": "system",
+                    "senderName": "Compaction",
+                    "timestamp": "",
+                    "content": res.get("reason", "Компакция не требуется."),
+                }
+                yield f"data: {json.dumps({'type': 'done', 'assistantMessage': cp_msg, 'summaryStatus': stream_bot.summary_status, 'memoryFiles': list_bot_files(stream_bot.id)}, ensure_ascii=False)}\n\n"
+
+        return StreamingResponse(compact_gen(), media_type="text/event-stream")
 
     user_msg = MessageRow(
         id=f"u-{int(time.time() * 1000)}",
