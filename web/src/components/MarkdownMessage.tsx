@@ -221,6 +221,15 @@ export const MarkdownMessage: React.FC<MarkdownMessageProps> = React.memo(
                 {children}
               </a>
             ),
+            img: ({ src, alt }) => (
+              <a href={src} target="_blank" rel="noreferrer" className="inline-block my-1.5">
+                <img
+                  src={src}
+                  alt={alt || 'image'}
+                  className="max-h-64 max-w-full rounded-xl border border-zinc-200/80 object-contain bg-white shadow-2xs hover:opacity-95 transition-opacity"
+                />
+              </a>
+            ),
             blockquote: ({ children }) => (
               <blockquote className="border-l-2 border-zinc-300 pl-3 my-2 text-zinc-600">
                 {children}

@@ -36,6 +36,7 @@ import type {
 import { BotAvatar, GroupAvatarCluster } from './BotAvatar';
 import { MarkdownMessage } from './MarkdownMessage';
 import { InteractiveBlocks } from './InteractiveBlocks';
+import { api } from '../lib/api';
 
 interface ChatPaneProps {
   bot: BotEntity;
@@ -1021,8 +1022,14 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   >('medium');
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
+  const [pendingFiles, setPendingFiles] = useState<
+    { id: string; file: File; previewUrl: string; isImage: boolean }[]
+  >([]);
+  const [isUploading, setIsUploading] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const modelPickerRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!modelPickerOpen) return;
@@ -1126,11 +1133,83 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
     });
   };
 
-  const handleSend = () => {
-    const trimmed = input.trim();
-    if (!trimmed && annotations.length === 0) return;
+  const addFiles = (files: FileList | File[]) => {
+    const list = Array.from(files);
+    if (list.length === 0) return;
+    const next = list.map((file, idx) => {
+      const isImage = file.type.startsWith('image/');
+      return {
+        id: `att-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+        file,
+        previewUrl: isImage ? URL.createObjectURL(file) : '',
+        isImage,
+      };
+    });
+    setPendingFiles((prev) => [...prev, ...next]);
+  };
 
-    let payload = trimmed;
+  const removePendingFile = (id: string) => {
+    setPendingFiles((prev) => {
+      const target = prev.find((f) => f.id === id);
+      if (target?.previewUrl) URL.revokeObjectURL(target.previewUrl);
+      return prev.filter((f) => f.id !== id);
+    });
+  };
+
+  const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = Array.from(e.clipboardData?.items ?? []);
+    const imageFiles: File[] = [];
+    for (const item of items) {
+      if (item.kind === 'file') {
+        const f = item.getAsFile();
+        if (f) imageFiles.push(f);
+      }
+    }
+    if (imageFiles.length > 0) {
+      e.preventDefault();
+      addFiles(imageFiles);
+    }
+  };
+
+  const handleSend = async () => {
+    const trimmed = input.trim();
+    if ((!trimmed && annotations.length === 0 && pendingFiles.length === 0) || isUploading) {
+      return;
+    }
+
+    const attachmentLines: string[] = [];
+    if (pendingFiles.length > 0) {
+      setIsUploading(true);
+      try {
+        for (const pf of pendingFiles) {
+          try {
+            const uploaded = await api.uploadBotFile(bot.id, pf.file);
+            attachmentLines.push(
+              uploaded.isImage
+                ? `![${uploaded.filename}](${uploaded.url})`
+                : `[📎 ${uploaded.filename}](${uploaded.url})`
+            );
+          } catch {
+            // Fallback to inline data URL if upload fails
+            const dataUrl = await new Promise<string>((resolve) => {
+              const r = new FileReader();
+              r.onload = () => resolve(String(r.result || ''));
+              r.readAsDataURL(pf.file);
+            });
+            if (pf.isImage && dataUrl) {
+              attachmentLines.push(`![${pf.file.name || 'image.png'}](${dataUrl})`);
+            }
+          }
+          if (pf.previewUrl) URL.revokeObjectURL(pf.previewUrl);
+        }
+      } finally {
+        setIsUploading(false);
+        setPendingFiles([]);
+      }
+    }
+
+    const parts: string[] = [];
+    if (attachmentLines.length > 0) parts.push(attachmentLines.join('\n'));
     if (annotations.length > 0) {
       const annBlock = annotations
         .map(
@@ -1138,9 +1217,13 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
             `> **${a.docTitle} (${a.location})** — «${a.quote}»\n> Комментарий: ${a.comment}`
         )
         .join('\n\n');
-      payload = trimmed ? `${annBlock}\n\n${trimmed}` : annBlock;
+      parts.push(annBlock);
       onClearAnnotations();
     }
+    if (trimmed) parts.push(trimmed);
+
+    const payload = parts.join('\n\n');
+    if (!payload) return;
 
     onSendMessage(bot.id, payload, false);
     setInput('');
@@ -1377,11 +1460,75 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
       {/* Compact Stacked Composer (Textarea top, Controls bottom) */}
       <div className="px-4 pb-3 pt-1.5 shrink-0">
         <div
-          className={`${containerClass} rounded-2xl border border-zinc-200/90 bg-[#FAFAFA] focus-within:bg-white focus-within:border-zinc-300 transition-all`}
+          onDragOver={(e) => {
+            e.preventDefault();
+            if (!isDragging) setIsDragging(true);
+          }}
+          onDragLeave={(e) => {
+            if (e.currentTarget === e.target) setIsDragging(false);
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            setIsDragging(false);
+            if (e.dataTransfer?.files?.length) {
+              addFiles(e.dataTransfer.files);
+            }
+          }}
+          className={`${containerClass} rounded-2xl border transition-all ${
+            isDragging
+              ? 'border-zinc-900 bg-zinc-50 ring-2 ring-zinc-900/10'
+              : 'border-zinc-200/90 bg-[#FAFAFA] focus-within:bg-white focus-within:border-zinc-300'
+          }`}
         >
+          {pendingFiles.length > 0 && (
+            <div className="px-3 pt-2.5 flex flex-wrap gap-2">
+              {pendingFiles.map((pf) => (
+                <div
+                  key={pf.id}
+                  className="relative group rounded-xl border border-zinc-200 bg-white p-1 flex items-center gap-1.5"
+                >
+                  {pf.isImage && pf.previewUrl ? (
+                    <img
+                      src={pf.previewUrl}
+                      alt={pf.file.name}
+                      className="w-14 h-14 object-cover rounded-lg"
+                    />
+                  ) : (
+                    <span className="px-2 py-1 text-[11px] font-mono text-zinc-600 max-w-[140px] truncate">
+                      {pf.file.name}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => removePendingFile(pf.id)}
+                    title="Убрать"
+                    className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-zinc-900 text-white flex items-center justify-center shadow hover:bg-red-600 cursor-pointer"
+                  >
+                    <X className="w-2.5 h-2.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*,.pdf,.txt,.md,.csv,.json"
+            multiple
+            className="hidden"
+            onChange={(e) => {
+              if (e.target.files?.length) {
+                addFiles(e.target.files);
+              }
+              e.target.value = '';
+            }}
+          />
+
           <textarea
             value={input}
             onChange={(e) => setInput(e.target.value)}
+            onPaste={handlePaste}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
@@ -1402,7 +1549,8 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
             <div className="flex items-center gap-1 min-w-0">
               <button
                 type="button"
-                title="Прикрепить файл"
+                onClick={() => fileInputRef.current?.click()}
+                title="Прикрепить изображение или файл (или Ctrl+V)"
                 className="w-7 h-7 rounded-lg text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200/60 flex items-center justify-center transition-colors cursor-pointer shrink-0"
               >
                 <Plus className="w-4 h-4" />
@@ -1517,7 +1665,10 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                 <button
                   type="button"
                   onClick={handleSend}
-                  disabled={!input.trim() && annotations.length === 0}
+                  disabled={
+                    isUploading ||
+                    (!input.trim() && annotations.length === 0 && pendingFiles.length === 0)
+                  }
                   className="w-7 h-7 rounded-lg bg-zinc-900 hover:bg-zinc-800 disabled:bg-zinc-200 disabled:text-zinc-400 text-white flex items-center justify-center transition-colors cursor-pointer"
                 >
                   <ArrowUp className="w-3.5 h-3.5" />

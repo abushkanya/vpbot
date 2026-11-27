@@ -1372,14 +1372,50 @@ async def _prepare_turn_context(
     all_mcps = (await db.execute(select(McpServerRow))).scalars().all()
     attached_mcps = [m for m in all_mcps if m.id in attached_mcp_ids]
 
+    def _build_human_msg(raw_text: str, allow_vision: bool) -> HumanMessage:
+        img_matches = re.findall(r"!\[[^\]]*\]\((/api/bots/([^/]+)/uploads/([^)]+))\)", raw_text)
+        if not img_matches:
+            return HumanMessage(content=raw_text)
+        import base64
+        import mimetypes
+
+        m_low = model_id.lower()
+        vision_capable = allow_vision and any(
+            k in m_low for k in ("gpt-4o", "gpt-4.1", "gpt-5", "o1", "o3", "o4", "claude", "gemini", "vl", "vision", "pixtral", "llava")
+        )
+        local_notes: list[str] = []
+        image_parts: list[dict[str, Any]] = []
+        for _url, b_id, fname in img_matches[:4]:
+            fpath = bot_workspace_dir(b_id) / "uploads" / Path(fname).name
+            if fpath.exists() and fpath.is_file():
+                local_notes.append(str(fpath))
+                if vision_capable:
+                    mime = mimetypes.guess_type(str(fpath))[0] or "image/png"
+                    b64 = base64.b64encode(fpath.read_bytes()).decode("ascii")
+                    image_parts.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}})
+
+        if vision_capable and image_parts:
+            note = ("\n[Local image path(s): " + ", ".join(local_notes) + "]") if local_notes else ""
+            return HumanMessage(content=[{"type": "text", "text": raw_text + note}, *image_parts])
+
+        if local_notes:
+            return HumanMessage(
+                content=(
+                    f"{raw_text}\n\n[Attached image file(s) saved locally at: {', '.join(local_notes)}. "
+                    f"Note: active model '{model_id}' is text-only; you can inspect image metadata/OCR via python if needed.]"
+                )
+            )
+        return HumanMessage(content=raw_text)
+
     lc_messages: list[Any] = []
-    for row in active_rows:
+    for idx, row in enumerate(active_rows):
+        is_latest = idx == len(active_rows) - 1
         if row.sender_role == "user":
-            lc_messages.append(HumanMessage(content=row.content))
+            lc_messages.append(_build_human_msg(row.content, allow_vision=is_latest))
         elif row.sender_role == "bot":
             lc_messages.append(AIMessage(content=row.content))
-    if not lc_messages or not isinstance(lc_messages[-1], HumanMessage) or lc_messages[-1].content != user_text:
-        lc_messages.append(HumanMessage(content=user_text))
+    if not lc_messages or not isinstance(lc_messages[-1], HumanMessage):
+        lc_messages.append(_build_human_msg(user_text, allow_vision=True))
 
     system_prompt = _build_system_prompt(bot, profile, allowed_servers, attached_mcps, checkpoint_text)
     return profile, allowed_servers, attached_mcps, lc_messages, system_prompt

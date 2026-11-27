@@ -336,6 +336,29 @@ export const api = {
       body: JSON.stringify({ text, pressEnter }),
     }),
 
+  uploadBotFile: async (botId: string, file: File) => {
+    const dataBase64 = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(reader.error || new Error('Failed to read file'));
+      reader.readAsDataURL(file);
+    });
+    return req<{
+      url: string;
+      path: string;
+      filename: string;
+      mimeType: string;
+      isImage: boolean;
+    }>(`/api/bots/${botId}/uploads`, {
+      method: 'POST',
+      body: JSON.stringify({
+        filename: file.name || 'pasted-image.png',
+        mimeType: file.type || 'image/png',
+        dataBase64,
+      }),
+    });
+  },
+
   resolveApproval: (
     botId: string,
     messageId: string,

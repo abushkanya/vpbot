@@ -1,9 +1,13 @@
 """Bot CRUD, memory files, access controls, and live LangChain chat routes."""
 
+import base64
 import json
+import mimetypes
+import re
 import time
+from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -449,3 +453,62 @@ async def submit_secret_prompt(
     bot.status = "idle"
     await db.commit()
     return {"secretRequest": sec_req, "saved": True, "ref": ref}
+
+
+class UploadFileIn(BaseModel):
+    filename: str
+    mimeType: str = "application/octet-stream"
+    dataBase64: str
+
+
+@router.post("/{bot_id}/uploads")
+async def upload_bot_file(
+    bot_id: str,
+    body: UploadFileIn,
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Save an uploaded image or file into the bot's workspace uploads directory."""
+    bot = await db.get(BotRow, bot_id)
+    if not bot:
+        raise HTTPException(404, "Bot not found")
+
+    raw_b64 = body.dataBase64
+    if "," in raw_b64 and raw_b64.startswith("data:"):
+        raw_b64 = raw_b64.split(",", 1)[1]
+    try:
+        raw_bytes = base64.b64decode(raw_b64)
+    except Exception:
+        raise HTTPException(400, "Invalid base64 payload")
+    if len(raw_bytes) > 15 * 1024 * 1024:
+        raise HTTPException(413, "File exceeds 15MB limit")
+
+    safe_orig = re.sub(r"[^a-zA-Z0-9._-]", "_", Path(body.filename or "image.png").name)
+    if not safe_orig:
+        safe_orig = "image.png"
+    stored_name = f"{int(time.time() * 1000)}_{safe_orig}"
+    uploads_dir = bot_workspace_dir(bot_id) / "uploads"
+    uploads_dir.mkdir(parents=True, exist_ok=True)
+    dest = uploads_dir / stored_name
+    dest.write_bytes(raw_bytes)
+
+    is_image = body.mimeType.startswith("image/") or dest.suffix.lower() in (
+        ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp",
+    )
+    return {
+        "url": f"/api/bots/{bot_id}/uploads/{stored_name}",
+        "path": str(dest),
+        "filename": safe_orig,
+        "mimeType": body.mimeType,
+        "isImage": is_image,
+    }
+
+
+@router.get("/{bot_id}/uploads/{filename}")
+async def get_bot_upload(bot_id: str, filename: str) -> FileResponse:
+    """Serve an uploaded image or attachment from the bot's workspace."""
+    safe_name = Path(filename).name
+    target = bot_workspace_dir(bot_id) / "uploads" / safe_name
+    if not target.exists() or not target.is_file():
+        raise HTTPException(404, "Upload not found")
+    media_type = mimetypes.guess_type(str(target))[0] or "application/octet-stream"
+    return FileResponse(target, media_type=media_type)
