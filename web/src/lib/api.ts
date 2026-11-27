@@ -106,6 +106,18 @@ export const api = {
       method: 'DELETE',
     }),
 
+  refreshProviderModels: (providerId: string) =>
+    req<{ models: { id: string; enabled: boolean }[]; live: boolean; count: number }>(
+      `/api/providers/${providerId}/models/refresh`,
+      { method: 'POST' }
+    ),
+
+  fetchAsrModels: (body?: { provider?: string; apiKey?: string; baseUrl?: string }) =>
+    req<{ models: string[]; live: boolean; error: string | null }>('/api/audio/models', {
+      method: 'POST',
+      body: JSON.stringify(body ?? {}),
+    }),
+
   createBot: (body: {
     name: string;
     kind: 'single' | 'group';

@@ -332,16 +332,35 @@ async def patch_system_settings(
     }
 
 
+async def _fetch_remote_models(base_url: str, api_key: str = "") -> list[str]:
+    """Fetch live model IDs from an OpenAI-compatible GET {base_url}/models endpoint."""
+    import httpx
+
+    url = f"{base_url.strip().rstrip('/')}/models"
+    headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            resp = await client.get(url, headers=headers)
+            resp.raise_for_status()
+            data = resp.json()
+        ids = [str(m["id"]) for m in (data.get("data") or []) if isinstance(m, dict) and m.get("id")]
+        return sorted(set(ids))
+    except Exception:
+        return []
+
+
 @router.post("/providers")
 async def add_provider(body: ProviderCreateIn, db: AsyncSession = Depends(get_db)) -> dict:
     pid = f"prov-{int(time.time() * 1000)}"
-    models = [{"id": m, "enabled": True} for m in body.models] or [
+    base_url = body.baseUrl.strip().rstrip("/")
+    fetched_ids = list(body.models) if body.models else await _fetch_remote_models(base_url, body.apiKey.strip())
+    models = [{"id": m, "enabled": True} for m in fetched_ids] or [
         {"id": f"{body.name.lower().replace(' ', '-')}-default", "enabled": True}
     ]
     row = ProviderRow(
         id=pid,
         name=body.name.strip(),
-        base_url=body.baseUrl.strip().rstrip("/"),
+        base_url=base_url,
         api_key_enc=vault_crypto.encrypt_text(body.apiKey) if body.apiKey else "",
         api_key_masked=mask_key(body.apiKey),
         models_json=json.dumps(models),
@@ -359,6 +378,34 @@ async def add_provider(body: ProviderCreateIn, db: AsyncSession = Depends(get_db
         "active": row.active,
         "latencyMs": row.latency_ms,
     }
+
+
+@router.post("/providers/{provider_id}/models/refresh")
+async def refresh_provider_models(provider_id: str, db: AsyncSession = Depends(get_db)) -> dict:
+    """Live-fetch models from the provider's /models endpoint and merge with existing enabled flags."""
+    row = await db.get(ProviderRow, provider_id)
+    if not row:
+        raise HTTPException(404, "Provider not found")
+    api_key = ""
+    if row.api_key_enc:
+        try:
+            api_key = vault_crypto.decrypt_text(row.api_key_enc)
+        except Exception:
+            api_key = ""
+    if not api_key and row.id == "prov-env-default":
+        from app.config import settings
+        api_key = settings.openai_compatible_key or ""
+
+    live_ids = await _fetch_remote_models(row.base_url, api_key)
+    existing = json.loads(row.models_json or "[]")
+    if not live_ids:
+        return {"models": existing, "live": False, "count": len(existing)}
+
+    enabled_map = {m["id"]: bool(m.get("enabled", True)) for m in existing}
+    merged = [{"id": mid, "enabled": enabled_map.get(mid, True)} for mid in live_ids]
+    row.models_json = json.dumps(merged)
+    await db.commit()
+    return {"models": merged, "live": True, "count": len(merged)}
 
 
 @router.post("/providers/{provider_id}/models")
@@ -655,3 +702,21 @@ async def transcribe_voice(body: AudioTranscribeIn, db: AsyncSession = Depends(g
         return {"text": text, "provider": provider, "model": model}
     except Exception as exc:
         raise HTTPException(400, str(exc))
+
+
+@router.post("/audio/models")
+async def list_asr_models(body: dict | None = None, db: AsyncSession = Depends(get_db)) -> dict:
+    """Fetch live ASR/Whisper model list from Groq, OpenAI, or Custom /models endpoint."""
+    from app.services.asr import fetch_asr_models
+
+    payload = body or {}
+    profile = await db.get(UserProfileRow, 1)
+    provider = str(payload.get("provider") or (profile.asr_provider if profile else "groq") or "groq")
+    base_url = str(payload.get("baseUrl") if payload.get("baseUrl") is not None else (profile.asr_base_url if profile else ""))
+    api_key = str(payload.get("apiKey") or "").strip()
+    if not api_key and profile and profile.asr_api_key_enc:
+        try:
+            api_key = vault_crypto.decrypt_text(profile.asr_api_key_enc)
+        except Exception:
+            api_key = ""
+    return await fetch_asr_models(provider=provider, api_key=api_key, base_url=base_url)

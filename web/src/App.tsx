@@ -1148,6 +1148,20 @@ export function App() {
     }
   };
 
+  const handleRefreshProviderModels = (providerId: string) => {
+    if (!backendOnline) return;
+    api
+      .refreshProviderModels(providerId)
+      .then((res) => {
+        if (res.models && res.models.length > 0) {
+          setProviders((prev) =>
+            prev.map((p) => (p.id === providerId ? { ...p, models: res.models } : p))
+          );
+        }
+      })
+      .catch(() => {});
+  };
+
   const handleSubmitSecret = (
     botId: string,
     messageId: string,
@@ -1837,6 +1851,7 @@ export function App() {
           onToggleProviderModel={handleToggleProviderModel}
           onAddProviderModel={handleAddProviderModel}
           onRemoveProviderModel={handleRemoveProviderModel}
+          onRefreshProviderModels={handleRefreshProviderModels}
           onAddVaultSecret={(sec) =>
             setVault((prev) => [
               { ...sec, id: `sec-${Date.now()}`, updatedAt: 'Сейчас' },

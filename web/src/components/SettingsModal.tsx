@@ -1,5 +1,5 @@
-import React, { useRef, useState } from 'react';
-import { Camera, Lock, Pencil, Plus, Sparkles, Trash2, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Camera, Lock, Pencil, Plus, RefreshCw, Sparkles, Trash2, X } from 'lucide-react';
 import type {
   FormulaCopyMode,
   ProviderConfig,
@@ -10,6 +10,7 @@ import type {
 import { UsagePanel } from './UsagePanel';
 import { AddServerModal } from './AddServerModal';
 import { Select } from './Select';
+import { api } from '../lib/api';
 
 type SettingsTab = 'profile' | 'general' | 'providers' | 'vault' | 'servers' | 'usage';
 
@@ -50,6 +51,7 @@ interface SettingsModalProps {
   onToggleProviderModel: (providerId: string, modelId: string) => void;
   onAddProviderModel: (providerId: string, modelId: string) => void;
   onRemoveProviderModel: (providerId: string, modelId: string) => void;
+  onRefreshProviderModels: (providerId: string) => void;
   onAddVaultSecret: (secret: Omit<VaultSecret, 'id' | 'updatedAt'>) => void;
   onRemoveVaultSecret: (id: string) => void;
   onAddServer: (srv: Omit<ServerNode, 'id' | 'status' | 'cpu' | 'ram' | 'disk'>) => void;
@@ -95,6 +97,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onToggleProviderModel,
   onAddProviderModel,
   onRemoveProviderModel,
+  onRefreshProviderModels,
   onAddVaultSecret,
   onRemoveVaultSecret,
   onAddServer,
@@ -121,6 +124,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [asrUrlDraft, setAsrUrlDraft] = useState(asrBaseUrl);
   const [asrModelDraft, setAsrModelDraft] = useState(asrModel);
   const [asrSavedToast, setAsrSavedToast] = useState(false);
+  const [asrModels, setAsrModels] = useState<string[]>([]);
+  const [asrModelsLive, setAsrModelsLive] = useState(false);
+  const [asrLoading, setAsrLoading] = useState(false);
+
+  const loadLiveAsrModels = (prov = asrProvider, key?: string, url?: string) => {
+    if (prov === 'off') return;
+    setAsrLoading(true);
+    api
+      .fetchAsrModels({
+        provider: prov,
+        apiKey: key,
+        baseUrl: url ?? asrUrlDraft,
+      })
+      .then((res) => {
+        setAsrModels(res.models || []);
+        setAsrModelsLive(Boolean(res.live));
+      })
+      .catch(() => {})
+      .finally(() => setAsrLoading(false));
+  };
+
+  useEffect(() => {
+    if (tab === 'general' && asrProvider !== 'off') {
+      loadLiveAsrModels(asrProvider);
+    }
+  }, [tab, asrProvider]);
   const [provName, setProvName] = useState('');
   const [provUrl, setProvUrl] = useState('');
   const [provKey, setProvKey] = useState('');
@@ -556,42 +585,57 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </div>
                     {asrProvider !== 'off' && (
                       <div className="space-y-1">
-                        <label className="text-zinc-500 block">Модель ASR</label>
-                        {asrProvider === 'groq' ? (
-                          <Select
-                            value={asrModel}
-                            options={[
-                              { value: 'whisper-large-v3-turbo', label: 'whisper-large-v3-turbo' },
-                              { value: 'whisper-large-v3', label: 'whisper-large-v3' },
-                            ]}
-                            onChange={(m) => {
-                              setAsrModelDraft(m);
-                              onChangeAsrModel(m);
-                            }}
-                            mono
-                            className="w-full"
-                          />
-                        ) : asrProvider === 'openai' ? (
-                          <Select
-                            value={asrModel}
-                            options={[
-                              { value: 'gpt-4o-mini-transcribe', label: 'gpt-4o-mini-transcribe' },
-                              { value: 'gpt-4o-transcribe', label: 'gpt-4o-transcribe' },
-                              { value: 'whisper-1', label: 'whisper-1' },
-                            ]}
-                            onChange={(m) => {
-                              setAsrModelDraft(m);
-                              onChangeAsrModel(m);
-                            }}
-                            mono
-                            className="w-full"
-                          />
-                        ) : (
+                        <label className="text-zinc-500 flex items-center justify-between gap-2">
+                          <span>
+                            Модель ASR{' '}
+                            {asrModelsLive && (
+                              <span className="text-[10px] text-emerald-700 font-mono">live</span>
+                            )}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              loadLiveAsrModels(
+                                asrProvider,
+                                asrKeyDraft.trim() || undefined,
+                                asrUrlDraft.trim()
+                              )
+                            }
+                            disabled={asrLoading}
+                            className="inline-flex items-center gap-1 text-[10.5px] text-zinc-500 hover:text-zinc-900 cursor-pointer"
+                          >
+                            <RefreshCw className={`w-3 h-3 ${asrLoading ? 'animate-spin' : ''}`} />
+                            <span>Обновить</span>
+                          </button>
+                        </label>
+                        {asrProvider === 'custom' && asrModels.length === 0 ? (
                           <input
                             value={asrModelDraft}
                             onChange={(e) => setAsrModelDraft(e.target.value)}
                             placeholder="whisper-1"
                             className="w-full px-3 py-2 rounded-lg border border-zinc-200 font-mono focus:outline-none focus:border-zinc-400"
+                          />
+                        ) : (
+                          <Select
+                            value={asrModel}
+                            options={Array.from(
+                              new Set([
+                                ...(asrModels.length > 0
+                                  ? asrModels
+                                  : asrProvider === 'openai'
+                                  ? ['gpt-4o-mini-transcribe', 'gpt-4o-transcribe', 'whisper-1']
+                                  : ['whisper-large-v3-turbo', 'whisper-large-v3']),
+                                asrModel,
+                              ])
+                            )
+                              .filter(Boolean)
+                              .map((m) => ({ value: m, label: m }))}
+                            onChange={(m) => {
+                              setAsrModelDraft(m);
+                              onChangeAsrModel(m);
+                            }}
+                            mono
+                            className="w-full"
                           />
                         )}
                       </div>
@@ -640,11 +684,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <button
                         type="button"
                         onClick={() => {
+                          const keyToSave = asrKeyDraft.trim() ? asrKeyDraft.trim() : undefined;
+                          const urlToSave = asrUrlDraft.trim();
                           onSaveAsrConfig(
-                            asrKeyDraft.trim() ? asrKeyDraft.trim() : undefined,
-                            asrUrlDraft.trim(),
+                            keyToSave,
+                            urlToSave,
                             asrModelDraft.trim() || asrModel
                           );
+                          loadLiveAsrModels(asrProvider, keyToSave, urlToSave);
                           setAsrKeyDraft('');
                           setAsrSavedToast(true);
                           setTimeout(() => setAsrSavedToast(false), 1800);
@@ -795,20 +842,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               {p.baseUrl}
                             </div>
                           </div>
-                          <button
-                            onClick={() => {
-                              setEditingProvId(isEditing ? null : p.id);
-                              setNewModelInput('');
-                            }}
-                            className={`px-2.5 py-1 rounded-lg text-[11px] flex items-center gap-1 transition-colors cursor-pointer ${
-                              isEditing
-                                ? 'bg-zinc-900 text-white'
-                                : 'text-zinc-600 hover:bg-zinc-100'
-                            }`}
-                          >
-                            <Pencil className="w-3 h-3" />
-                            <span>{isEditing ? 'Готово' : 'Редактировать'}</span>
-                          </button>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => onRefreshProviderModels(p.id)}
+                              title="Загрузить актуальный список моделей с /models"
+                              className="px-2 py-1 rounded-lg text-[11px] text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 flex items-center gap-1 transition-colors cursor-pointer"
+                            >
+                              <RefreshCw className="w-3 h-3" />
+                              <span>Обновить</span>
+                            </button>
+                            <button
+                              onClick={() => {
+                                setEditingProvId(isEditing ? null : p.id);
+                                setNewModelInput('');
+                              }}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] flex items-center gap-1 transition-colors cursor-pointer ${
+                                isEditing
+                                  ? 'bg-zinc-900 text-white'
+                                  : 'text-zinc-600 hover:bg-zinc-100'
+                              }`}
+                            >
+                              <Pencil className="w-3 h-3" />
+                              <span>{isEditing ? 'Готово' : 'Редактировать'}</span>
+                            </button>
+                          </div>
                         </div>
 
                         {/* Models checklist */}
