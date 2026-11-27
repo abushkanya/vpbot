@@ -1312,10 +1312,52 @@ async def stream_bot_turn(
     total_cached = 0
     t_stream_start = time.perf_counter()
     first_token_t: float | None = None
+    saved = False
 
-    async for event in agent.astream({"messages": lc_messages}, stream_mode="messages"):
-        msg = event[0] if isinstance(event, tuple) else event
-        meta_ev = event[1] if isinstance(event, tuple) and len(event) > 1 and isinstance(event[1], dict) else {}
+    try:
+        async for event in agent.astream({"messages": lc_messages}, stream_mode="messages"):
+            msg = event[0] if isinstance(event, tuple) else event
+            meta_ev = event[1] if isinstance(event, tuple) and len(event) > 1 and isinstance(event[1], dict) else {}
+            while emitted_tools < len(tool_log):
+                tc_item = tool_log[emitted_tools]
+                segments.append({"type": "tool", "toolCall": tc_item})
+                yield {"type": "tool_call", "toolCall": tc_item}
+                emitted_tools += 1
+            while emitted_blocks < len(blocks_log):
+                yield {"type": "block", "block": blocks_log[emitted_blocks]}
+                emitted_blocks += 1
+
+            # Ignore internal nested LLM calls (e.g. Guard JSON checks inside tool nodes)
+            node_name = meta_ev.get("langgraph_node")
+            if node_name and node_name != "model":
+                continue
+
+            if isinstance(msg, AIMessage):
+                extra = getattr(msg, "additional_kwargs", None) or {}
+                r_delta = extra.get("reasoning_content")
+                if isinstance(r_delta, str) and r_delta:
+                    if first_token_t is None:
+                        first_token_t = time.perf_counter()
+                    reasoning_chunks.append(r_delta)
+                    yield {"type": "reasoning", "delta": r_delta}
+
+                if isinstance(msg.content, str) and msg.content:
+                    if first_token_t is None:
+                        first_token_t = time.perf_counter()
+                    chunks.append(msg.content)
+                    if segments and segments[-1].get("type") == "text":
+                        segments[-1]["text"] += msg.content
+                    else:
+                        segments.append({"type": "text", "text": msg.content})
+                    yield {"type": "token", "delta": msg.content}
+
+                meta = getattr(msg, "usage_metadata", None) or {}
+                if meta:
+                    total_in += int(meta.get("input_tokens", 0) or 0)
+                    total_out += int(meta.get("output_tokens", 0) or 0)
+                    details = meta.get("input_token_details") or {}
+                    total_cached += int(details.get("cache_read", 0) or 0)
+
         while emitted_tools < len(tool_log):
             tc_item = tool_log[emitted_tools]
             segments.append({"type": "tool", "toolCall": tc_item})
@@ -1325,93 +1367,91 @@ async def stream_bot_turn(
             yield {"type": "block", "block": blocks_log[emitted_blocks]}
             emitted_blocks += 1
 
-        # Ignore internal nested LLM calls (e.g. Guard JSON checks inside tool nodes)
-        node_name = meta_ev.get("langgraph_node")
-        if node_name and node_name != "model":
-            continue
+        duration_ms = int((time.perf_counter() - t_stream_start) * 1000)
+        gen_seconds = max(0.05, time.perf_counter() - (first_token_t or t_stream_start))
+        est_out = total_out if total_out > 0 else max(1, len(chunks) + len(reasoning_chunks))
+        tokens_per_sec = round(est_out / gen_seconds, 1)
 
-        if isinstance(msg, AIMessage):
-            extra = getattr(msg, "additional_kwargs", None) or {}
-            r_delta = extra.get("reasoning_content")
-            if isinstance(r_delta, str) and r_delta:
-                if first_token_t is None:
-                    first_token_t = time.perf_counter()
-                reasoning_chunks.append(r_delta)
-                yield {"type": "reasoning", "delta": r_delta}
+        # Trim empty whitespace-only text segments and build clean joined reply_text
+        cleaned_segments = [
+            seg for seg in segments
+            if seg.get("type") != "text" or str(seg.get("text", "")).strip()
+        ]
+        text_parts = [str(s["text"]).strip() for s in cleaned_segments if s.get("type") == "text"]
+        reply_text = "\n\n".join(text_parts).strip() or "Готово."
+        reasoning_text = "".join(reasoning_chunks).strip() or None
+        await record_usage(db, bot.id, model_id, total_in, total_out, total_cached)
 
-            if isinstance(msg.content, str) and msg.content:
-                if first_token_t is None:
-                    first_token_t = time.perf_counter()
-                chunks.append(msg.content)
-                if segments and segments[-1].get("type") == "text":
-                    segments[-1]["text"] += msg.content
-                else:
-                    segments.append({"type": "text", "text": msg.content})
-                yield {"type": "token", "delta": msg.content}
+        reply_row = MessageRow(
+            id=f"b-{int(time.time() * 1000)}",
+            bot_id=bot.id,
+            sender_role="bot",
+            sender_name=bot.name,
+            sender_badge=model_id,
+            content=reply_text,
+            tool_calls_json=json.dumps(tool_log, ensure_ascii=False) if tool_log else None,
+            segments_json=json.dumps(cleaned_segments, ensure_ascii=False) if cleaned_segments else None,
+            blocks_json=json.dumps(blocks_log, ensure_ascii=False) if blocks_log else None,
+        )
+        db.add(reply_row)
+        bot.status = "idle"
+        bot.summary_status = reply_text.replace("\n", " ").strip()[:60]
+        await db.commit()
+        saved = True
 
-            meta = getattr(msg, "usage_metadata", None) or {}
-            if meta:
-                total_in += int(meta.get("input_tokens", 0) or 0)
-                total_out += int(meta.get("output_tokens", 0) or 0)
-                details = meta.get("input_token_details") or {}
-                total_cached += int(details.get("cache_read", 0) or 0)
+        yield {
+            "type": "done",
+            "assistantMessage": {
+                "id": reply_row.id,
+                "senderRole": "bot",
+                "senderName": reply_row.sender_name,
+                "senderBadge": reply_row.sender_badge,
+                "timestamp": reply_row.created_at.strftime("%H:%M") if reply_row.created_at else "",
+                "content": reply_row.content,
+                "reasoning": reasoning_text,
+                "tokensPerSec": tokens_per_sec,
+                "durationMs": duration_ms,
+                "toolCalls": tool_log or None,
+                "segments": cleaned_segments or None,
+                "blocks": blocks_log or None,
+            },
+            "summaryStatus": bot.summary_status,
+            "memoryFiles": list_bot_files(bot.id),
+        }
+    finally:
+        # Persist partial response & tool calls if user clicked Stop mid-stream
+        if not saved and (segments or tool_log or blocks_log or chunks):
+            async def _persist_partial() -> None:
+                idx = emitted_tools
+                while idx < len(tool_log):
+                    segments.append({"type": "tool", "toolCall": tool_log[idx]})
+                    idx += 1
+                partial_segs = [
+                    seg for seg in segments
+                    if seg.get("type") != "text" or str(seg.get("text", "")).strip()
+                ]
+                partial_segs.append({"type": "text", "text": "*(остановлено пользователем)*"})
+                txt_parts = [str(s["text"]).strip() for s in partial_segs if s.get("type") == "text"]
+                partial_text = "\n\n".join(txt_parts).strip() or "*(остановлено пользователем)*"
+                async with async_session_factory() as save_db:
+                    row = MessageRow(
+                        id=f"b-{int(time.time() * 1000)}",
+                        bot_id=bot.id,
+                        sender_role="bot",
+                        sender_name=bot.name,
+                        sender_badge=model_id,
+                        content=partial_text,
+                        tool_calls_json=json.dumps(tool_log, ensure_ascii=False) if tool_log else None,
+                        segments_json=json.dumps(partial_segs, ensure_ascii=False),
+                        blocks_json=json.dumps(blocks_log, ensure_ascii=False) if blocks_log else None,
+                    )
+                    save_db.add(row)
+                    b_row = await save_db.get(BotRow, bot.id)
+                    if b_row:
+                        b_row.status = "idle"
+                    await save_db.commit()
 
-    while emitted_tools < len(tool_log):
-        tc_item = tool_log[emitted_tools]
-        segments.append({"type": "tool", "toolCall": tc_item})
-        yield {"type": "tool_call", "toolCall": tc_item}
-        emitted_tools += 1
-    while emitted_blocks < len(blocks_log):
-        yield {"type": "block", "block": blocks_log[emitted_blocks]}
-        emitted_blocks += 1
-
-    duration_ms = int((time.perf_counter() - t_stream_start) * 1000)
-    gen_seconds = max(0.05, time.perf_counter() - (first_token_t or t_stream_start))
-    est_out = total_out if total_out > 0 else max(1, len(chunks) + len(reasoning_chunks))
-    tokens_per_sec = round(est_out / gen_seconds, 1)
-
-    # Trim empty whitespace-only text segments and build clean joined reply_text
-    cleaned_segments = [
-        seg for seg in segments
-        if seg.get("type") != "text" or str(seg.get("text", "")).strip()
-    ]
-    text_parts = [str(s["text"]).strip() for s in cleaned_segments if s.get("type") == "text"]
-    reply_text = "\n\n".join(text_parts).strip() or "Готово."
-    reasoning_text = "".join(reasoning_chunks).strip() or None
-    await record_usage(db, bot.id, model_id, total_in, total_out, total_cached)
-
-    reply_row = MessageRow(
-        id=f"b-{int(time.time() * 1000)}",
-        bot_id=bot.id,
-        sender_role="bot",
-        sender_name=bot.name,
-        sender_badge=model_id,
-        content=reply_text,
-        tool_calls_json=json.dumps(tool_log, ensure_ascii=False) if tool_log else None,
-        segments_json=json.dumps(cleaned_segments, ensure_ascii=False) if cleaned_segments else None,
-        blocks_json=json.dumps(blocks_log, ensure_ascii=False) if blocks_log else None,
-    )
-    db.add(reply_row)
-    bot.status = "idle"
-    bot.summary_status = reply_text.replace("\n", " ").strip()[:60]
-    await db.commit()
-
-    yield {
-        "type": "done",
-        "assistantMessage": {
-            "id": reply_row.id,
-            "senderRole": "bot",
-            "senderName": reply_row.sender_name,
-            "senderBadge": reply_row.sender_badge,
-            "timestamp": reply_row.created_at.strftime("%H:%M") if reply_row.created_at else "",
-            "content": reply_row.content,
-            "reasoning": reasoning_text,
-            "tokensPerSec": tokens_per_sec,
-            "durationMs": duration_ms,
-            "toolCalls": tool_log or None,
-            "segments": cleaned_segments or None,
-            "blocks": blocks_log or None,
-        },
-        "summaryStatus": bot.summary_status,
-        "memoryFiles": list_bot_files(bot.id),
-    }
+            try:
+                await asyncio.shield(_persist_partial())
+            except Exception:
+                pass
