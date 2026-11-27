@@ -5,6 +5,7 @@ import '@xterm/xterm/css/xterm.css';
 import type { ConsoleSession } from '../types';
 
 interface TerminalViewProps {
+  botId: string;
   session: ConsoleSession;
   sigintSignal: number;
   onExitSession: () => void;
@@ -53,6 +54,7 @@ function runMockShellCommand(cmd: string, user: string, host: string): string | 
 }
 
 export const TerminalView: React.FC<TerminalViewProps> = ({
+  botId,
   session,
   sigintSignal,
   onExitSession,
@@ -132,7 +134,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const wsUrl = `${proto}//${window.location.host}/ws/console/${encodeURIComponent(
         session.serverId
-      )}`;
+      )}?bot_id=${encodeURIComponent(botId)}`;
       try {
         ws = new WebSocket(wsUrl);
         ws.onopen = () => {

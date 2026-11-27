@@ -54,8 +54,30 @@ export function App() {
       '- Отвечай коротко, по делу, без корпоративной вежливости.\n- Перед любыми mutating-командами на серверах и тратой денег (RunPod) всегда вызывай HITL-подтверждение.\n- Для Gmail, Google Drive и TikTok используй подключённые MCP, а не браузер.',
   });
 
-  const [activeBotId, setActiveBotId] = useState<string>('bot-batya');
-  const [activeSection, setActiveSection] = useState<NavSection>('chat');
+  const parseUrlRoute = () => {
+    const path = window.location.pathname.replace(/\/+$/, '') || '/';
+    const params = new URLSearchParams(window.location.search);
+    const settingsOpen = params.get('settings') === '1' || path === '/settings';
+    if (path === '/automations') {
+      return { section: 'automations' as NavSection, botId: null as string | null, settingsOpen };
+    }
+    if (path === '/apps') {
+      return { section: 'apps' as NavSection, botId: null as string | null, settingsOpen };
+    }
+    if (path === '/mcp') {
+      return { section: 'mcp' as NavSection, botId: null as string | null, settingsOpen };
+    }
+    const botMatch = path.match(/^\/bots\/([^/]+)$/);
+    return {
+      section: 'chat' as NavSection,
+      botId: botMatch ? decodeURIComponent(botMatch[1]) : null,
+      settingsOpen,
+    };
+  };
+
+  const initialRoute = parseUrlRoute();
+  const [activeBotId, setActiveBotId] = useState<string>(initialRoute.botId || 'bot-batya');
+  const [activeSection, setActiveSection] = useState<NavSection>(initialRoute.section);
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('console');
   const [sidebarWidth, setSidebarWidth] = useState(235);
@@ -65,7 +87,31 @@ export function App() {
   const [annotations, setAnnotations] = useState<DocumentAnnotation[]>([]);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [showNewBotModal, setShowNewBotModal] = useState(false);
-  const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [showSettingsModal, setShowSettingsModal] = useState(initialRoute.settingsOpen);
+
+  // Sync browser URL with active section, active bot, and settings modal (supports Back/Forward & F5)
+  useEffect(() => {
+    const basePath =
+      activeSection === 'chat'
+        ? `/bots/${encodeURIComponent(activeBotId)}`
+        : `/${activeSection}`;
+    const targetUrl = showSettingsModal ? `${basePath}?settings=1` : basePath;
+    const currentUrl = `${window.location.pathname}${window.location.search}`;
+    if (currentUrl !== targetUrl) {
+      window.history.pushState(null, '', targetUrl);
+    }
+  }, [activeSection, activeBotId, showSettingsModal]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      const r = parseUrlRoute();
+      setActiveSection(r.section);
+      if (r.botId) setActiveBotId(r.botId);
+      setShowSettingsModal(r.settingsOpen);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
   const [formulaCopyMode, setFormulaCopyMode] = useState<FormulaCopyMode>('dual');
   const [guardModel, setGuardModel] = useState('deepseek-chat');
   const [guardMode, setGuardMode] = useState<'auto' | 'strict' | 'off'>('auto');
@@ -402,7 +448,10 @@ export function App() {
                     ? {
                         ...fb,
                         browser: existing.browser,
-                        consoleSessions: existing.consoleSessions,
+                        consoleSessions:
+                          fb.consoleSessions.length > 0
+                            ? fb.consoleSessions
+                            : existing.consoleSessions,
                       }
                     : fb;
                 });

@@ -5,12 +5,13 @@ from collections import deque
 import json
 import platform
 import re
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
 
 import asyncssh
 
 from app.database import async_session_factory
-from app.models import ServerHostRow
+from app.models import BotRow, ServerHostRow
+from app.services.pty_hub import pty_hub
 from app.services.vault import vault_crypto
 
 router = APIRouter(tags=["console"])
@@ -37,19 +38,26 @@ def get_console_recent(server_id: str, max_lines: int = 50) -> str:
 
 
 @router.websocket("/ws/console/{server_id}")
-async def console_ws(ws: WebSocket, server_id: str) -> None:
-    """Bidirectional WebSocket <-> PTY bridge for xterm.js."""
+async def console_ws(
+    ws: WebSocket,
+    server_id: str,
+    bot_id: str = Query(default="bot-batya"),
+) -> None:
+    """Bidirectional WebSocket <-> shared PTY bridge for xterm.js."""
     await ws.accept()
 
     async with async_session_factory() as db:
         server = await db.get(ServerHostRow, server_id)
+        bot = await db.get(BotRow, bot_id)
 
     if not server:
         await ws.send_text("\r\n\x1b[31m[vpbot] Host not found.\x1b[0m\r\n")
         await ws.close()
         return
 
-    if server.is_local:
+    if server.is_local and not platform.system().lower().startswith("win"):
+        await _attach_shared_pty(ws, server, bot_id=bot_id, cwd=bot.workspace_dir if bot else None)
+    elif server.is_local:
         await _bridge_local_shell(ws, server)
     elif server.connection_type == "ssh":
         await _bridge_ssh_pty(ws, server)
@@ -58,6 +66,47 @@ async def console_ws(ws: WebSocket, server_id: str) -> None:
             f"\r\n\x1b[33m[vpbot] Host '{server.name}' uses reverse-connect; waiting for remote agent.\x1b[0m\r\n"
         )
         await ws.close()
+
+
+async def _attach_shared_pty(
+    ws: WebSocket,
+    server: ServerHostRow,
+    bot_id: str,
+    cwd: str | None = None,
+) -> None:
+    """Attach xterm.js directly to the shared persistent bash PTY in pty_hub."""
+    sess = await pty_hub.open_local_bash(bot_id, server, cwd=cwd, control="user")
+    # Replay recent scrollback so user immediately sees commands already run by the bot
+    if sess.raw_chunks:
+        await ws.send_text("".join(sess.raw_chunks))
+    else:
+        await ws.send_text(f"\x1b[90m[connected] shared linux bash PTY ({server.name})\x1b[0m\r\n")
+
+    sess.subscribers.add(ws)
+    cmd_buf = ""
+    try:
+        while True:
+            raw = await ws.receive_text()
+            if raw.startswith("{"):
+                try:
+                    msg = json.loads(raw)
+                    if msg.get("type") == "resize":
+                        sess.resize(int(msg.get("cols", 100)), int(msg.get("rows", 30)))
+                        continue
+                except Exception:
+                    pass
+            if raw == "\r" and cmd_buf.strip():
+                record_console_chunk(server.id, cmd_buf, prefix="[user] $ ")
+                cmd_buf = ""
+            elif raw in ("\x7f", "\b"):
+                cmd_buf = cmd_buf[:-1]
+            elif len(raw) == 1 and raw.isprintable():
+                cmd_buf += raw
+            sess.write_raw(raw, from_user=True)
+    except WebSocketDisconnect:
+        pass
+    finally:
+        sess.subscribers.discard(ws)
 
 
 async def _bridge_local_shell(ws: WebSocket, server: ServerHostRow) -> None:

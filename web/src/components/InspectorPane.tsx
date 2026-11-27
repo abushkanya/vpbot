@@ -302,6 +302,7 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
 
                   {/* Real xterm.js PTY canvas */}
                   <TerminalView
+                    botId={bot.id}
                     session={activeSession}
                     sigintSignal={sigintSignal}
                     onExitSession={() => onExitConsoleSession(bot.id, activeSession.id)}

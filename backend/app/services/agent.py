@@ -35,6 +35,7 @@ from app.services.compaction import (
 from app.services.guard import evaluate_command_safety
 from app.services.llm import build_chat_model, record_usage
 from app.services.mcp_manager import build_langchain_tools_for_mcps, inspect_mcp_server
+from app.services.pty_hub import pty_hub
 from app.services.vault import vault_crypto
 from app.services.workspace import (
     bot_workspace_dir,
@@ -704,6 +705,76 @@ async def _build_tools(
         return out
 
     @tool
+    async def console_open(server_name: str = "local") -> str:
+        """Open a persistent stateful interactive bash PTY session on an allowed host (shared live with the user's Console tab)."""
+        t0 = time.perf_counter()
+        target = next(
+            (s for s in allowed_servers if (server_name in ("local", "localhost") and s.is_local) or s.name.lower() == server_name.lower() or s.id == server_name),
+            allowed_servers[0] if allowed_servers else None,
+        )
+        if not target:
+            return "No allowed hosts."
+        try:
+            sess = await pty_hub.open_local_bash(bot.id, target, cwd=bot.workspace_dir, control="agent")
+            out = f"Opened shared interactive bash PTY session '{sess.session_id}' on {target.name} (cwd={bot.workspace_dir}). The user can watch or take over in the Console tab."
+            _log("console.open", "ssh", target.name, out, int((time.perf_counter() - t0) * 1000))
+            return out
+        except Exception as exc:
+            err = f"Failed to open PTY: {exc}"
+            _log("console.open", "ssh", target.name, err, int((time.perf_counter() - t0) * 1000), "error")
+            return err
+
+    @tool
+    async def console_write(command: str, server_name: str = "local", wait_seconds: float = 1.2) -> str:
+        """Type a command into the persistent shared interactive bash PTY (stateful: cd, export, env vars persist!) and return the new terminal output."""
+        t0 = time.perf_counter()
+        verdict = await evaluate_command_safety(
+            db,
+            command=command,
+            user_intent=user_text,
+            mode=guard_mode,
+            fallback_model=bot.model,
+        )
+        if verdict["action"] == "block":
+            err = f"BLOCKED by Guard ({verdict['risk']}): {verdict['reason']}"
+            _log("guard.block", "ssh", command, err, int((time.perf_counter() - t0) * 1000), "error")
+            return err
+        if verdict["action"] == "approve":
+            msg = f"APPROVAL REQUIRED by Guard ({verdict['risk']}): {verdict['reason']}. Ask user to confirm `{command}`."
+            _log("guard.approve", "ssh", command, msg, int((time.perf_counter() - t0) * 1000), "error")
+            return msg
+
+        target = next(
+            (s for s in allowed_servers if (server_name in ("local", "localhost") and s.is_local) or s.name.lower() == server_name.lower() or s.id == server_name),
+            allowed_servers[0] if allowed_servers else None,
+        )
+        if not target:
+            return "No allowed hosts."
+        try:
+            out = _scrub(await pty_hub.send_command(bot.id, target, command, cwd=bot.workspace_dir, wait_seconds=wait_seconds))
+            _log("console.write", "ssh", f"{target.name}: {command}", out[:500], int((time.perf_counter() - t0) * 1000))
+            return out
+        except Exception as exc:
+            err = f"PTY write error: {exc}"
+            _log("console.write", "ssh", command, err, int((time.perf_counter() - t0) * 1000), "error")
+            return err
+
+    @tool
+    def console_close(server_name: str = "local") -> str:
+        """Close the shared interactive bash PTY session on a host."""
+        t0 = time.perf_counter()
+        target = next(
+            (s for s in allowed_servers if (server_name in ("local", "localhost") and s.is_local) or s.name.lower() == server_name.lower() or s.id == server_name),
+            allowed_servers[0] if allowed_servers else None,
+        )
+        if not target:
+            return "No allowed hosts."
+        closed = pty_hub.close_session(bot.id, target.id)
+        out = f"Closed interactive PTY on {target.name}." if closed else f"No active PTY on {target.name}."
+        _log("console.close", "ssh", target.name, out, int((time.perf_counter() - t0) * 1000))
+        return out
+
+    @tool
     def console_read_recent(server_name: str = "local", max_lines: int = 40) -> str:
         """Read recent output and user-typed commands from the shared interactive Console PTY for an allowed host."""
         t0 = time.perf_counter()
@@ -719,7 +790,9 @@ async def _build_tools(
             target = allowed_servers[0]
         if not target:
             return "No allowed hosts."
-        out = _scrub(get_console_recent(target.id, max_lines=max(5, min(120, max_lines))))
+        pty_out = pty_hub.read_recent(bot.id, target.id, max_lines=max(5, min(120, max_lines)))
+        fallback_out = get_console_recent(target.id, max_lines=max(5, min(120, max_lines)))
+        out = _scrub(pty_out if not pty_out.startswith("(no active") else fallback_out)
         _log("console.read", "ssh", target.name, out[:400], int((time.perf_counter() - t0) * 1000))
         return f"Recent interactive console ({target.name}):\n{out}"
 
@@ -911,7 +984,10 @@ async def _build_tools(
         create_script_trigger,
         toggle_trigger,
         delete_trigger,
+        console_open,
+        console_write,
         console_read_recent,
+        console_close,
         list_vault_secrets,
         vault_fill_browser,
         show_action_card,

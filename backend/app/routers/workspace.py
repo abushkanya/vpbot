@@ -29,6 +29,7 @@ from app.schemas import (
 )
 from app.seed import mask_key
 from app.services.browser_manager import browser_manager
+from app.services.pty_hub import pty_hub
 from app.services.vault import vault_crypto
 from app.services.workspace import list_bot_files
 
@@ -98,7 +99,7 @@ def serialize_bot(
             "lastUpdated": "—",
             "mockPageType": "idle",
         },
-        "consoleSessions": [],
+        "consoleSessions": pty_hub.list_for_bot(b.id),
     }
 
 
