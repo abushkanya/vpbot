@@ -115,6 +115,7 @@ const PdfPageItem: React.FC<PdfPageItemProps> = React.memo(
         textLayerDiv.innerHTML = '';
         textLayerDiv.style.width = `${viewport.width}px`;
         textLayerDiv.style.height = `${viewport.height}px`;
+        textLayerDiv.style.setProperty('--total-scale-factor', String(fitScale));
         textLayerDiv.style.setProperty('--scale-factor', String(fitScale));
 
         const textContent = await page.getTextContent();
@@ -126,6 +127,10 @@ const PdfPageItem: React.FC<PdfPageItemProps> = React.memo(
           viewport,
         });
         await textLayer.render();
+
+        const endOfContent = document.createElement('div');
+        endOfContent.className = 'endOfContent';
+        textLayerDiv.appendChild(endOfContent);
       };
 
       render();
@@ -177,6 +182,9 @@ const PdfPageItem: React.FC<PdfPageItemProps> = React.memo(
 
         <div
           ref={textLayerRef}
+          onMouseDown={(e) => e.currentTarget.classList.add('selecting')}
+          onMouseUp={(e) => e.currentTarget.classList.remove('selecting')}
+          onMouseLeave={(e) => e.currentTarget.classList.remove('selecting')}
           className="textLayer absolute inset-0 overflow-hidden select-text z-[2]"
         />
 
