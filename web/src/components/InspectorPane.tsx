@@ -41,6 +41,8 @@ interface InspectorPaneProps {
   onCloseConsoleSession: (botId: string, sessionId: string) => void;
   onToggleConsoleControl: (botId: string, sessionId: string, control: 'agent' | 'user') => void;
   onExitConsoleSession: (botId: string, sessionId: string) => void;
+  canDeleteBot?: boolean;
+  onDeleteBot?: (botId: string) => void;
   onClose: () => void;
 }
 
@@ -71,6 +73,8 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
   onCloseConsoleSession,
   onToggleConsoleControl,
   onExitConsoleSession,
+  canDeleteBot,
+  onDeleteBot,
   onClose,
 }) => {
   // Interactive console sessions state
@@ -364,6 +368,8 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
             onToggleBotVault={(vaultId) => onToggleBotVault(bot.id, vaultId)}
             onToggleTrigger={onToggleTrigger}
             onRunTriggerNow={onRunTriggerNow}
+            canDelete={canDeleteBot}
+            onDeleteBot={onDeleteBot ? () => onDeleteBot(bot.id) : undefined}
           />
         )}
       </div>

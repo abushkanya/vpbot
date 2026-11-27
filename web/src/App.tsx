@@ -917,6 +917,16 @@ export function App() {
                     onCloseConsoleSession={handleCloseConsoleSession}
                     onToggleConsoleControl={handleToggleConsoleControl}
                     onExitConsoleSession={handleMarkConsoleExited}
+                    canDeleteBot={bots.length > 1}
+                    onDeleteBot={(botId) => {
+                      setBots((prev) => {
+                        const next = prev.filter((b) => b.id !== botId);
+                        if (activeBotId === botId && next[0]) {
+                          setActiveBotId(next[0].id);
+                        }
+                        return next;
+                      });
+                    }}
                     onClose={() => setInspectorOpen(false)}
                   />
                 </div>
@@ -927,6 +937,7 @@ export function App() {
           <div className="flex-1 min-w-0 h-full overflow-hidden">
             <WorkspacePages
               section={activeSection}
+              bots={bots}
               triggers={triggers}
               apps={apps}
               mcps={mcps}
@@ -937,6 +948,20 @@ export function App() {
                 )
               }
               onRunTriggerNow={handleRunTriggerNow}
+              onAddTrigger={(trg) =>
+                setTriggers((prev) => [
+                  {
+                    ...trg,
+                    id: `trg-${Date.now()}`,
+                    lastRun: 'Ещё не запускался',
+                    lastStatus: 'ok',
+                  },
+                  ...prev,
+                ])
+              }
+              onRemoveTrigger={(id) =>
+                setTriggers((prev) => prev.filter((t) => t.id !== id))
+              }
               onToggleAppStatus={(id) =>
                 setApps((prev) =>
                   prev.map((a) =>
@@ -945,6 +970,9 @@ export function App() {
                       : a
                   )
                 )
+              }
+              onRemoveApp={(id) =>
+                setApps((prev) => prev.filter((a) => a.id !== id))
               }
               onToggleMcp={(id) =>
                 setMcps((prev) =>

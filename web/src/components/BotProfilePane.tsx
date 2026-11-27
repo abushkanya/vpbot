@@ -38,6 +38,8 @@ interface BotProfilePaneProps {
   onToggleBotVault: (vaultId: string) => void;
   onToggleTrigger: (triggerId: string) => void;
   onRunTriggerNow: (trigger: TriggerRule) => void;
+  canDelete?: boolean;
+  onDeleteBot?: () => void;
 }
 
 const AVATAR_COLORS = [
@@ -101,8 +103,11 @@ export const BotProfilePane: React.FC<BotProfilePaneProps> = ({
   onToggleBotVault,
   onToggleTrigger,
   onRunTriggerNow,
+  canDelete = false,
+  onDeleteBot,
 }) => {
   const [editingAvatar, setEditingAvatar] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [reasoning, setReasoning] = useState<(typeof REASONING_LEVELS)[number]>('Med');
   const [copiedPath, setCopiedPath] = useState(false);
 
@@ -736,6 +741,45 @@ export const BotProfilePane: React.FC<BotProfilePaneProps> = ({
           <span>{dailyUsage[dailyUsage.length - 1]?.label}</span>
         </div>
       </section>
+
+      {/* 7. DELETE BOT */}
+      {canDelete && onDeleteBot && (
+        <section className="p-4">
+          {!confirmDelete ? (
+            <button
+              type="button"
+              onClick={() => setConfirmDelete(true)}
+              className="w-full py-1.5 rounded-lg text-zinc-400 hover:text-red-600 hover:bg-red-50/70 transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              Удалить {bot.kind === 'group' ? 'комнату' : 'бота'}
+            </button>
+          ) : (
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-red-600 font-medium">Удалить «{bot.name}»?</span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(false)}
+                  className="px-2.5 py-1 rounded-md text-zinc-500 hover:bg-zinc-100 cursor-pointer"
+                >
+                  Отмена
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmDelete(false);
+                    onDeleteBot();
+                  }}
+                  className="px-2.5 py-1 rounded-md bg-red-600 hover:bg-red-700 text-white font-medium cursor-pointer"
+                >
+                  Удалить
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
     </div>
   );
 };

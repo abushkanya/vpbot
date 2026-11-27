@@ -6,38 +6,88 @@ import {
   Plus,
   Search,
   Square,
+  Trash2,
+  X,
 } from 'lucide-react';
-import type { McpServer, NavSection, PublishedApp, TriggerRule } from '../types';
+import type {
+  BotEntity,
+  McpServer,
+  NavSection,
+  PublishedApp,
+  TriggerRule,
+} from '../types';
 import { AddMcpModal } from './AddMcpModal';
+import { Select } from './Select';
 
 interface WorkspacePagesProps {
   section: Exclude<NavSection, 'chat'>;
+  bots: BotEntity[];
   triggers: TriggerRule[];
   apps: PublishedApp[];
   mcps: McpServer[];
   onBackToChat: () => void;
   onToggleTrigger: (id: string) => void;
   onRunTriggerNow: (trg: TriggerRule) => void;
+  onAddTrigger: (trg: Omit<TriggerRule, 'id' | 'lastRun' | 'lastStatus'>) => void;
+  onRemoveTrigger: (id: string) => void;
   onToggleAppStatus: (id: string) => void;
+  onRemoveApp: (id: string) => void;
   onToggleMcp: (id: string) => void;
   onAddMcp: (mcp: Omit<McpServer, 'id' | 'toolsCount' | 'status'>) => void;
 }
 
 export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
   section,
+  bots,
   triggers,
   apps,
   mcps,
   onBackToChat,
   onToggleTrigger,
   onRunTriggerNow,
+  onAddTrigger,
+  onRemoveTrigger,
   onToggleAppStatus,
+  onRemoveApp,
   onToggleMcp,
   onAddMcp,
 }) => {
   const [mcpQuery, setMcpQuery] = useState('');
   const [mcpFilter, setMcpFilter] = useState<'all' | 'enabled'>('all');
   const [showAddMcpModal, setShowAddMcpModal] = useState(false);
+
+  // Add automation modal state
+  const [showAddTrgModal, setShowAddTrgModal] = useState(false);
+  const [trgName, setTrgName] = useState('');
+  const [trgType, setTrgType] = useState<TriggerRule['type']>('cron');
+  const [trgSchedule, setTrgSchedule] = useState('0 9 * * *');
+  const [trgBotId, setTrgBotId] = useState(bots[0]?.id ?? 'bot-batya');
+  const [trgPrompt, setTrgPrompt] = useState('');
+
+  const handleCreateTrigger = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!trgName.trim() || !trgPrompt.trim()) return;
+    const targetBot = bots.find((b) => b.id === trgBotId) ?? bots[0];
+    onAddTrigger({
+      name: trgName.trim(),
+      type: trgType,
+      schedule:
+        trgSchedule.trim() ||
+        (trgType === 'cron'
+          ? '0 9 * * *'
+          : trgType === 'webhook'
+          ? 'POST /hooks/custom'
+          : 'On event'),
+      botId: targetBot?.id ?? 'bot-batya',
+      botName: targetBot?.name ?? 'Батя',
+      prompt: trgPrompt.trim(),
+      enabled: true,
+    });
+    setTrgName('');
+    setTrgSchedule('0 9 * * *');
+    setTrgPrompt('');
+    setShowAddTrgModal(false);
+  };
 
   const filteredMcps = useMemo(() => {
     const q = mcpQuery.trim().toLowerCase();
@@ -78,6 +128,15 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
             </span>
           )}
         </div>
+
+        {section === 'automations' && (
+          <button
+            onClick={() => setShowAddTrgModal(true)}
+            className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-medium flex items-center gap-1.5 cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" /> Создать
+          </button>
+        )}
 
         {section === 'mcp' && (
           <button
@@ -131,6 +190,14 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
                         onChange={() => onToggleTrigger(trg.id)}
                         className="accent-zinc-900 w-4 h-4 cursor-pointer"
                       />
+                      <button
+                        type="button"
+                        onClick={() => onRemoveTrigger(trg.id)}
+                        title="Удалить автоматизацию"
+                        className="p-1 text-zinc-400 hover:text-red-600 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
                     </div>
                   </div>
                 ))}
@@ -190,6 +257,14 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
                             <Play className="w-3 h-3" /> Старт
                           </>
                         )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onRemoveApp(app.id)}
+                        title="Удалить приложение"
+                        className="p-1.5 text-zinc-400 hover:text-red-600 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
                   </div>
@@ -284,6 +359,124 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
           onClose={() => setShowAddMcpModal(false)}
           onAdd={onAddMcp}
         />
+      )}
+
+      {showAddTrgModal && (
+        <div
+          className="fixed inset-0 z-50 bg-zinc-900/25 backdrop-blur-[1px] flex items-center justify-center p-4"
+          onClick={() => setShowAddTrgModal(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl bg-white border border-zinc-200 shadow-2xl overflow-hidden text-xs"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-3.5 border-b border-zinc-200/70 flex items-center justify-between">
+              <span className="text-sm font-semibold text-zinc-900">
+                Новая автоматизация
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowAddTrgModal(false)}
+                className="p-1 rounded-lg hover:bg-zinc-100 text-zinc-400 hover:text-zinc-900 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleCreateTrigger} className="p-5 space-y-3.5">
+              <div className="space-y-1">
+                <label className="text-[11px] text-zinc-500 block">Название</label>
+                <input
+                  value={trgName}
+                  onChange={(e) => setTrgName(e.target.value)}
+                  placeholder="Ежедневный отчёт по дискам"
+                  autoFocus
+                  required
+                  className="w-full px-3 py-2 rounded-lg border border-zinc-200 focus:outline-none focus:border-zinc-400"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="space-y-1">
+                  <label className="text-[11px] text-zinc-500 block">Тип</label>
+                  <Select
+                    value={trgType}
+                    options={[
+                      { value: 'cron', label: 'Cron (расписание)' },
+                      { value: 'webhook', label: 'Webhook (HTTP)' },
+                      { value: 'event', label: 'Событие' },
+                    ]}
+                    onChange={(v) => {
+                      const t = v as TriggerRule['type'];
+                      setTrgType(t);
+                      setTrgSchedule(
+                        t === 'cron'
+                          ? '0 9 * * *'
+                          : t === 'webhook'
+                          ? 'POST /hooks/my-hook'
+                          : 'On server alert'
+                      );
+                    }}
+                    className="w-full py-2"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] text-zinc-500 block">Бот</label>
+                  <Select
+                    value={trgBotId}
+                    options={bots.map((b) => ({ value: b.id, label: b.name }))}
+                    onChange={setTrgBotId}
+                    className="w-full py-2"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[11px] text-zinc-500 block">
+                  {trgType === 'cron'
+                    ? 'Расписание (cron)'
+                    : trgType === 'webhook'
+                    ? 'Эндпоинт'
+                    : 'Условие'}
+                </label>
+                <input
+                  value={trgSchedule}
+                  onChange={(e) => setTrgSchedule(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-zinc-200 font-mono focus:outline-none focus:border-zinc-400"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[11px] text-zinc-500 block">Инструкция боту</label>
+                <textarea
+                  value={trgPrompt}
+                  onChange={(e) => setTrgPrompt(e.target.value)}
+                  rows={3}
+                  required
+                  placeholder="Что сделать при срабатывании…"
+                  className="w-full px-3 py-2 rounded-lg border border-zinc-200 focus:outline-none focus:border-zinc-400 resize-none"
+                />
+              </div>
+
+              <div className="pt-1 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowAddTrgModal(false)}
+                  className="px-3 py-1.5 rounded-lg text-zinc-500 hover:bg-zinc-100 cursor-pointer"
+                >
+                  Отмена
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white font-medium cursor-pointer"
+                >
+                  Создать
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </main>
   );
