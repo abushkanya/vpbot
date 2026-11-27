@@ -9,7 +9,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import type { DocumentAnnotation } from '../types';
+import type { DocumentAnnotation, HighlightRect } from '../types';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -25,11 +25,24 @@ interface PdfPageItemProps {
   containerWidth: number;
   scale: number;
   scrollRoot: HTMLDivElement | null;
+  pageAnnotations: DocumentAnnotation[];
+  activeAnnotationId: string | null;
+  onSelectAnnotation: (ann: DocumentAnnotation, anchorRect: DOMRect) => void;
   onBecomeVisible: (pageNum: number) => void;
 }
 
 const PdfPageItem: React.FC<PdfPageItemProps> = React.memo(
-  ({ pdfDoc, pageNumber, containerWidth, scale, scrollRoot, onBecomeVisible }) => {
+  ({
+    pdfDoc,
+    pageNumber,
+    containerWidth,
+    scale,
+    scrollRoot,
+    pageAnnotations,
+    activeAnnotationId,
+    onSelectAnnotation,
+    onBecomeVisible,
+  }) => {
     const wrapperRef = useRef<HTMLDivElement>(null);
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const textLayerRef = useRef<HTMLDivElement>(null);
@@ -39,7 +52,6 @@ const PdfPageItem: React.FC<PdfPageItemProps> = React.memo(
       h: Math.round(Math.max(260, containerWidth - 32) * 1.294),
     });
 
-    // Lazy-trigger rendering when page nears viewport + track current page
     useEffect(() => {
       const el = wrapperRef.current;
       if (!el) return;
@@ -132,10 +144,72 @@ const PdfPageItem: React.FC<PdfPageItemProps> = React.memo(
         style={{ width: dims.w, minHeight: dims.h }}
       >
         <canvas ref={canvasRef} className="block" />
+
+        {/* Persistent Highlight Overlay for saved annotations (scales cleanly with zoom & resize) */}
+        {pageAnnotations.length > 0 && (
+          <div className="absolute inset-0 pointer-events-none z-[1]">
+            {pageAnnotations.map((ann) => {
+              const isSelected = activeAnnotationId === ann.id;
+              return (ann.rects ?? []).map((r, rIdx) => (
+                <div
+                  key={`${ann.id}-${rIdx}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelectAnnotation(ann, e.currentTarget.getBoundingClientRect());
+                  }}
+                  title={ann.comment}
+                  className={`absolute pointer-events-auto cursor-pointer rounded-[2px] transition-colors ${
+                    isSelected
+                      ? 'bg-amber-400/50 border-b-2 border-amber-600'
+                      : 'bg-amber-300/35 hover:bg-amber-300/55 border-b border-amber-500/70'
+                  }`}
+                  style={{
+                    left: `${r.x * 100}%`,
+                    top: `${r.y * 100}%`,
+                    width: `${r.w * 100}%`,
+                    height: `${r.h * 100}%`,
+                  }}
+                />
+              ));
+            })}
+          </div>
+        )}
+
         <div
           ref={textLayerRef}
-          className="textLayer absolute inset-0 overflow-hidden select-text"
+          className="textLayer absolute inset-0 overflow-hidden select-text z-[2]"
         />
+
+        {/* Margin badges on the right edge of the page for quick click access */}
+        {pageAnnotations.length > 0 && (
+          <div className="absolute inset-0 pointer-events-none z-[3]">
+            {pageAnnotations.map((ann, idx) => {
+              const first = ann.rects?.[0];
+              if (!first) return null;
+              const isSelected = activeAnnotationId === ann.id;
+              return (
+                <button
+                  key={ann.id}
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelectAnnotation(ann, e.currentTarget.getBoundingClientRect());
+                  }}
+                  title={ann.comment}
+                  className={`absolute right-1.5 -translate-y-1/2 pointer-events-auto w-5 h-5 rounded-full text-[10px] font-mono font-semibold flex items-center justify-center shadow-xs transition-transform cursor-pointer ${
+                    isSelected
+                      ? 'bg-zinc-900 text-white scale-110'
+                      : 'bg-amber-400 hover:bg-amber-500 text-zinc-950'
+                  }`}
+                  style={{ top: `${(first.y + first.h / 2) * 100}%` }}
+                >
+                  {idx + 1}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         <span className="absolute bottom-1.5 right-2 pointer-events-none font-mono text-[10px] text-zinc-300">
           {pageNumber}
         </span>
@@ -163,16 +237,23 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
   const [pendingSelection, setPendingSelection] = useState<{
     quote: string;
     location: string;
+    pageNumber: number;
+    rects: HighlightRect[];
     x: number;
     y: number;
   } | null>(null);
   const [showCommentBox, setShowCommentBox] = useState(false);
   const [commentInput, setCommentInput] = useState('');
 
+  const [inspectingAnn, setInspectingAnn] = useState<{
+    ann: DocumentAnnotation;
+    x: number;
+    y: number;
+  } | null>(null);
+
   const containerRef = useRef<HTMLDivElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
 
-  // Watch panel resize so all PDF pages crisply refit
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
@@ -209,25 +290,24 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
     return () => el.removeEventListener('wheel', onWheel);
   }, []);
 
-  // Close floating selection popover on Escape or outside click
+  // Close popovers on Escape or outside click
   useEffect(() => {
-    if (!pendingSelection) return;
+    if (!pendingSelection && !inspectingAnn) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setPendingSelection(null);
         setShowCommentBox(false);
+        setInspectingAnn(null);
       }
     };
     const onMouseDown = (e: MouseEvent) => {
       const target = e.target as HTMLElement | null;
-      if (
-        popoverRef.current &&
-        !popoverRef.current.contains(target) &&
-        !target?.closest('.textLayer')
-      ) {
+      if (popoverRef.current && popoverRef.current.contains(target)) return;
+      if (!target?.closest('.textLayer')) {
         setPendingSelection(null);
         setShowCommentBox(false);
       }
+      setInspectingAnn(null);
     };
     window.addEventListener('keydown', onKey);
     document.addEventListener('mousedown', onMouseDown);
@@ -235,9 +315,8 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
       window.removeEventListener('keydown', onKey);
       document.removeEventListener('mousedown', onMouseDown);
     };
-  }, [pendingSelection]);
+  }, [pendingSelection, inspectingAnn]);
 
-  // Load PDF document
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
@@ -276,18 +355,34 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
     const pageEl = anchorEl?.closest('.vp-pdf-page') as HTMLElement | null;
     if (!pageEl) return;
 
-    const detectedPage = pageEl.dataset.pageNumber ?? String(currentPage);
-    const rect = sel.getRangeAt(0).getBoundingClientRect();
+    const pageRect = pageEl.getBoundingClientRect();
+    const range = sel.getRangeAt(0);
+    const rawRects = Array.from(range.getClientRects()).filter(
+      (r) => r.width > 1 && r.height > 1
+    );
+
+    const normalizedRects: HighlightRect[] = rawRects.map((r) => ({
+      x: Math.max(0, (r.left - pageRect.left) / pageRect.width),
+      y: Math.max(0, (r.top - pageRect.top) / pageRect.height),
+      w: Math.min(1, r.width / pageRect.width),
+      h: Math.min(1, r.height / pageRect.height),
+    }));
+
+    const detectedPage = Number(pageEl.dataset.pageNumber ?? currentPage);
+    const bbox = range.getBoundingClientRect();
     const clampedX = Math.max(
       160,
-      Math.min(window.innerWidth - 180, rect.left + rect.width / 2)
+      Math.min(window.innerWidth - 180, bbox.left + bbox.width / 2)
     );
-    const preferAbove = rect.top > 110;
-    const y = preferAbove ? rect.top - 10 : rect.bottom + 10;
+    const preferAbove = bbox.top > 110;
+    const y = preferAbove ? bbox.top - 10 : bbox.bottom + 10;
 
+    setInspectingAnn(null);
     setPendingSelection({
       quote: text.slice(0, 260),
       location: `Стр. ${detectedPage}`,
+      pageNumber: detectedPage,
+      rects: normalizedRects,
       x: clampedX,
       y,
     });
@@ -300,6 +395,8 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
     onAddAnnotation({
       docTitle,
       location: pendingSelection.location,
+      pageNumber: pendingSelection.pageNumber,
+      rects: pendingSelection.rects,
       quote: pendingSelection.quote,
       comment: commentInput.trim(),
     });
@@ -307,6 +404,14 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
     setCommentInput('');
     setShowCommentBox(false);
     window.getSelection()?.removeAllRanges();
+  };
+
+  const scrollToPage = (pageNum?: number) => {
+    if (!pageNum || !containerRef.current) return;
+    const el = containerRef.current.querySelector(
+      `[data-page-number="${pageNum}"]`
+    );
+    el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
   const pageNumbers = Array.from({ length: numPages }, (_, i) => i + 1);
@@ -361,6 +466,9 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
           if (pendingSelection && !showCommentBox) {
             setPendingSelection(null);
           }
+          if (inspectingAnn) {
+            setInspectingAnn(null);
+          }
         }}
         className="flex-1 overflow-auto p-4 bg-zinc-100/70 flex flex-col items-center gap-4"
       >
@@ -380,6 +488,16 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
               containerWidth={containerWidth}
               scale={scale}
               scrollRoot={containerRef.current}
+              pageAnnotations={annotations.filter((a) => a.pageNumber === num)}
+              activeAnnotationId={inspectingAnn?.ann.id ?? null}
+              onSelectAnnotation={(ann, rect) => {
+                setPendingSelection(null);
+                setInspectingAnn({
+                  ann,
+                  x: Math.max(150, Math.min(window.innerWidth - 160, rect.left + rect.width / 2)),
+                  y: rect.top - 8,
+                });
+              }}
               onBecomeVisible={setCurrentPage}
             />
           ))}
@@ -408,7 +526,7 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
                 onSubmit={handleSubmitAnnotation}
                 className="w-72 rounded-xl bg-white border border-zinc-200 shadow-2xl p-2.5 space-y-2 text-xs"
               >
-                <div className="text-[10.5px] text-zinc-400 border-l-2 border-zinc-900 pl-2 line-clamp-2 italic">
+                <div className="text-[10.5px] text-zinc-400 border-l-2 border-amber-500 pl-2 line-clamp-2 italic">
                   {pendingSelection.location}: «{pendingSelection.quote}»
                 </div>
                 <input
@@ -442,16 +560,47 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
           document.body
         )}
 
-      {/* Accumulated Comments Tray */}
+      {/* Floating Inspector Popover when clicking an existing yellow highlight or margin badge */}
+      {inspectingAnn &&
+        createPortal(
+          <div
+            ref={popoverRef}
+            className="fixed z-50 -translate-x-1/2 -translate-y-full w-64 rounded-xl bg-white border border-zinc-200 shadow-2xl p-2.5 space-y-1.5 text-xs"
+            style={{ left: inspectingAnn.x, top: inspectingAnn.y }}
+          >
+            <div className="flex items-center justify-between gap-2 text-[10.5px] font-mono text-zinc-400">
+              <span>{inspectingAnn.ann.location}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  onRemoveAnnotation(inspectingAnn.ann.id);
+                  setInspectingAnn(null);
+                }}
+                className="text-zinc-400 hover:text-red-600 cursor-pointer"
+                title="Удалить комментарий"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <div className="text-[11px] text-zinc-500 border-l-2 border-amber-400 pl-2 line-clamp-2 italic">
+              «{inspectingAnn.ann.quote}»
+            </div>
+            <div className="text-zinc-900 font-medium">{inspectingAnn.ann.comment}</div>
+          </div>,
+          document.body
+        )}
+
+      {/* Accumulated Comments Tray (click jumps straight to that PDF page) */}
       {annotations.length > 0 && (
         <div className="border-t border-zinc-200/80 bg-white p-3 space-y-2 max-h-40 overflow-y-auto shrink-0">
           <div className="text-[11px] font-medium text-zinc-400">
-            Комментарии ({annotations.length}) — уйдут в чат при отправке
+            Комментарии ({annotations.length}) — клик переходит к странице
           </div>
           {annotations.map((a) => (
             <div
               key={a.id}
-              className="p-2 rounded-lg bg-[#FAFAFA] border border-zinc-200/70 flex items-start justify-between gap-2 text-[11.5px]"
+              onClick={() => scrollToPage(a.pageNumber)}
+              className="p-2 rounded-lg bg-[#FAFAFA] hover:bg-amber-50/60 border border-zinc-200/70 flex items-start justify-between gap-2 text-[11.5px] cursor-pointer transition-colors"
             >
               <div className="min-w-0 space-y-0.5">
                 <div className="text-[10.5px] font-mono text-zinc-400 truncate">
@@ -461,7 +610,10 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
               </div>
               <button
                 type="button"
-                onClick={() => onRemoveAnnotation(a.id)}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onRemoveAnnotation(a.id);
+                }}
                 className="p-1 text-zinc-400 hover:text-red-600 cursor-pointer shrink-0"
               >
                 <Trash2 className="w-3 h-3" />

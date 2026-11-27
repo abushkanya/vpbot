@@ -4,10 +4,19 @@ export type NavSection = 'chat' | 'automations' | 'apps' | 'mcp';
 
 export type InspectorTab = 'preview' | 'console' | 'browser' | 'memory' | 'tools';
 
+export interface HighlightRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 export interface DocumentAnnotation {
   id: string;
   docTitle: string;
   location: string;
+  pageNumber?: number;
+  rects?: HighlightRect[];
   quote: string;
   comment: string;
 }
