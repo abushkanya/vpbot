@@ -761,36 +761,68 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
             </details>
           )}
 
-          {msg.toolCalls && msg.toolCalls.length > 0 && (
-            <div className="space-y-1 mb-2.5">
-              {msg.toolCalls.map((tc) => (
-                <QuietToolRow
-                  key={tc.id}
-                  tc={tc}
-                  onOpenBrowser={
-                    tc.category === 'browser' ? onOpenBrowserInspector : undefined
-                  }
-                />
-              ))}
-            </div>
-          )}
-
           {msg.isError ? (
             <div className="rounded-xl border border-red-200 bg-red-50/80 px-3 py-2 text-xs text-red-700 font-mono break-words">
               {msg.content}
             </div>
-          ) : msg.isStreaming && !msg.content ? (
-            <div className="inline-flex items-center gap-2 py-1 text-xs text-zinc-500">
-              <span className="w-1.5 h-1.5 rounded-full bg-zinc-400 animate-pulse" />
-              <span className="vp-shimmer-text font-medium">
-                {msg.toolCalls && msg.toolCalls.length > 0 ? 'Работает…' : 'Думает…'}
-              </span>
+          ) : msg.segments && msg.segments.length > 0 ? (
+            <div className="space-y-2">
+              {msg.segments.map((seg, idx) =>
+                seg.type === 'tool' ? (
+                  <QuietToolRow
+                    key={seg.toolCall.id || `tc-${idx}`}
+                    tc={seg.toolCall}
+                    onOpenBrowser={
+                      seg.toolCall.category === 'browser'
+                        ? onOpenBrowserInspector
+                        : undefined
+                    }
+                  />
+                ) : seg.text.trim() ? (
+                  <MarkdownMessage
+                    key={`txt-${idx}`}
+                    content={seg.text}
+                    formulaCopyMode={formulaCopyMode}
+                  />
+                ) : null
+              )}
+              {msg.isStreaming && (
+                <div className="inline-flex items-center gap-2 py-0.5 text-xs text-zinc-500">
+                  <span className="w-1.5 h-1.5 rounded-full bg-zinc-400 animate-pulse" />
+                  <span className="vp-shimmer-text font-medium">Работает…</span>
+                </div>
+              )}
             </div>
           ) : (
-            <MarkdownMessage
-              content={msg.content}
-              formulaCopyMode={formulaCopyMode}
-            />
+            <>
+              {msg.toolCalls && msg.toolCalls.length > 0 && (
+                <div className="space-y-1 mb-2.5">
+                  {msg.toolCalls.map((tc) => (
+                    <QuietToolRow
+                      key={tc.id}
+                      tc={tc}
+                      onOpenBrowser={
+                        tc.category === 'browser' ? onOpenBrowserInspector : undefined
+                      }
+                    />
+                  ))}
+                </div>
+              )}
+
+              {msg.isStreaming && !msg.content ? (
+                <div className="inline-flex items-center gap-2 py-1 text-xs text-zinc-500">
+                  <span className="w-1.5 h-1.5 rounded-full bg-zinc-400 animate-pulse" />
+                  <span className="vp-shimmer-text font-medium">
+                    {msg.toolCalls && msg.toolCalls.length > 0 ? 'Работает…' : 'Думает…'}
+                  </span>
+                </div>
+              ) : (
+                <MarkdownMessage
+                  content={msg.content}
+                  formulaCopyMode={formulaCopyMode}
+                />
+              )}
+            </>
           )}
 
           {msg.blocks && msg.blocks.length > 0 && (

@@ -73,6 +73,7 @@ def serialize_bot(
                 "timestamp": m.created_at.strftime("%H:%M") if m.created_at else "",
                 "content": m.content,
                 "toolCalls": json.loads(m.tool_calls_json) if m.tool_calls_json else None,
+                "segments": json.loads(m.segments_json) if m.segments_json else None,
                 "approval": json.loads(m.approval_json) if m.approval_json else None,
                 "blocks": json.loads(m.blocks_json) if m.blocks_json else None,
                 "completedPlan": json.loads(m.completed_plan_json) if m.completed_plan_json else None,

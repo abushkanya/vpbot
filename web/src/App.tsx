@@ -286,9 +286,16 @@ export function App() {
               b.id === botId
                 ? {
                     ...b,
-                    messages: b.messages.map((m) =>
-                      m.id === streamMsgId ? { ...m, content: m.content + delta } : m
-                    ),
+                    messages: b.messages.map((m) => {
+                      if (m.id !== streamMsgId) return m;
+                      const prevSegs = m.segments ?? [];
+                      const last = prevSegs[prevSegs.length - 1];
+                      const nextSegs =
+                        last && last.type === 'text'
+                          ? [...prevSegs.slice(0, -1), { type: 'text' as const, text: last.text + delta }]
+                          : [...prevSegs, { type: 'text' as const, text: delta }];
+                      return { ...m, content: m.content + delta, segments: nextSegs };
+                    }),
                   }
                 : b
             )
@@ -302,7 +309,11 @@ export function App() {
                     ...b,
                     messages: b.messages.map((m) =>
                       m.id === streamMsgId
-                        ? { ...m, toolCalls: [...(m.toolCalls ?? []), tc] }
+                        ? {
+                            ...m,
+                            toolCalls: [...(m.toolCalls ?? []), tc],
+                            segments: [...(m.segments ?? []), { type: 'tool' as const, toolCall: tc }],
+                          }
                         : m
                     ),
                   }

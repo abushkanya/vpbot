@@ -37,6 +37,7 @@ async def init_db() -> None:
             "ALTER TABLE user_profile ADD COLUMN guard_mode VARCHAR(16) DEFAULT 'auto'",
             "ALTER TABLE user_profile ADD COLUMN context_window_tokens INTEGER DEFAULT 500000",
             "ALTER TABLE user_profile ADD COLUMN compact_threshold_tokens INTEGER DEFAULT 400000",
+            "ALTER TABLE messages ADD COLUMN segments_json TEXT",
         ]:
             try:
                 await conn.execute(text(stmt))

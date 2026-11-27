@@ -81,6 +81,7 @@ class MessageRow(Base):
     sender_color: Mapped[str | None] = mapped_column(String(64), nullable=True)
     content: Mapped[str] = mapped_column(Text, default="")
     tool_calls_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    segments_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     approval_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     blocks_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     completed_plan_json: Mapped[str | None] = mapped_column(Text, nullable=True)

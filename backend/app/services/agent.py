@@ -828,6 +828,7 @@ async def stream_bot_turn(
 
     chunks: list[str] = []
     reasoning_chunks: list[str] = []
+    segments: list[dict[str, Any]] = []
     total_in = 0
     total_out = 0
     total_cached = 0
@@ -838,7 +839,9 @@ async def stream_bot_turn(
         msg = event[0] if isinstance(event, tuple) else event
         meta_ev = event[1] if isinstance(event, tuple) and len(event) > 1 and isinstance(event[1], dict) else {}
         while emitted_tools < len(tool_log):
-            yield {"type": "tool_call", "toolCall": tool_log[emitted_tools]}
+            tc_item = tool_log[emitted_tools]
+            segments.append({"type": "tool", "toolCall": tc_item})
+            yield {"type": "tool_call", "toolCall": tc_item}
             emitted_tools += 1
 
         # Ignore internal nested LLM calls (e.g. Guard JSON checks inside tool nodes)
@@ -859,6 +862,10 @@ async def stream_bot_turn(
                 if first_token_t is None:
                     first_token_t = time.perf_counter()
                 chunks.append(msg.content)
+                if segments and segments[-1].get("type") == "text":
+                    segments[-1]["text"] += msg.content
+                else:
+                    segments.append({"type": "text", "text": msg.content})
                 yield {"type": "token", "delta": msg.content}
 
             meta = getattr(msg, "usage_metadata", None) or {}
@@ -869,7 +876,9 @@ async def stream_bot_turn(
                 total_cached += int(details.get("cache_read", 0) or 0)
 
     while emitted_tools < len(tool_log):
-        yield {"type": "tool_call", "toolCall": tool_log[emitted_tools]}
+        tc_item = tool_log[emitted_tools]
+        segments.append({"type": "tool", "toolCall": tc_item})
+        yield {"type": "tool_call", "toolCall": tc_item}
         emitted_tools += 1
 
     duration_ms = int((time.perf_counter() - t_stream_start) * 1000)
@@ -877,7 +886,13 @@ async def stream_bot_turn(
     est_out = total_out if total_out > 0 else max(1, len(chunks) + len(reasoning_chunks))
     tokens_per_sec = round(est_out / gen_seconds, 1)
 
-    reply_text = "".join(chunks).strip() or "Готово."
+    # Trim empty whitespace-only text segments and build clean joined reply_text
+    cleaned_segments = [
+        seg for seg in segments
+        if seg.get("type") != "text" or str(seg.get("text", "")).strip()
+    ]
+    text_parts = [str(s["text"]).strip() for s in cleaned_segments if s.get("type") == "text"]
+    reply_text = "\n\n".join(text_parts).strip() or "Готово."
     reasoning_text = "".join(reasoning_chunks).strip() or None
     await record_usage(db, bot.id, model_id, total_in, total_out, total_cached)
 
@@ -889,6 +904,7 @@ async def stream_bot_turn(
         sender_badge=model_id,
         content=reply_text,
         tool_calls_json=json.dumps(tool_log, ensure_ascii=False) if tool_log else None,
+        segments_json=json.dumps(cleaned_segments, ensure_ascii=False) if cleaned_segments else None,
     )
     db.add(reply_row)
     bot.status = "idle"
@@ -908,6 +924,7 @@ async def stream_bot_turn(
             "tokensPerSec": tokens_per_sec,
             "durationMs": duration_ms,
             "toolCalls": tool_log or None,
+            "segments": cleaned_segments or None,
         },
         "summaryStatus": bot.summary_status,
         "memoryFiles": list_bot_files(bot.id),

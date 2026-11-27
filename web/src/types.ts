@@ -190,6 +190,10 @@ export type InteractiveBlock =
       fields: { key: string; label: string; placeholder?: string; type?: 'text' | 'number' | 'toggle'; defaultValue?: string }[];
     };
 
+export type MessageSegment =
+  | { type: 'text'; text: string }
+  | { type: 'tool'; toolCall: ToolCall };
+
 export interface ChatMessage {
   id: string;
   senderRole: 'user' | 'bot' | 'system';
@@ -204,6 +208,7 @@ export interface ChatMessage {
   isStreaming?: boolean;
   isError?: boolean;
   toolCalls?: ToolCall[];
+  segments?: MessageSegment[];
   approval?: ApprovalRequest;
   secretRequest?: SecretRequest;
   blocks?: InteractiveBlock[];
