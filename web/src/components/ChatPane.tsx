@@ -653,6 +653,35 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
     onOpenBrowserInspector,
   }) => {
     if (msg.senderRole === 'system') {
+      const isCompaction =
+        msg.senderName === 'Compaction' ||
+        msg.content.startsWith('[COMPACTION_CHECKPOINT]');
+      if (isCompaction) {
+        const cleanMd = msg.content.replace(/^\[COMPACTION_CHECKPOINT\]\s*/, '').trim();
+        return (
+          <details className="group my-1">
+            <summary className="list-none cursor-pointer flex items-center gap-3 select-none text-[11px] text-zinc-400 hover:text-zinc-600 transition-colors">
+              <span className="h-px flex-1 bg-zinc-200/80" />
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border border-zinc-200/80 bg-[#FAFAFA]">
+                <ChevronRight className="w-3 h-3 transition-transform group-open:rotate-90" />
+                <span>Контекст сжат · чекпоинт</span>
+                {msg.timestamp && (
+                  <span className="font-mono text-[10px] text-zinc-400">
+                    {msg.timestamp}
+                  </span>
+                )}
+              </span>
+              <span className="h-px flex-1 bg-zinc-200/80" />
+            </summary>
+            <div className="mt-2 rounded-xl border border-zinc-200/80 bg-[#FAFAFA] px-4 py-3 text-xs text-zinc-600">
+              <MarkdownMessage
+                content={cleanMd}
+                formulaCopyMode={formulaCopyMode}
+              />
+            </div>
+          </details>
+        );
+      }
       return (
         <div className="text-center text-[11px] text-zinc-400 py-1">
           {msg.content} · {msg.timestamp}
