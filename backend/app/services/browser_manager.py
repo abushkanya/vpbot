@@ -571,14 +571,34 @@ class BrowserManager:
             while True:
                 msg = await ws.receive_json()
                 action = msg.get("action")
-                if action == "click":
-                    await self.click_pct(bot_id, float(msg.get("xPct", 50)), float(msg.get("yPct", 50)))
-                elif action == "wheel":
-                    await self.wheel_scroll(bot_id, int(msg.get("deltaY", 200)))
-                elif action == "type":
-                    await self.type_text(bot_id, str(msg.get("text", "")), bool(msg.get("pressEnter", False)))
-                elif action == "key":
-                    await self.press_key(bot_id, str(msg.get("key", "")))
+                inst = self._instances.get(bot_id)
+                page = inst.active_page() if inst else None
+                if action == "click" and page:
+                    vp = page.viewport_size or {"width": 1280, "height": 800}
+                    x = max(1, min(vp["width"] - 1, vp["width"] * (float(msg.get("xPct", 50)) / 100.0)))
+                    y = max(1, min(vp["height"] - 1, vp["height"] * (float(msg.get("yPct", 50)) / 100.0)))
+                    await page.mouse.click(x, y)
+                elif action == "wheel" and page:
+                    vp = page.viewport_size or {"width": 1280, "height": 800}
+                    x_pct = msg.get("xPct")
+                    y_pct = msg.get("yPct")
+                    if x_pct is not None and y_pct is not None:
+                        x = max(1, min(vp["width"] - 1, vp["width"] * (float(x_pct) / 100.0)))
+                        y = max(1, min(vp["height"] - 1, vp["height"] * (float(y_pct) / 100.0)))
+                        await page.mouse.move(x, y)
+                    delta_x = int(msg.get("deltaX", 0))
+                    delta_y = int(msg.get("deltaY", 200))
+                    await page.mouse.wheel(delta_x, delta_y)
+                elif action == "type" and page:
+                    text = str(msg.get("text", ""))
+                    if text:
+                        await page.keyboard.type(text)
+                    if bool(msg.get("pressEnter", False)):
+                        await page.keyboard.press("Enter")
+                elif action == "key" and page:
+                    key = str(msg.get("key", ""))
+                    if key:
+                        await page.keyboard.press(key)
                 elif action == "navigate":
                     await self.navigate(bot_id, str(msg.get("url", "")))
                 elif action == "history":

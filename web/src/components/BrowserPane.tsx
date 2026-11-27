@@ -65,7 +65,13 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
   const imgRef = useRef<HTMLImageElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const wsRef = useRef<WebSocket | null>(null);
-  const lastWheelAtRef = useRef<number>(0);
+  const wheelAccumRef = useRef<{ dx: number; dy: number; xPct: number; yPct: number; timer: number | null }>({
+    dx: 0,
+    dy: 0,
+    xPct: 50,
+    yPct: 50,
+    timer: null,
+  });
 
   // Keep liveBrowser synced with parent bot switches
   useEffect(() => {
@@ -224,16 +230,15 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
       .finally(() => setLoading(false));
   };
 
-  // Click on live browser screenshot maps accurately to Playwright viewport %
-  const handleViewportClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (control === 'agent') {
-      onToggleControl('user');
-    }
+  const mapClientToImagePct = (
+    clientX: number,
+    clientY: number,
+    fallbackEl: HTMLElement
+  ): { xPct: number; yPct: number } | null => {
     const img = imgRef.current;
-    const targetRect = img ? img.getBoundingClientRect() : e.currentTarget.getBoundingClientRect();
-    if (!targetRect.width || !targetRect.height) return;
+    const targetRect = img ? img.getBoundingClientRect() : fallbackEl.getBoundingClientRect();
+    if (!targetRect.width || !targetRect.height) return null;
 
-    // Compute rendered image content rect when object-contain is active
     let contentLeft = targetRect.left;
     let contentTop = targetRect.top;
     let contentWidth = targetRect.width;
@@ -251,9 +256,19 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
       }
     }
 
-    const xPct = ((e.clientX - contentLeft) / contentWidth) * 100;
-    const yPct = ((e.clientY - contentTop) / contentHeight) * 100;
-    if (xPct < 0 || xPct > 100 || yPct < 0 || yPct > 100) return;
+    const xPct = ((clientX - contentLeft) / contentWidth) * 100;
+    const yPct = ((clientY - contentTop) / contentHeight) * 100;
+    if (xPct < 0 || xPct > 100 || yPct < 0 || yPct > 100) return null;
+    return { xPct, yPct };
+  };
+
+  // Click on live browser screenshot maps accurately to Playwright viewport %
+  const handleViewportClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (control === 'agent') {
+      onToggleControl('user');
+    }
+    const coords = mapClientToImagePct(e.clientX, e.clientY, e.currentTarget);
+    if (!coords) return;
 
     const containerRect = e.currentTarget.getBoundingClientRect();
     const pingX = ((e.clientX - containerRect.left) / containerRect.width) * 100;
@@ -262,22 +277,41 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
     setTimeout(() => setClickPing(null), 450);
 
     viewportRef.current?.focus();
-    if (!sendWs({ action: 'click', xPct, yPct })) {
+    if (!sendWs({ action: 'click', xPct: coords.xPct, yPct: coords.yPct })) {
       api
-        .clickBrowser(bot.id, xPct, yPct)
+        .clickBrowser(bot.id, coords.xPct, coords.yPct)
         .then((next) => applyBrowserUpdate(next))
         .catch(() => {});
     }
   };
 
   const handleViewportWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    const now = Date.now();
-    if (now - lastWheelAtRef.current < 80) return;
-    lastWheelAtRef.current = now;
+    e.preventDefault();
     if (control === 'agent') {
       onToggleControl('user');
     }
-    sendWs({ action: 'wheel', deltaY: Math.round(e.deltaY) });
+    const coords = mapClientToImagePct(e.clientX, e.clientY, e.currentTarget);
+    const acc = wheelAccumRef.current;
+    acc.dx += e.deltaX;
+    acc.dy += e.deltaY;
+    if (coords) {
+      acc.xPct = coords.xPct;
+      acc.yPct = coords.yPct;
+    }
+    if (acc.timer === null) {
+      acc.timer = window.setTimeout(() => {
+        const dx = Math.round(acc.dx);
+        const dy = Math.round(acc.dy);
+        const xPct = acc.xPct;
+        const yPct = acc.yPct;
+        acc.dx = 0;
+        acc.dy = 0;
+        acc.timer = null;
+        if (dx !== 0 || dy !== 0) {
+          sendWs({ action: 'wheel', deltaX: dx, deltaY: dy, xPct, yPct });
+        }
+      }, 28);
+    }
   };
 
   const handleViewportKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
