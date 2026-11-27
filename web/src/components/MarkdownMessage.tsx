@@ -197,7 +197,10 @@ export const MarkdownMessage: React.FC<MarkdownMessageProps> = React.memo(
         }`}
       >
         <ReactMarkdown
-          remarkPlugins={[remarkGfm, [remarkMath, { singleDollarTextMath: true }]]}
+          remarkPlugins={[
+            [remarkGfm, { singleTilde: false }],
+            [remarkMath, { singleDollarTextMath: true }],
+          ]}
           rehypePlugins={[rehypeKatex]}
           components={{
             p: ({ children }) => <p className="mb-2 last:mb-0">{children}</p>,
