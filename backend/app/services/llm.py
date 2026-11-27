@@ -1,6 +1,7 @@
 """LangChain OpenAI-compatible LLM factory and usage tracking."""
 
 import json
+from typing import Any
 from langchain_openai import ChatOpenAI
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -8,6 +9,28 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.models import ProviderRow, UsageEventRow
 from app.services.vault import vault_crypto
+
+
+class ReasoningChatOpenAI(ChatOpenAI):
+    """ChatOpenAI subclass that preserves DeepSeek / OpenAI-compatible delta.reasoning_content."""
+
+    def _convert_chunk_to_generation_chunk(
+        self,
+        chunk: dict,
+        default_chunk_class: type,
+        base_generation_info: dict | None,
+    ):
+        gen_chunk = super()._convert_chunk_to_generation_chunk(
+            chunk, default_chunk_class, base_generation_info
+        )
+        if gen_chunk is not None:
+            choices = chunk.get("choices") or []
+            if choices and isinstance(choices[0], dict):
+                delta = choices[0].get("delta") or {}
+                rc = delta.get("reasoning_content") or delta.get("reasoning")
+                if isinstance(rc, str) and rc:
+                    gen_chunk.message.additional_kwargs["reasoning_content"] = rc
+        return gen_chunk
 
 
 async def resolve_provider_for_model(
@@ -45,13 +68,14 @@ async def build_chat_model(
     if not api_key:
         raise ValueError("No API key configured for the selected provider.")
 
-    return ChatOpenAI(
+    return ReasoningChatOpenAI(
         model=model_id,
         base_url=base_url,
         api_key=api_key,
         temperature=temperature,
         timeout=90,
         max_retries=2,
+        stream_usage=True,
     )
 
 
