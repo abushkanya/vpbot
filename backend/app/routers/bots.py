@@ -27,6 +27,7 @@ async def create_bot(body: BotCreateIn, db: AsyncSession = Depends(get_db)) -> d
     initials = "".join(w[0].upper() for w in body.name.strip().split()[:2]) or "B"
     ws_dir = bot_workspace_dir(bid)
     write_bot_file(bid, "SOUL.md", f"# {body.name.strip()}\n\nRole: {body.role.strip()}\n")
+    write_bot_file(bid, "RULES.md", "# Bot Rules\n\n- Follow global RULES.md.\n")
     write_bot_file(bid, "MEMORY.md", "# Long-Term Memory\n\n")
 
     row = BotRow(

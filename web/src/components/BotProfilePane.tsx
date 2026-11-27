@@ -129,9 +129,13 @@ export const BotProfilePane: React.FC<BotProfilePaneProps> = ({
   const memoryLimitKb = bot.memoryLimitKb ?? 16;
 
   const soulFile = bot.memoryFiles.find((f) => f.name.toUpperCase() === 'SOUL.MD');
+  const rulesFile = bot.memoryFiles.find((f) => f.name.toUpperCase() === 'RULES.MD');
   const memoryFile = bot.memoryFiles.find((f) => f.name.toUpperCase() === 'MEMORY.MD');
   const topicFiles = bot.memoryFiles.filter(
-    (f) => f.name.toUpperCase() !== 'SOUL.MD' && f.name.toUpperCase() !== 'MEMORY.MD'
+    (f) =>
+      f.name.toUpperCase() !== 'SOUL.MD' &&
+      f.name.toUpperCase() !== 'RULES.MD' &&
+      f.name.toUpperCase() !== 'MEMORY.MD'
   );
 
   const memoryUsedKb = memoryFile ? byteSizeKb(memoryFile.content) : 0;
@@ -419,6 +423,35 @@ export const BotProfilePane: React.FC<BotProfilePaneProps> = ({
           </button>
           {openFile === 'SOUL.md' &&
             renderInlineEditor('SOUL.md', soulFile?.content ?? `# ${bot.name}\n\n`)}
+        </div>
+
+        {/* RULES.md */}
+        <div className="rounded-xl border border-zinc-200/80 bg-white px-3 py-2">
+          <button
+            type="button"
+            onClick={() =>
+              setOpenFile((prev) => (prev === 'RULES.md' ? null : 'RULES.md'))
+            }
+            className="w-full flex items-center justify-between text-left cursor-pointer"
+          >
+            <div className="flex items-center gap-1.5">
+              {openFile === 'RULES.md' ? (
+                <ChevronDown className="w-3.5 h-3.5 text-zinc-400" />
+              ) : (
+                <ChevronRight className="w-3.5 h-3.5 text-zinc-400" />
+              )}
+              <span className="font-medium text-zinc-900">Правила</span>
+              <span className="font-mono text-[10.5px] text-zinc-400">RULES.md</span>
+            </div>
+            <span className="text-[10.5px] text-zinc-400">
+              {rulesFile ? `${byteSizeKb(rulesFile.content)} KB` : 'пусто'}
+            </span>
+          </button>
+          {openFile === 'RULES.md' &&
+            renderInlineEditor(
+              'RULES.md',
+              rulesFile?.content ?? '# Правила бота\n\n- \n'
+            )}
         </div>
 
         {/* MEMORY.md + capacity bar */}

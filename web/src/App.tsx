@@ -1201,7 +1201,12 @@ export function App() {
           guardModel={guardModel}
           reviewerModel={reviewerModel}
           summarizerModel={summarizerModel}
-          onChangeUserProfile={setUserProfile}
+          onChangeUserProfile={(nextProfile) => {
+            setUserProfile(nextProfile);
+            if (backendOnline) {
+              api.updateProfile(nextProfile).catch(() => {});
+            }
+          }}
           onChangeFormulaCopyMode={setFormulaCopyMode}
           onChangeGuardModel={setGuardModel}
           onChangeReviewerModel={setReviewerModel}

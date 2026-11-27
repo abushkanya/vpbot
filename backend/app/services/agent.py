@@ -23,7 +23,7 @@ from app.models import (
 )
 from app.services.llm import build_chat_model, record_usage
 from app.services.mcp_manager import build_langchain_tools_for_mcps, inspect_mcp_server
-from app.services.workspace import list_bot_files, read_bot_file, write_bot_file
+from app.services.workspace import build_topic_index, list_bot_files, read_bot_file, write_bot_file
 
 
 async def _run_local_command(command: str, timeout: int = 30) -> tuple[int, str]:
@@ -58,26 +58,41 @@ def _build_system_prompt(
     allowed_servers: list[ServerHostRow],
     attached_mcps: list[McpServerRow],
 ) -> str:
-    soul = read_bot_file(bot.id, "SOUL.md")
-    memory = read_bot_file(bot.id, "MEMORY.md")
+    """Assemble a cache-friendly system prompt: stable prefix first, volatile memory & topic index last."""
+    soul = read_bot_file(bot.id, "SOUL.md").strip()
+    bot_rules = read_bot_file(bot.id, "RULES.md").strip()
+    memory = read_bot_file(bot.id, "MEMORY.md").strip()
+    topic_index = build_topic_index(bot.id).strip()
+
     servers_desc = ", ".join(f"{s.name} ({s.connection_type}/{s.shell})" for s in allowed_servers) or "none"
     mcps_desc = ", ".join(f"{m.name} ({m.transport}, {m.status})" for m in attached_mcps) or "none"
 
-    parts = [
-        f"You are {bot.name}. Role: {bot.role}.",
-        f"Workspace directory: {bot.workspace_dir}",
-        f"Allowed hosts: {servers_desc}",
+    # --- STABLE PREFIX (maximizes provider Prompt Cache hits across turns) ---
+    stable_parts = [
+        f"You are {bot.name}. Role: {bot.role}.\n"
+        f"Workspace directory: {bot.workspace_dir}\n"
+        f"Allowed hosts: {servers_desc}\n"
         f"Attached MCP servers: {mcps_desc}",
     ]
+    if profile and profile.global_rules and profile.global_rules.strip():
+        stable_parts.append(f"## Global RULES.md\n{profile.global_rules.strip()}")
+    if bot_rules:
+        stable_parts.append(f"## Bot RULES.md\n{bot_rules}")
     if soul:
-        parts.append(f"## SOUL.md\n{soul}")
+        stable_parts.append(f"## SOUL.md\n{soul}")
+    if profile and profile.about and profile.about.strip():
+        stable_parts.append(f"## USER.md ({profile.name})\n{profile.about.strip()}")
+
+    # --- VOLATILE SUFFIX (changes as memory evolves without invalidating stable prefix cache) ---
+    volatile_parts: list[str] = []
     if memory:
-        parts.append(f"## MEMORY.md\n{memory}")
-    if profile and profile.about:
-        parts.append(f"## USER.md ({profile.name})\n{profile.about}")
-    if profile and profile.global_rules:
-        parts.append(f"## RULES.md\n{profile.global_rules}")
-    return "\n\n".join(parts)
+        volatile_parts.append(f"## MEMORY.md\n{memory}")
+    if topic_index:
+        volatile_parts.append(
+            "## Topic Files (call read_my_file when you need details)\n" + topic_index
+        )
+
+    return "\n\n".join(stable_parts + volatile_parts)
 
 
 async def run_bot_turn(
