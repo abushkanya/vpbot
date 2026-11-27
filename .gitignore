@@ -6,3 +6,7 @@ dist/
 .DS_Store
 __pycache__/
 .venv/
+backend/data/
+*.db
+*.db-journal
+*.db-wal

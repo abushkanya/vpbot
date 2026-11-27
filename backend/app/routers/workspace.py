@@ -1,0 +1,439 @@
+"""Workspace bootstrap, profile, providers, vault, servers, triggers, and apps routes."""
+
+import json
+import time
+from datetime import datetime
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.database import get_db
+from app.models import (
+    BotRow,
+    McpServerRow,
+    MessageRow,
+    ProviderRow,
+    PublishedAppRow,
+    ServerHostRow,
+    TriggerRuleRow,
+    UserProfileRow,
+    VaultSecretRow,
+)
+from app.schemas import (
+    ProviderCreateIn,
+    ProviderModelIn,
+    SystemSettingsPatch,
+    TriggerCreateIn,
+    UserProfileIn,
+    VaultSecretCreateIn,
+)
+from app.seed import mask_key
+from app.services.vault import vault_crypto
+from app.services.workspace import list_bot_files
+
+router = APIRouter(prefix="/api", tags=["workspace"])
+
+
+def serialize_bot(
+    b: BotRow,
+    messages: list[MessageRow],
+    provider_name: str,
+) -> dict:
+    return {
+        "id": b.id,
+        "name": b.name,
+        "kind": b.kind,
+        "pinned": b.pinned,
+        "isOrchestrator": b.is_orchestrator,
+        "avatarText": b.avatar_text,
+        "avatarBg": b.avatar_bg,
+        "avatarShape": b.avatar_shape,
+        "avatarColor": b.avatar_color,
+        "role": b.role,
+        "summaryStatus": b.summary_status,
+        "model": b.model,
+        "provider": provider_name,
+        "status": b.status,
+        "workspaceDir": b.workspace_dir,
+        "memoryLimitKb": b.memory_limit_kb,
+        "goal": json.loads(b.goal_json) if b.goal_json else None,
+        "members": json.loads(b.members_json) if b.members_json else None,
+        "mcpIds": json.loads(b.mcp_ids_json or "[]"),
+        "serverIds": json.loads(b.server_ids_json or "[]"),
+        "vaultIds": json.loads(b.vault_ids_json or "[]"),
+        "messages": [
+            {
+                "id": m.id,
+                "senderRole": m.sender_role,
+                "senderName": m.sender_name,
+                "senderBadge": m.sender_badge,
+                "senderColor": m.sender_color,
+                "timestamp": m.created_at.strftime("%H:%M") if m.created_at else "",
+                "content": m.content,
+                "toolCalls": json.loads(m.tool_calls_json) if m.tool_calls_json else None,
+                "approval": json.loads(m.approval_json) if m.approval_json else None,
+                "blocks": json.loads(m.blocks_json) if m.blocks_json else None,
+                "completedPlan": json.loads(m.completed_plan_json) if m.completed_plan_json else None,
+                "isVoice": m.is_voice,
+            }
+            for m in messages
+        ],
+        "plan": [],
+        "subagents": [],
+        "memoryFiles": list_bot_files(b.id),
+        "browser": {
+            "active": False,
+            "control": "agent",
+            "engine": b.browser_engine,
+            "url": "about:blank",
+            "title": "Браузер не запущен",
+            "resolution": "1920×1080",
+            "lastUpdated": "—",
+            "mockPageType": "idle",
+        },
+        "consoleSessions": [],
+    }
+
+
+@router.get("/health")
+async def health() -> dict[str, str]:
+    return {"status": "ok"}
+
+
+@router.get("/bootstrap")
+async def bootstrap(db: AsyncSession = Depends(get_db)) -> dict:
+    """Return full initial workspace state for the frontend."""
+    profile = await db.get(UserProfileRow, 1)
+    providers = (await db.execute(select(ProviderRow))).scalars().all()
+    provider_map = {p.id: p.name for p in providers}
+
+    bots = (await db.execute(select(BotRow).order_by(BotRow.pinned.desc(), BotRow.created_at.asc()))).scalars().all()
+    all_messages = (
+        await db.execute(select(MessageRow).order_by(MessageRow.created_at.asc()))
+    ).scalars().all()
+    msgs_by_bot: dict[str, list[MessageRow]] = {}
+    for m in all_messages:
+        msgs_by_bot.setdefault(m.bot_id, []).append(m)
+
+    servers = (await db.execute(select(ServerHostRow))).scalars().all()
+    mcps = (await db.execute(select(McpServerRow))).scalars().all()
+    vault_rows = (await db.execute(select(VaultSecretRow))).scalars().all()
+    triggers = (await db.execute(select(TriggerRuleRow))).scalars().all()
+    apps = (await db.execute(select(PublishedAppRow))).scalars().all()
+
+    bot_name_map = {b.id: b.name for b in bots}
+
+    return {
+        "userProfile": {
+            "name": profile.name if profile else "Nyaa",
+            "avatarUrl": profile.avatar_url if profile else None,
+            "about": profile.about if profile else "",
+            "allowAgentsToEditAbout": profile.allow_agents_to_edit_about if profile else True,
+            "globalRules": profile.global_rules if profile else "",
+        },
+        "systemSettings": {
+            "guardModel": profile.guard_model if profile else "deepseek-chat",
+            "reviewerModel": profile.reviewer_model if profile else "deepseek-chat",
+            "summarizerModel": profile.summarizer_model if profile else "deepseek-chat",
+            "formulaCopyMode": profile.formula_copy_mode if profile else "dual",
+        },
+        "providers": [
+            {
+                "id": p.id,
+                "name": p.name,
+                "baseUrl": p.base_url,
+                "apiKeyMasked": p.api_key_masked,
+                "models": json.loads(p.models_json or "[]"),
+                "active": p.active,
+                "latencyMs": p.latency_ms,
+            }
+            for p in providers
+        ],
+        "bots": [
+            serialize_bot(b, msgs_by_bot.get(b.id, []), provider_map.get(b.provider_id, "OpenAI-compatible"))
+            for b in bots
+        ],
+        "servers": [
+            {
+                "id": s.id,
+                "name": s.name,
+                "host": s.host,
+                "port": s.port,
+                "user": s.username,
+                "isLocal": s.is_local,
+                "connectionType": s.connection_type,
+                "shell": s.shell,
+                "telemetryConfigured": s.telemetry_configured,
+                "specs": s.specs,
+                "status": s.status,
+                "cpu": s.cpu,
+                "ram": s.ram,
+                "disk": s.disk,
+                "tags": json.loads(s.tags_json or "[]"),
+            }
+            for s in servers
+        ],
+        "mcps": [
+            {
+                "id": m.id,
+                "name": m.name,
+                "description": m.description,
+                "category": m.category,
+                "transport": m.transport,
+                "authType": m.auth_type,
+                "endpoint": m.endpoint,
+                "enabled": m.enabled,
+                "toolsCount": m.tools_count,
+                "status": m.status,
+            }
+            for m in mcps
+        ],
+        "vault": [
+            {
+                "id": v.id,
+                "ref": v.ref,
+                "kind": v.kind,
+                "domains": json.loads(v.domains_json or "[]"),
+                "fields": json.loads(v.fields_json or "[]"),
+                "updatedAt": v.updated_at.strftime("%d.%m %H:%M") if v.updated_at else "",
+            }
+            for v in vault_rows
+        ],
+        "triggers": [
+            {
+                "id": t.id,
+                "name": t.name,
+                "type": t.type,
+                "schedule": t.schedule,
+                "botId": t.bot_id,
+                "botName": bot_name_map.get(t.bot_id, t.bot_id),
+                "prompt": t.prompt,
+                "enabled": t.enabled,
+                "lastRun": t.last_run,
+                "lastStatus": t.last_status,
+            }
+            for t in triggers
+        ],
+        "apps": [
+            {
+                "id": a.id,
+                "name": a.name,
+                "domain": a.domain,
+                "port": a.port,
+                "serverName": a.server_name,
+                "type": a.app_type,
+                "ssl": a.ssl,
+                "status": a.status,
+                "createdBy": a.created_by,
+                "updatedAt": a.updated_at,
+            }
+            for a in apps
+        ],
+    }
+
+
+@router.put("/profile")
+async def update_profile(body: UserProfileIn, db: AsyncSession = Depends(get_db)) -> dict:
+    profile = await db.get(UserProfileRow, 1)
+    if not profile:
+        profile = UserProfileRow(id=1)
+        db.add(profile)
+    profile.name = body.name
+    profile.avatar_url = body.avatarUrl
+    profile.about = body.about
+    profile.allow_agents_to_edit_about = body.allowAgentsToEditAbout
+    profile.global_rules = body.globalRules
+    await db.commit()
+    return {"ok": True}
+
+
+@router.patch("/settings/system")
+async def patch_system_settings(
+    body: SystemSettingsPatch,
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    profile = await db.get(UserProfileRow, 1)
+    if not profile:
+        raise HTTPException(404, "Profile not initialized")
+    if body.guardModel is not None:
+        profile.guard_model = body.guardModel
+    if body.reviewerModel is not None:
+        profile.reviewer_model = body.reviewerModel
+    if body.summarizerModel is not None:
+        profile.summarizer_model = body.summarizerModel
+    if body.formulaCopyMode is not None:
+        profile.formula_copy_mode = body.formulaCopyMode
+    await db.commit()
+    return {"ok": True}
+
+
+@router.post("/providers")
+async def add_provider(body: ProviderCreateIn, db: AsyncSession = Depends(get_db)) -> dict:
+    pid = f"prov-{int(time.time() * 1000)}"
+    models = [{"id": m, "enabled": True} for m in body.models] or [
+        {"id": f"{body.name.lower().replace(' ', '-')}-default", "enabled": True}
+    ]
+    row = ProviderRow(
+        id=pid,
+        name=body.name.strip(),
+        base_url=body.baseUrl.strip().rstrip("/"),
+        api_key_enc=vault_crypto.encrypt_text(body.apiKey) if body.apiKey else "",
+        api_key_masked=mask_key(body.apiKey),
+        models_json=json.dumps(models),
+        active=True,
+        latency_ms=250,
+    )
+    db.add(row)
+    await db.commit()
+    return {
+        "id": row.id,
+        "name": row.name,
+        "baseUrl": row.base_url,
+        "apiKeyMasked": row.api_key_masked,
+        "models": models,
+        "active": row.active,
+        "latencyMs": row.latency_ms,
+    }
+
+
+@router.post("/providers/{provider_id}/models")
+async def add_provider_model(
+    provider_id: str,
+    body: ProviderModelIn,
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    row = await db.get(ProviderRow, provider_id)
+    if not row:
+        raise HTTPException(404, "Provider not found")
+    models = json.loads(row.models_json or "[]")
+    if not any(m["id"] == body.modelId for m in models):
+        models.append({"id": body.modelId, "enabled": True})
+        row.models_json = json.dumps(models)
+        await db.commit()
+    return {"models": models}
+
+
+@router.patch("/providers/{provider_id}/models/{model_id:path}/toggle")
+async def toggle_provider_model(
+    provider_id: str,
+    model_id: str,
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    row = await db.get(ProviderRow, provider_id)
+    if not row:
+        raise HTTPException(404, "Provider not found")
+    models = json.loads(row.models_json or "[]")
+    for m in models:
+        if m["id"] == model_id:
+            m["enabled"] = not m["enabled"]
+    row.models_json = json.dumps(models)
+    await db.commit()
+    return {"models": models}
+
+
+@router.delete("/providers/{provider_id}/models/{model_id:path}")
+async def remove_provider_model(
+    provider_id: str,
+    model_id: str,
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    row = await db.get(ProviderRow, provider_id)
+    if not row:
+        raise HTTPException(404, "Provider not found")
+    models = [m for m in json.loads(row.models_json or "[]") if m["id"] != model_id]
+    row.models_json = json.dumps(models)
+    await db.commit()
+    return {"models": models}
+
+
+@router.post("/vault")
+async def add_vault_secret(body: VaultSecretCreateIn, db: AsyncSession = Depends(get_db)) -> dict:
+    vid = f"sec-{int(time.time() * 1000)}"
+    row = VaultSecretRow(
+        id=vid,
+        ref=body.ref.strip(),
+        kind=body.kind,
+        domains_json=json.dumps(body.domains or ["any"]),
+        fields_json=json.dumps(body.fields or list(body.payload.keys())),
+        payload_enc=vault_crypto.encrypt_dict(body.payload),
+    )
+    db.add(row)
+    await db.commit()
+    return {
+        "id": row.id,
+        "ref": row.ref,
+        "kind": row.kind,
+        "domains": json.loads(row.domains_json),
+        "fields": json.loads(row.fields_json),
+        "updatedAt": datetime.now().strftime("%d.%m %H:%M"),
+    }
+
+
+@router.delete("/vault/{secret_id}")
+async def remove_vault_secret(secret_id: str, db: AsyncSession = Depends(get_db)) -> dict:
+    row = await db.get(VaultSecretRow, secret_id)
+    if row:
+        await db.delete(row)
+        await db.commit()
+    return {"ok": True}
+
+
+@router.post("/triggers")
+async def create_trigger(body: TriggerCreateIn, db: AsyncSession = Depends(get_db)) -> dict:
+    tid = f"trg-{int(time.time() * 1000)}"
+    bot = await db.get(BotRow, body.botId)
+    row = TriggerRuleRow(
+        id=tid,
+        name=body.name.strip(),
+        type=body.type,
+        schedule=body.schedule.strip(),
+        script_path=body.scriptPath,
+        interval_seconds=body.intervalSeconds,
+        bot_id=body.botId,
+        prompt=body.prompt.strip(),
+        enabled=body.enabled,
+        last_run="Ещё не запускался",
+        last_status="ok",
+    )
+    db.add(row)
+    await db.commit()
+    return {
+        "id": row.id,
+        "name": row.name,
+        "type": row.type,
+        "schedule": row.schedule,
+        "botId": row.bot_id,
+        "botName": bot.name if bot else row.bot_id,
+        "prompt": row.prompt,
+        "enabled": row.enabled,
+        "lastRun": row.last_run,
+        "lastStatus": row.last_status,
+    }
+
+
+@router.patch("/triggers/{trigger_id}/toggle")
+async def toggle_trigger(trigger_id: str, db: AsyncSession = Depends(get_db)) -> dict:
+    row = await db.get(TriggerRuleRow, trigger_id)
+    if not row:
+        raise HTTPException(404, "Trigger not found")
+    row.enabled = not row.enabled
+    await db.commit()
+    return {"enabled": row.enabled}
+
+
+@router.delete("/triggers/{trigger_id}")
+async def delete_trigger(trigger_id: str, db: AsyncSession = Depends(get_db)) -> dict:
+    row = await db.get(TriggerRuleRow, trigger_id)
+    if row:
+        await db.delete(row)
+        await db.commit()
+    return {"ok": True}
+
+
+@router.delete("/apps/{app_id}")
+async def delete_app(app_id: str, db: AsyncSession = Depends(get_db)) -> dict:
+    row = await db.get(PublishedAppRow, app_id)
+    if row:
+        await db.delete(row)
+        await db.commit()
+    return {"ok": True}

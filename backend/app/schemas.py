@@ -1,0 +1,112 @@
+"""Pydantic v2 API schemas."""
+
+from typing import Any, Literal
+from pydantic import BaseModel, Field
+
+
+class UserProfileIn(BaseModel):
+    name: str
+    avatarUrl: str | None = None
+    about: str = ""
+    allowAgentsToEditAbout: bool = True
+    globalRules: str = ""
+
+
+class SystemSettingsPatch(BaseModel):
+    guardModel: str | None = None
+    reviewerModel: str | None = None
+    summarizerModel: str | None = None
+    formulaCopyMode: str | None = None
+
+
+class ProviderCreateIn(BaseModel):
+    name: str
+    baseUrl: str
+    apiKey: str = ""
+    models: list[str] = Field(default_factory=list)
+
+
+class ProviderModelIn(BaseModel):
+    modelId: str
+
+
+class VaultSecretCreateIn(BaseModel):
+    ref: str
+    kind: Literal["login", "api_key", "ssh_key"] = "api_key"
+    domains: list[str] = Field(default_factory=list)
+    fields: list[str] = Field(default_factory=list)
+    payload: dict[str, str] = Field(default_factory=dict)
+
+
+class BotCreateIn(BaseModel):
+    name: str
+    kind: Literal["single", "group"] = "single"
+    role: str = "Personal AI Agent"
+    model: str = "deepseek-chat"
+    avatarShape: str = "ghost"
+    avatarColor: str = "#60A5FA"
+
+
+class BotPatchIn(BaseModel):
+    name: str | None = None
+    role: str | None = None
+    model: str | None = None
+    pinned: bool | None = None
+    isOrchestrator: bool | None = None
+    avatarShape: str | None = None
+    avatarColor: str | None = None
+    workspaceDir: str | None = None
+    memoryLimitKb: int | None = None
+    goal: dict[str, Any] | None = None
+    browserEngine: str | None = None
+
+
+class MemoryFileSaveIn(BaseModel):
+    content: str
+
+
+class ChatSendIn(BaseModel):
+    content: str
+    isVoice: bool = False
+    model: str | None = None
+    reasoningEffort: str | None = None
+
+
+class ApprovalDecisionIn(BaseModel):
+    decision: Literal["approved", "rejected"]
+    editedCommand: str | None = None
+
+
+class ServerPrepareSshIn(BaseModel):
+    name: str
+    host: str
+    port: int = 22
+    user: str = "root"
+
+
+class ServerReverseCreateIn(BaseModel):
+    name: str
+    os: Literal["win", "unix"] = "win"
+
+
+class McpCreateIn(BaseModel):
+    name: str
+    description: str = ""
+    category: str = "Продуктивность"
+    transport: Literal["http", "sse", "stdio"] = "http"
+    authType: Literal["none", "headers", "oauth", "env"] = "none"
+    endpoint: str
+    headers: dict[str, str] | None = None
+    env: dict[str, str] | None = None
+    enabled: bool = True
+
+
+class TriggerCreateIn(BaseModel):
+    name: str
+    type: Literal["cron", "webhook", "event"] = "cron"
+    schedule: str
+    scriptPath: str | None = None
+    intervalSeconds: int = 300
+    botId: str
+    prompt: str
+    enabled: bool = True
