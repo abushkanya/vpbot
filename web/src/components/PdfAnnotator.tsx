@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import 'pdfjs-dist/web/pdf_viewer.css';
@@ -7,7 +8,6 @@ import {
   ChevronRight,
   MessageSquarePlus,
   Trash2,
-  Upload,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -26,8 +26,9 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
   onAddAnnotation,
   onRemoveAnnotation,
 }) => {
-  const [pdfUrl, setPdfUrl] = useState<string>('/attention.pdf');
-  const [docTitle, setDocTitle] = useState<string>('attention.pdf');
+  const pdfUrl = '/attention.pdf';
+  const docTitle = 'attention.pdf';
+
   const [pdfDoc, setPdfDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null);
   const [pageNum, setPageNum] = useState(1);
   const [numPages, setNumPages] = useState(0);
@@ -39,6 +40,8 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
   const [pendingSelection, setPendingSelection] = useState<{
     quote: string;
     location: string;
+    x: number;
+    y: number;
   } | null>(null);
   const [showCommentBox, setShowCommentBox] = useState(false);
   const [commentInput, setCommentInput] = useState('');
@@ -46,7 +49,7 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const textLayerRef = useRef<HTMLDivElement>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
 
   // Watch panel resize so PDF crisply refits to new width
   useEffect(() => {
@@ -66,6 +69,50 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
       ro.disconnect();
     };
   }, []);
+
+  // Ctrl + Wheel zoom directly inside the PDF viewport
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        const delta = e.deltaY < 0 ? 0.12 : -0.12;
+        setScale((prev) =>
+          Math.max(0.5, Math.min(3.0, Number((prev + delta).toFixed(2))))
+        );
+      }
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
+
+  // Close floating selection popover on Escape or outside click
+  useEffect(() => {
+    if (!pendingSelection) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPendingSelection(null);
+        setShowCommentBox(false);
+      }
+    };
+    const onMouseDown = (e: MouseEvent) => {
+      if (
+        popoverRef.current &&
+        !popoverRef.current.contains(e.target as Node) &&
+        !textLayerRef.current?.contains(e.target as Node)
+      ) {
+        setPendingSelection(null);
+        setShowCommentBox(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    document.addEventListener('mousedown', onMouseDown);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      document.removeEventListener('mousedown', onMouseDown);
+    };
+  }, [pendingSelection]);
 
   // Load PDF document
   useEffect(() => {
@@ -158,10 +205,22 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
   const handleMouseUp = () => {
     const sel = window.getSelection();
     const text = sel?.toString().replace(/\s+/g, ' ').trim() ?? '';
-    if (text.length >= 3 && textLayerRef.current?.contains(sel?.anchorNode ?? null)) {
+    if (
+      text.length >= 2 &&
+      sel &&
+      sel.rangeCount > 0 &&
+      textLayerRef.current?.contains(sel.anchorNode)
+    ) {
+      const rect = sel.getRangeAt(0).getBoundingClientRect();
+      const clampedX = Math.max(160, Math.min(window.innerWidth - 180, rect.left + rect.width / 2));
+      const preferAbove = rect.top > 110;
+      const y = preferAbove ? rect.top - 10 : rect.bottom + 10;
+
       setPendingSelection({
         quote: text.slice(0, 260),
         location: `Стр. ${pageNum}`,
+        x: clampedX,
+        y,
       });
       setShowCommentBox(false);
     }
@@ -182,44 +241,22 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
     window.getSelection()?.removeAllRanges();
   };
 
-  const handleUploadPdf = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const blobUrl = URL.createObjectURL(file);
-    setDocTitle(file.name);
-    setPdfUrl(blobUrl);
-  };
-
   return (
     <div className="flex-1 min-h-0 flex flex-col">
       {/* Toolbar */}
       <div className="px-3 py-2 border-b border-zinc-200/70 bg-white flex items-center justify-between gap-2 text-xs shrink-0">
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="font-mono text-[11.5px] font-medium text-zinc-800 truncate">
-            {docTitle}
-          </span>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".pdf,application/pdf"
-            onChange={handleUploadPdf}
-            className="hidden"
-          />
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            title="Открыть свой PDF с диска"
-            className="p-1 rounded-md hover:bg-zinc-100 text-zinc-400 hover:text-zinc-800 cursor-pointer shrink-0"
-          >
-            <Upload className="w-3.5 h-3.5" />
-          </button>
-        </div>
+        <span className="font-mono text-[11.5px] font-medium text-zinc-800 truncate">
+          {docTitle}
+        </span>
 
         <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
             disabled={pageNum <= 1}
-            onClick={() => setPageNum((p) => Math.max(1, p - 1))}
+            onClick={() => {
+              setPendingSelection(null);
+              setPageNum((p) => Math.max(1, p - 1));
+            }}
             className="p-1 rounded-md hover:bg-zinc-100 disabled:opacity-30 text-zinc-600 cursor-pointer"
           >
             <ChevronLeft className="w-3.5 h-3.5" />
@@ -230,7 +267,10 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
           <button
             type="button"
             disabled={pageNum >= numPages}
-            onClick={() => setPageNum((p) => Math.min(numPages, p + 1))}
+            onClick={() => {
+              setPendingSelection(null);
+              setPageNum((p) => Math.min(numPages, p + 1));
+            }}
             className="p-1 rounded-md hover:bg-zinc-100 disabled:opacity-30 text-zinc-600 cursor-pointer"
           >
             <ChevronRight className="w-3.5 h-3.5" />
@@ -240,16 +280,24 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
 
           <button
             type="button"
-            onClick={() => setScale((s) => Math.max(0.6, Number((s - 0.15).toFixed(2))))}
-            title="Уменьшить"
+            onClick={() => setScale((s) => Math.max(0.5, Number((s - 0.15).toFixed(2))))}
+            title="Уменьшить (Ctrl + колесо)"
             className="p-1 rounded-md hover:bg-zinc-100 text-zinc-600 cursor-pointer"
           >
             <ZoomOut className="w-3.5 h-3.5" />
           </button>
           <button
             type="button"
-            onClick={() => setScale((s) => Math.min(2.2, Number((s + 0.15).toFixed(2))))}
-            title="Увеличить"
+            onClick={() => setScale(1.0)}
+            title="Сбросить масштаб"
+            className="font-mono text-[10.5px] text-zinc-500 hover:text-zinc-900 tabular-nums px-1 cursor-pointer"
+          >
+            {Math.round(scale * 100)}%
+          </button>
+          <button
+            type="button"
+            onClick={() => setScale((s) => Math.min(3.0, Number((s + 0.15).toFixed(2))))}
+            title="Увеличить (Ctrl + колесо)"
             className="p-1 rounded-md hover:bg-zinc-100 text-zinc-600 cursor-pointer"
           >
             <ZoomIn className="w-3.5 h-3.5" />
@@ -261,6 +309,11 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
       <div
         ref={containerRef}
         onMouseUp={handleMouseUp}
+        onScroll={() => {
+          if (pendingSelection && !showCommentBox) {
+            setPendingSelection(null);
+          }
+        }}
         className="flex-1 overflow-auto p-4 bg-zinc-100/70 flex flex-col items-center gap-3"
       >
         {loading && (
@@ -281,38 +334,39 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
             className="textLayer absolute inset-0 overflow-hidden select-text"
           />
         </div>
+      </div>
 
-        {/* Floating Selection Annotation Box */}
-        {pendingSelection && (
-          <div className="w-full max-w-md rounded-xl border border-zinc-300 bg-white p-3 shadow-lg space-y-2.5 text-xs sticky bottom-2 z-20">
-            <div className="text-[11px] text-zinc-500 border-l-2 border-zinc-900 pl-2.5 line-clamp-2 italic">
-              {pendingSelection.location}: «{pendingSelection.quote}»
-            </div>
-
+      {/* Floating Selection Popover anchored right at highlighted text */}
+      {pendingSelection &&
+        createPortal(
+          <div
+            ref={popoverRef}
+            className="fixed z-50 -translate-x-1/2 -translate-y-full"
+            style={{ left: pendingSelection.x, top: pendingSelection.y }}
+          >
             {!showCommentBox ? (
-              <div className="flex items-center gap-2">
+              <div className="rounded-xl bg-zinc-900 text-white shadow-xl p-1 flex items-center gap-1 text-xs">
                 <button
                   type="button"
                   onClick={() => setShowCommentBox(true)}
-                  className="px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white font-medium flex items-center gap-1.5 cursor-pointer"
+                  className="px-2.5 py-1 rounded-lg hover:bg-zinc-800 font-medium flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                 >
                   <MessageSquarePlus className="w-3.5 h-3.5" /> Комментировать
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setPendingSelection(null)}
-                  className="px-2 py-1.5 text-zinc-400 hover:text-zinc-700 cursor-pointer"
-                >
-                  Отмена
-                </button>
               </div>
             ) : (
-              <form onSubmit={handleSubmitAnnotation} className="space-y-2">
+              <form
+                onSubmit={handleSubmitAnnotation}
+                className="w-72 rounded-xl bg-white border border-zinc-200 shadow-2xl p-2.5 space-y-2 text-xs"
+              >
+                <div className="text-[10.5px] text-zinc-400 border-l-2 border-zinc-900 pl-2 line-clamp-2 italic">
+                  {pendingSelection.location}: «{pendingSelection.quote}»
+                </div>
                 <input
                   autoFocus
                   value={commentInput}
                   onChange={(e) => setCommentInput(e.target.value)}
-                  placeholder="Комментарий к выделенному…"
+                  placeholder="Что поправить… (Enter)"
                   className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-200 focus:outline-none focus:border-zinc-400"
                 />
                 <div className="flex justify-end gap-1.5">
@@ -322,22 +376,22 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
                       setPendingSelection(null);
                       setShowCommentBox(false);
                     }}
-                    className="px-2.5 py-1 text-zinc-500 hover:bg-zinc-100 rounded-lg cursor-pointer"
+                    className="px-2 py-1 text-zinc-500 hover:bg-zinc-100 rounded-md cursor-pointer"
                   >
                     Отмена
                   </button>
                   <button
                     type="submit"
-                    className="px-3 py-1 rounded-lg bg-zinc-900 text-white font-medium cursor-pointer"
+                    className="px-2.5 py-1 rounded-md bg-zinc-900 text-white font-medium cursor-pointer"
                   >
                     Добавить
                   </button>
                 </div>
               </form>
             )}
-          </div>
+          </div>,
+          document.body
         )}
-      </div>
 
       {/* Accumulated Comments Tray */}
       {annotations.length > 0 && (
