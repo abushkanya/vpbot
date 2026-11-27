@@ -369,9 +369,10 @@ async def _build_tools(
         endpoint: str,
         transport: str = "http",
         description: str = "",
+        auth_type: str = "none",
         attach_to_me: bool = True,
     ) -> str:
-        """Add or update an MCP server ('http' or 'stdio'), probe its tools, and optionally attach it to this bot."""
+        """Add or update an MCP server ('http' | 'sse' | 'stdio', auth_type: 'none' | 'oauth' | 'headers' | 'env'), probe its tools, and optionally attach it to this bot."""
         t0 = time.perf_counter()
         async with async_session_factory() as tool_db:
             existing = (
@@ -383,6 +384,8 @@ async def _build_tools(
                 row.transport = transport
                 if description:
                     row.description = description
+                if auth_type and auth_type != "none":
+                    row.auth_type = auth_type
             else:
                 row = McpServerRow(
                     id=f"mcp-{int(time.time() * 1000)}",
@@ -390,7 +393,7 @@ async def _build_tools(
                     description=description or f"Configured by {bot.name}",
                     category="Продуктивность",
                     transport=transport,
-                    auth_type="none",
+                    auth_type=auth_type or "none",
                     endpoint=endpoint.strip(),
                     enabled=True,
                 )
@@ -399,6 +402,8 @@ async def _build_tools(
             info = await inspect_mcp_server(row)
             row.status = info["status"]
             row.tools_count = info["toolsCount"]
+            if info["status"] == "needs_auth" and row.transport in ("http", "sse"):
+                row.auth_type = "oauth"
             if attach_to_me:
                 fresh_bot = await tool_db.get(BotRow, bot.id)
                 if fresh_bot:

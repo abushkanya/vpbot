@@ -99,13 +99,31 @@ async def inspect_mcp_server(row: McpServerRow) -> dict[str, Any]:
                 "error": None,
             }
     except Exception as exc:
-        msg = str(exc)
-        needs_auth = "401" in msg or "403" in msg or "unauthorized" in msg.lower()
+        def _flatten(e: BaseException) -> str:
+            parts = [f"{type(e).__name__}: {e}"]
+            subs = getattr(e, "exceptions", None)
+            if subs:
+                for sub in subs:
+                    parts.append(_flatten(sub))
+            cause = getattr(e, "__cause__", None) or getattr(e, "__context__", None)
+            if cause and cause is not e:
+                parts.append(_flatten(cause))
+            return " | ".join(parts)
+
+        msg = _flatten(exc)
+        low = msg.lower()
+        needs_auth = (
+            "401" in msg
+            or "403" in msg
+            or "unauthorized" in low
+            or "invalid_token" in low
+            or "oauth" in low
+        )
         return {
             "status": "needs_auth" if needs_auth else "disconnected",
             "toolsCount": 0,
             "tools": [],
-            "error": msg,
+            "error": msg[:600],
         }
 
 
