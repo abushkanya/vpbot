@@ -227,6 +227,12 @@ export interface MemoryFile {
   content: string;
 }
 
+export interface BrowserTabItem {
+  id: string;
+  title: string;
+  url: string;
+}
+
 export interface BrowserSession {
   active: boolean;
   control?: 'agent' | 'user';
@@ -237,6 +243,7 @@ export interface BrowserSession {
   lastUpdated: string;
   screenshotUrl?: string;
   mockPageType: 'aviasales' | 'hh' | 'runpod' | 'idle';
+  tabs?: BrowserTabItem[];
 }
 
 export interface TerminalLine {
