@@ -481,13 +481,7 @@ export const INITIAL_BOTS: BotEntity[] = [
         'https://images.unsplash.com/photo-1436491865332-7a61a109cc05?auto=format&fit=crop&w=1280&q=80',
       mockPageType: 'aviasales',
     },
-    terminal: [
-      { id: 't1', host: 'vpbot-host', text: '$ ls -la /etc/nginx/sites-available/', type: 'cmd' },
-      { id: 't2', host: 'vpbot-host', text: 'default  vpbot.conf  files.vpbot.dev', type: 'out' },
-      { id: 't3', host: 'vpbot-host', text: '$ head -n 5 /etc/nginx/sites-available/files.vpbot.dev', type: 'cmd' },
-      { id: 't4', host: 'vpbot-host', text: 'server { listen 80; server_name files.vpbot.dev; root /var/www/files; autoindex on; }', type: 'ok' },
-      { id: 't5', host: 'vpbot-host', text: '[HITL] Ожидание подтверждения для reload nginx...', type: 'out' },
-    ],
+    consoleSessions: [],
   },
   {
     id: 'bot-devops',
@@ -567,11 +561,23 @@ export const INITIAL_BOTS: BotEntity[] = [
       lastUpdated: '—',
       mockPageType: 'idle',
     },
-    terminal: [
-      { id: 'dt1', host: 'files-box-2', text: '$ du -sh /var/backups/* | sort -hr | head -n 3', type: 'cmd' },
-      { id: 'dt2', host: 'files-box-2', text: '142G    /var/backups/old', type: 'err' },
-      { id: 'dt3', host: 'files-box-2', text: '38G     /var/backups/weekly', type: 'out' },
-      { id: 'dt4', host: 'files-box-2', text: '12G     /var/backups/db', type: 'out' },
+    consoleSessions: [
+      {
+        id: 'cs-devops-1',
+        title: 'backup-sync',
+        host: 'files-box-2',
+        user: 'root',
+        status: 'live',
+        control: 'agent',
+        startedAt: '09:04',
+        lines: [
+          { id: 'dt0', text: '[connect] PTY session opened on root@files-box-2', type: 'sys' },
+          { id: 'dt1', text: '$ rclone copy /var/backups/old gdrive:Backups/files-box-2 --progress --transfers 4', type: 'cmd' },
+          { id: 'dt2', text: 'Transferred:   48.210 GiB / 142.000 GiB, 34%, 62.4 MiB/s, ETA 25m12s', type: 'out' },
+          { id: 'dt3', text: 'Checks:        118 / 118, 100%', type: 'out' },
+          { id: 'dt4', text: 'Transferred:   19 / 47, 40%  (db_dump_2026-08.tar.zst)', type: 'ok' },
+        ],
+      },
     ],
   },
   {
@@ -666,7 +672,7 @@ export const INITIAL_BOTS: BotEntity[] = [
       lastUpdated: 'Вчера, 19:21',
       mockPageType: 'hh',
     },
-    terminal: [],
+    consoleSessions: [],
   },
   {
     id: 'bot-widgets',
@@ -856,7 +862,7 @@ export const INITIAL_BOTS: BotEntity[] = [
       lastUpdated: '00:42',
       mockPageType: 'aviasales',
     },
-    terminal: [],
+    consoleSessions: [],
   },
   {
     id: 'grp-lab',
@@ -996,11 +1002,23 @@ export const INITIAL_BOTS: BotEntity[] = [
       lastUpdated: '22:21:14',
       mockPageType: 'runpod',
     },
-    terminal: [
-      { id: 'gt1', host: 'vpbot-host', text: '$ wc -l workspace/rd-lab/dataset_guard.jsonl', type: 'cmd' },
-      { id: 'gt2', host: 'vpbot-host', text: '3200 workspace/rd-lab/dataset_guard.jsonl', type: 'ok' },
-      { id: 'gt3', host: 'vpbot-host', text: '$ python3 -m py_compile workspace/rd-lab/train_guard_3b.py', type: 'cmd' },
-      { id: 'gt4', host: 'vpbot-host', text: 'Syntax OK. Ready to push to RunPod.', type: 'ok' },
+    consoleSessions: [
+      {
+        id: 'cs-lab-1',
+        title: 'train-guard-3b',
+        host: 'runpod-a100-ephemeral',
+        user: 'root',
+        status: 'live',
+        control: 'agent',
+        startedAt: '22:24',
+        lines: [
+          { id: 'gt0', text: '[connect] PTY session opened on root@runpod-a100-ephemeral', type: 'sys' },
+          { id: 'gt1', text: '$ python3 train_guard_3b.py --r 16 --epochs 3 --bf16', type: 'cmd' },
+          { id: 'gt2', text: 'Unsloth: Fast Qwen2 patching · VRAM 14.2 / 24.0 GB (RTX 4090)', type: 'out' },
+          { id: 'gt3', text: 'step 120/600 | loss 0.4182 | lr 1.84e-4 | 3.12 it/s | ETA 02:34', type: 'out' },
+          { id: 'gt4', text: 'step 160/600 | loss 0.3419 | lr 1.69e-4 | 3.15 it/s | ETA 02:19', type: 'ok' },
+        ],
+      },
     ],
   },
 ];

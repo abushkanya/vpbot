@@ -161,21 +161,6 @@ export function App() {
                 ],
               },
             ],
-            terminal: [
-              ...b.terminal,
-              {
-                id: `term-${Date.now()}`,
-                host: 'vpbot-host',
-                text: `$ # ${text.slice(0, 60)}`,
-                type: 'cmd',
-              },
-              {
-                id: `term-ok-${Date.now()}`,
-                host: 'vpbot-host',
-                text: 'OK',
-                type: 'ok',
-              },
-            ],
           };
         })
       );
@@ -235,21 +220,6 @@ export function App() {
             },
           ],
           plan: [],
-          terminal: [
-            ...b.terminal,
-            {
-              id: `t-exec-${Date.now()}`,
-              host: 'vpbot-host',
-              text: `$ ${editedCommand ?? 'approved command'}`,
-              type: 'cmd',
-            },
-            {
-              id: `t-res-${Date.now()}`,
-              host: 'vpbot-host',
-              text: 'exit 0',
-              type: 'ok',
-            },
-          ],
         };
       })
     );
@@ -513,29 +483,137 @@ export function App() {
     window.addEventListener('mouseup', onUp);
   };
 
-  const handleRunConsoleCommand = (botId: string, host: string, cmd: string) => {
-    const out =
-      cmd === 'clear'
-        ? null
-        : cmd.includes('df')
-        ? 'Filesystem      Size  Used Avail Use% Mounted on\n/dev/vda1       200G   56G  144G  28% /'
-        : cmd.includes('uptime')
-        ? '01:28:14 up 18 days,  4:12,  1 user,  load average: 0.24, 0.31, 0.28'
-        : cmd.includes('nginx -t')
-        ? 'nginx: configuration file /etc/nginx/nginx.conf test is successful'
-        : `executed "${cmd}" on ${host} (exit 0)`;
+  const handleOpenConsoleSession = (botId: string, serverId: string) => {
+    const srv = servers.find((s) => s.id === serverId) ?? servers[0];
+    if (!srv) return;
+    const newId = `cs-${Date.now()}`;
+    setBots((prev) =>
+      prev.map((b) =>
+        b.id === botId
+          ? {
+              ...b,
+              consoleSessions: [
+                ...b.consoleSessions,
+                {
+                  id: newId,
+                  title: srv.name.split(' ')[0],
+                  host: srv.name.split(' ')[0],
+                  user: srv.user,
+                  status: 'live',
+                  control: 'user',
+                  startedAt: nowTime(),
+                  lines: [
+                    {
+                      id: `l-${Date.now()}`,
+                      text: `[connect] PTY session opened on ${srv.user}@${srv.host}`,
+                      type: 'sys',
+                    },
+                  ],
+                },
+              ],
+            }
+          : b
+      )
+    );
+    return newId;
+  };
 
+  const handleCloseConsoleSession = (botId: string, sessionId: string) => {
+    setBots((prev) =>
+      prev.map((b) =>
+        b.id === botId
+          ? {
+              ...b,
+              consoleSessions: b.consoleSessions.filter((s) => s.id !== sessionId),
+            }
+          : b
+      )
+    );
+  };
+
+  const handleToggleConsoleControl = (
+    botId: string,
+    sessionId: string,
+    control: 'agent' | 'user'
+  ) => {
+    setBots((prev) =>
+      prev.map((b) =>
+        b.id === botId
+          ? {
+              ...b,
+              consoleSessions: b.consoleSessions.map((s) =>
+                s.id === sessionId
+                  ? {
+                      ...s,
+                      control,
+                      lines: [
+                        ...s.lines,
+                        {
+                          id: `ctl-${Date.now()}`,
+                          text:
+                            control === 'user'
+                              ? '[vpbot] управление перехвачено пользователем (агент на паузе)'
+                              : '[vpbot] управление возвращено агенту',
+                          type: 'sys',
+                        },
+                      ],
+                    }
+                  : s
+              ),
+            }
+          : b
+      )
+    );
+  };
+
+  const handleSendConsoleInput = (botId: string, sessionId: string, input: string) => {
     setBots((prev) =>
       prev.map((b) => {
         if (b.id !== botId) return b;
-        if (out === null) return { ...b, terminal: [] };
         return {
           ...b,
-          terminal: [
-            ...b.terminal,
-            { id: `c-${Date.now()}`, host, text: `$ ${cmd}`, type: 'cmd' },
-            { id: `o-${Date.now() + 1}`, host, text: out, type: 'ok' },
-          ],
+          consoleSessions: b.consoleSessions.map((s) => {
+            if (s.id !== sessionId) return s;
+            if (input === 'clear') {
+              return { ...s, lines: [] };
+            }
+            if (input === '^C') {
+              return {
+                ...s,
+                lines: [
+                  ...s.lines,
+                  { id: `sig-${Date.now()}`, text: '^C (SIGINT sent)', type: 'err' },
+                ],
+              };
+            }
+            if (input === 'exit') {
+              return {
+                ...s,
+                status: 'exited',
+                lines: [
+                  ...s.lines,
+                  { id: `c-${Date.now()}`, text: '$ exit', type: 'cmd' },
+                  { id: `e-${Date.now() + 1}`, text: '[disconnect] PTY session closed (exit 0)', type: 'sys' },
+                ],
+              };
+            }
+            const out = input.includes('df')
+              ? 'Filesystem      Size  Used Avail Use% Mounted on\n/dev/vda1       200G   56G  144G  28% /'
+              : input.includes('uptime')
+              ? '01:28:14 up 18 days,  4:12,  1 user,  load average: 0.24, 0.31, 0.28'
+              : input.includes('nginx -t')
+              ? 'nginx: configuration file /etc/nginx/nginx.conf test is successful'
+              : `executed "${input}" on ${s.host} (exit 0)`;
+
+            return {
+              ...s,
+              lines: [
+                ...s.lines,
+                { id: `c-${Date.now()}`, text: `$ ${input}`, type: 'cmd' },
+                { id: `o-${Date.now() + 1}`, text: out, type: 'ok' },
+              ],
+            };
+          }),
         };
       })
     );
@@ -714,7 +792,10 @@ export function App() {
                     onChangeBrowserEngine={handleChangeBrowserEngine}
                     onSaveMemoryFile={handleSaveMemoryFile}
                     onToggleBotMcp={handleToggleBotMcp}
-                    onRunConsoleCommand={handleRunConsoleCommand}
+                    onOpenConsoleSession={handleOpenConsoleSession}
+                    onCloseConsoleSession={handleCloseConsoleSession}
+                    onToggleConsoleControl={handleToggleConsoleControl}
+                    onSendConsoleInput={handleSendConsoleInput}
                     onClose={() => setInspectorOpen(false)}
                   />
                 </div>

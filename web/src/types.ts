@@ -240,9 +240,19 @@ export interface BrowserSession {
 
 export interface TerminalLine {
   id: string;
-  host: string;
   text: string;
-  type: 'cmd' | 'out' | 'ok' | 'err';
+  type: 'cmd' | 'out' | 'ok' | 'err' | 'sys';
+}
+
+export interface ConsoleSession {
+  id: string;
+  title: string;
+  host: string;
+  user: string;
+  status: 'live' | 'exited';
+  control: 'agent' | 'user';
+  startedAt: string;
+  lines: TerminalLine[];
 }
 
 export type AvatarShape =
@@ -298,7 +308,7 @@ export interface BotEntity {
   subagents: SubagentRun[];
   memoryFiles: MemoryFile[];
   browser: BrowserSession;
-  terminal: TerminalLine[];
+  consoleSessions: ConsoleSession[];
 }
 
 export interface ServerNode {

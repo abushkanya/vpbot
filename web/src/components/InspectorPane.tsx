@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Check, Copy, ExternalLink, RefreshCw, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Check, Copy, ExternalLink, Plus, RefreshCw, Terminal, X } from 'lucide-react';
 import type {
   BotEntity,
   BrowserSession,
@@ -17,7 +17,10 @@ interface InspectorPaneProps {
   onChangeBrowserEngine: (botId: string, engine: BrowserSession['engine']) => void;
   onSaveMemoryFile: (botId: string, fileName: string, content: string) => void;
   onToggleBotMcp: (botId: string, mcpId: string) => void;
-  onRunConsoleCommand: (botId: string, host: string, cmd: string) => void;
+  onOpenConsoleSession: (botId: string, serverId: string) => string | undefined;
+  onCloseConsoleSession: (botId: string, sessionId: string) => void;
+  onToggleConsoleControl: (botId: string, sessionId: string, control: 'agent' | 'user') => void;
+  onSendConsoleInput: (botId: string, sessionId: string, input: string) => void;
   onClose: () => void;
 }
 
@@ -30,7 +33,10 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
   onChangeBrowserEngine,
   onSaveMemoryFile,
   onToggleBotMcp,
-  onRunConsoleCommand,
+  onOpenConsoleSession,
+  onCloseConsoleSession,
+  onToggleConsoleControl,
+  onSendConsoleInput,
   onClose,
 }) => {
   const [selectedMemIdx, setSelectedMemIdx] = useState(0);
@@ -38,18 +44,34 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
   const [savedNotice, setSavedNotice] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
 
-  // Interactive console state
-  const [consoleHost, setConsoleHost] = useState(allServers[0]?.name ?? 'vpbot-host');
+  // Interactive console sessions state
+  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
+  const [connectServerId, setConnectServerId] = useState(allServers[0]?.id ?? 'srv-local');
+  const [showNewSessionPicker, setShowNewSessionPicker] = useState(false);
   const [consoleInput, setConsoleInput] = useState('');
   const [cmdHistory, setCmdHistory] = useState<string[]>([]);
   const [historyIdx, setHistoryIdx] = useState(-1);
+  const termScrollRef = useRef<HTMLDivElement>(null);
+
+  const activeSession =
+    bot.consoleSessions.find((s) => s.id === selectedSessionId) ??
+    bot.consoleSessions[0] ??
+    null;
+
+  const hasLiveConsole = bot.consoleSessions.some((s) => s.status === 'live');
+
+  useEffect(() => {
+    if (termScrollRef.current) {
+      termScrollRef.current.scrollTop = termScrollRef.current.scrollHeight;
+    }
+  }, [activeSession?.id, activeSession?.lines.length]);
 
   const currentMem = bot.memoryFiles[selectedMemIdx] ?? bot.memoryFiles[0];
   const displayMem = draftContent !== null ? draftContent : currentMem?.content ?? '';
 
-  const tabs: { id: InspectorTab; label: string }[] = [
-    { id: 'console', label: 'Консоль' },
-    { id: 'browser', label: 'Браузер' },
+  const tabs: { id: InspectorTab; label: string; dot?: boolean }[] = [
+    { id: 'console', label: 'Консоль', dot: hasLiveConsole },
+    { id: 'browser', label: 'Браузер', dot: bot.browser.active },
     { id: 'memory', label: 'Файлы' },
     { id: 'tools', label: 'Доступ' },
   ];
@@ -62,11 +84,17 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
     setTimeout(() => setSavedNotice(false), 1500);
   };
 
+  const handleConnect = (serverId: string) => {
+    const newId = onOpenConsoleSession(bot.id, serverId);
+    if (newId) setSelectedSessionId(newId);
+    setShowNewSessionPicker(false);
+  };
+
   const handleRunCommand = (e: React.FormEvent) => {
     e.preventDefault();
     const cmd = consoleInput.trim();
-    if (!cmd) return;
-    onRunConsoleCommand(bot.id, consoleHost, cmd);
+    if (!cmd || !activeSession) return;
+    onSendConsoleInput(bot.id, activeSession.id, cmd);
     setCmdHistory((prev) => [cmd, ...prev]);
     setHistoryIdx(-1);
     setConsoleInput('');
@@ -90,6 +118,7 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
                 }`}
               >
                 <span>{t.label}</span>
+                {t.dot && <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />}
               </button>
             );
           })}
@@ -106,81 +135,254 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
 
       {/* Content */}
       <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-        {/* 1. INTERACTIVE CONSOLE */}
+        {/* 1. INTERACTIVE CONSOLE SESSIONS (on-demand PTY) */}
         {activeTab === 'console' && (
           <div className="flex-1 min-h-0 flex flex-col p-3 gap-2.5">
-            <div className="flex items-center justify-between text-xs shrink-0">
-              <span className="font-medium text-zinc-700">Интерактивная консоль</span>
-              <select
-                value={consoleHost}
-                onChange={(e) => setConsoleHost(e.target.value)}
-                className="text-[11px] font-mono text-zinc-500 hover:text-zinc-900 bg-transparent focus:outline-none cursor-pointer"
-              >
-                {allServers.map((s) => (
-                  <option key={s.id} value={s.name}>
-                    {s.user}@{s.name}
-                  </option>
-                ))}
-              </select>
-            </div>
+            {!activeSession ? (
+              <div className="flex-1 flex flex-col items-center justify-center text-center px-4">
+                <Terminal className="w-6 h-6 text-zinc-300 mb-2" />
+                <div className="text-xs font-medium text-zinc-600">
+                  Нет активных сессий
+                </div>
+                <div className="text-[11px] text-zinc-400 mt-1 max-w-[230px]">
+                  Появляются, когда агент открывает интерактивный шелл или ты подключаешься сам.
+                </div>
 
-            <div className="flex-1 min-h-0 rounded-xl border border-zinc-200/90 bg-zinc-950 text-zinc-100 flex flex-col overflow-hidden">
-              <div className="flex-1 overflow-y-auto p-3 font-mono text-[11.5px] leading-relaxed space-y-1">
-                {bot.terminal.length === 0 ? (
-                  <div className="text-zinc-500">
-                    Подключено к {consoleHost}. Введи команду снизу (например: df -h, uptime, nginx -t).
-                  </div>
-                ) : (
-                  bot.terminal.map((line) => (
-                    <div
-                      key={line.id}
-                      className={
-                        line.type === 'cmd'
-                          ? 'text-sky-300 font-medium'
-                          : line.type === 'ok'
-                          ? 'text-emerald-400'
-                          : line.type === 'err'
-                          ? 'text-amber-400'
-                          : 'text-zinc-300'
-                      }
-                    >
-                      {line.text}
-                    </div>
-                  ))
-                )}
+                <div className="mt-4 flex items-center gap-1.5">
+                  <select
+                    value={connectServerId}
+                    onChange={(e) => setConnectServerId(e.target.value)}
+                    className="h-8 px-2 rounded-lg border border-zinc-200 bg-white text-[11px] font-mono text-zinc-700 focus:outline-none focus:border-zinc-400 cursor-pointer"
+                  >
+                    {allServers.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.user}@{s.name.split(' ')[0]}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => handleConnect(connectServerId)}
+                    className="h-8 px-3 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-medium transition-colors cursor-pointer"
+                  >
+                    Подключиться
+                  </button>
+                </div>
               </div>
+            ) : (
+              <>
+                {/* Session tabs + new session button */}
+                <div className="flex items-center justify-between gap-2 shrink-0">
+                  <div className="flex items-center gap-1 overflow-x-auto min-w-0">
+                    {bot.consoleSessions.map((s) => {
+                      const isSel = s.id === activeSession.id;
+                      return (
+                        <button
+                          key={s.id}
+                          type="button"
+                          onClick={() => setSelectedSessionId(s.id)}
+                          className={`h-7 px-2 rounded-md text-[11px] font-mono flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer ${
+                            isSel
+                              ? 'bg-zinc-900 text-white'
+                              : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200/70'
+                          }`}
+                        >
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full ${
+                              s.status === 'live' ? 'bg-emerald-400' : 'bg-zinc-400'
+                            }`}
+                          />
+                          <span className="truncate max-w-[110px]">{s.title}</span>
+                        </button>
+                      );
+                    })}
+                    <div className="relative shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setShowNewSessionPicker((v) => !v)}
+                        title="Открыть новую сессию"
+                        className="w-7 h-7 rounded-md hover:bg-zinc-200/70 text-zinc-500 hover:text-zinc-900 flex items-center justify-center transition-colors cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                      </button>
+                      {showNewSessionPicker && (
+                        <div className="absolute left-0 top-8 z-20 w-48 rounded-lg border border-zinc-200 bg-white shadow-lg py-1">
+                          {allServers.map((srv) => (
+                            <button
+                              key={srv.id}
+                              type="button"
+                              onClick={() => handleConnect(srv.id)}
+                              className="w-full px-2.5 py-1.5 text-left text-[11px] font-mono text-zinc-700 hover:bg-zinc-100 truncate cursor-pointer"
+                            >
+                              {srv.user}@{srv.name.split(' ')[0]}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
 
-              <form
-                onSubmit={handleRunCommand}
-                className="px-3 py-2 border-t border-zinc-800 flex items-center gap-2 font-mono text-xs shrink-0"
-              >
-                <span className="text-emerald-400 select-none">$</span>
-                <input
-                  value={consoleInput}
-                  onChange={(e) => setConsoleInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'ArrowUp' && cmdHistory.length > 0) {
-                      e.preventDefault();
-                      const next = Math.min(historyIdx + 1, cmdHistory.length - 1);
-                      setHistoryIdx(next);
-                      setConsoleInput(cmdHistory[next]);
-                    } else if (e.key === 'ArrowDown') {
-                      e.preventDefault();
-                      if (historyIdx <= 0) {
-                        setHistoryIdx(-1);
-                        setConsoleInput('');
-                      } else {
-                        const next = historyIdx - 1;
-                        setHistoryIdx(next);
-                        setConsoleInput(cmdHistory[next]);
+                {/* Active session terminal box */}
+                <div className="flex-1 min-h-0 rounded-xl border border-zinc-200/90 bg-zinc-950 text-zinc-100 flex flex-col overflow-hidden">
+                  {/* Terminal top bar: host, who controls stdin, takeover / disconnect */}
+                  <div className="px-3 py-1.5 border-b border-zinc-800/90 flex items-center justify-between gap-2 text-[11px] shrink-0">
+                    <div className="flex items-center gap-2 min-w-0 font-mono text-zinc-400">
+                      <span className="truncate">
+                        {activeSession.user}@{activeSession.host}
+                      </span>
+                      <span className="text-zinc-600">·</span>
+                      <span
+                        className={
+                          activeSession.status === 'exited'
+                            ? 'text-zinc-500'
+                            : activeSession.control === 'agent'
+                            ? 'text-sky-400'
+                            : 'text-emerald-400'
+                        }
+                      >
+                        {activeSession.status === 'exited'
+                          ? 'завершена'
+                          : activeSession.control === 'agent'
+                          ? 'агент'
+                          : 'вы'}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {activeSession.status === 'live' && activeSession.control === 'agent' && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onToggleConsoleControl(bot.id, activeSession.id, 'user')
+                          }
+                          className="px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-100 text-[11px] transition-colors cursor-pointer"
+                        >
+                          Перехватить
+                        </button>
+                      )}
+                      {activeSession.status === 'live' && activeSession.control === 'user' && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onSendConsoleInput(bot.id, activeSession.id, '^C')
+                            }
+                            title="Отправить SIGINT (Ctrl+C)"
+                            className="px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-amber-300 font-mono text-[10.5px] transition-colors cursor-pointer"
+                          >
+                            ^C
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onToggleConsoleControl(bot.id, activeSession.id, 'agent')
+                            }
+                            className="px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-[11px] transition-colors cursor-pointer"
+                          >
+                            Вернуть
+                          </button>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onCloseConsoleSession(bot.id, activeSession.id)}
+                        title="Отключить сессию"
+                        className="p-0.5 rounded hover:bg-zinc-800 text-zinc-500 hover:text-zinc-200 transition-colors cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Output stream */}
+                  <div
+                    ref={termScrollRef}
+                    className="flex-1 overflow-y-auto p-3 font-mono text-[11.5px] leading-relaxed space-y-1 whitespace-pre-wrap break-words"
+                  >
+                    {activeSession.lines.map((line) => (
+                      <div
+                        key={line.id}
+                        className={
+                          line.type === 'cmd'
+                            ? 'text-sky-300 font-medium'
+                            : line.type === 'ok'
+                            ? 'text-emerald-400'
+                            : line.type === 'err'
+                            ? 'text-amber-400'
+                            : line.type === 'sys'
+                            ? 'text-zinc-500'
+                            : 'text-zinc-300'
+                        }
+                      >
+                        {line.text}
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Input / Watch footer */}
+                  {activeSession.status === 'exited' ? (
+                    <div className="px-3 py-2 border-t border-zinc-800 flex items-center justify-between text-[11px] text-zinc-500 shrink-0">
+                      <span>Сессия завершена</span>
+                      <button
+                        type="button"
+                        onClick={() => onCloseConsoleSession(bot.id, activeSession.id)}
+                        className="text-zinc-300 hover:text-white cursor-pointer"
+                      >
+                        Закрыть
+                      </button>
+                    </div>
+                  ) : activeSession.control === 'agent' ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onToggleConsoleControl(bot.id, activeSession.id, 'user')
                       }
-                    }
-                  }}
-                  placeholder="ввести команду…"
-                  className="flex-1 bg-transparent text-zinc-100 placeholder:text-zinc-600 focus:outline-none"
-                />
-              </form>
-            </div>
+                      className="px-3 py-2 border-t border-zinc-800 text-left text-[11px] text-zinc-500 hover:text-zinc-300 hover:bg-zinc-900/70 transition-colors cursor-pointer shrink-0"
+                    >
+                      Режим наблюдения · кликни, чтобы перехватить ввод
+                    </button>
+                  ) : (
+                    <form
+                      onSubmit={handleRunCommand}
+                      className="px-3 py-2 border-t border-zinc-800 flex items-center gap-2 font-mono text-xs shrink-0"
+                    >
+                      <span className="text-emerald-400 select-none">$</span>
+                      <input
+                        autoFocus
+                        value={consoleInput}
+                        onChange={(e) => setConsoleInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.ctrlKey && e.key.toLowerCase() === 'c') {
+                            e.preventDefault();
+                            onSendConsoleInput(bot.id, activeSession.id, '^C');
+                            return;
+                          }
+                          if (e.key === 'ArrowUp' && cmdHistory.length > 0) {
+                            e.preventDefault();
+                            const next = Math.min(historyIdx + 1, cmdHistory.length - 1);
+                            setHistoryIdx(next);
+                            setConsoleInput(cmdHistory[next]);
+                          } else if (e.key === 'ArrowDown') {
+                            e.preventDefault();
+                            if (historyIdx <= 0) {
+                              setHistoryIdx(-1);
+                              setConsoleInput('');
+                            } else {
+                              const next = historyIdx - 1;
+                              setHistoryIdx(next);
+                              setConsoleInput(cmdHistory[next]);
+                            }
+                          }
+                        }}
+                        placeholder="ввести команду… (exit — закрыть)"
+                        className="flex-1 bg-transparent text-zinc-100 placeholder:text-zinc-600 focus:outline-none"
+                      />
+                    </form>
+                  )}
+                </div>
+              </>
+            )}
           </div>
         )}
 

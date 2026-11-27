@@ -103,7 +103,7 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
         lastUpdated: '—',
         mockPageType: 'idle',
       },
-      terminal: [],
+      consoleSessions: [],
     };
 
     onCreate(newBot);
