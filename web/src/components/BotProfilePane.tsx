@@ -20,6 +20,7 @@ import type {
 } from '../types';
 import { AVATAR_PRESETS } from '../lib/avatarRegistry';
 import { BotAvatar } from './BotAvatar';
+import { Select } from './Select';
 
 interface BotProfilePaneProps {
   bot: BotEntity;
@@ -320,17 +321,13 @@ export const BotProfilePane: React.FC<BotProfilePaneProps> = ({
             <>
               <div className="flex items-center justify-between gap-2">
                 <span className="text-zinc-600">Модель</span>
-                <select
+                <Select
                   value={bot.model}
-                  onChange={(e) => onUpdateBot({ model: e.target.value })}
-                  className="max-w-[190px] px-2 py-1 rounded-lg border border-zinc-200 bg-white font-mono text-[11px] text-zinc-800 focus:outline-none focus:border-zinc-400 cursor-pointer"
-                >
-                  {availableModels.map((m) => (
-                    <option key={m} value={m}>
-                      {m}
-                    </option>
-                  ))}
-                </select>
+                  options={availableModels.map((m) => ({ value: m, label: m }))}
+                  onChange={(m) => onUpdateBot({ model: m })}
+                  mono
+                  className="max-w-[195px] py-1"
+                />
               </div>
 
               <div className="flex items-center justify-between gap-2">

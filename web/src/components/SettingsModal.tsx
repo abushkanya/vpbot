@@ -9,6 +9,7 @@ import type {
 } from '../types';
 import { UsagePanel } from './UsagePanel';
 import { AddServerModal } from './AddServerModal';
+import { Select } from './Select';
 
 type SettingsTab = 'profile' | 'general' | 'providers' | 'vault' | 'servers' | 'usage';
 
@@ -258,18 +259,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <p className="text-[11px] text-zinc-500">
                     Формат, в котором формула улетает в буфер обмена при клике в чате.
                   </p>
-                  <select
+                  <Select
                     value={formulaCopyMode}
-                    onChange={(e) =>
-                      onChangeFormulaCopyMode(e.target.value as FormulaCopyMode)
-                    }
-                    className="w-full px-3 py-2 rounded-lg border border-zinc-200 bg-white text-zinc-800 cursor-pointer focus:outline-none focus:border-zinc-400"
-                  >
-                    <option value="dual">Умное: LaTeX + Word (MathML одновременно)</option>
-                    <option value="latex-delimited">LaTeX с $ / $$</option>
-                    <option value="latex-raw">Чистый LaTeX (без $)</option>
-                    <option value="mathml">Только MathML (Word)</option>
-                  </select>
+                    options={[
+                      { value: 'dual', label: 'Умное: LaTeX + Word (MathML одновременно)' },
+                      { value: 'latex-delimited', label: 'LaTeX с $ / $$' },
+                      { value: 'latex-raw', label: 'Чистый LaTeX (без $)' },
+                      { value: 'mathml', label: 'Только MathML (Word)' },
+                    ]}
+                    onChange={(v) => onChangeFormulaCopyMode(v as FormulaCopyMode)}
+                    className="w-full py-2"
+                  />
                 </div>
 
                 <div className="space-y-1.5 pt-3 border-t border-zinc-200/70">
@@ -295,45 +295,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pb-4 border-b border-zinc-200/70">
                   <div className="space-y-1">
                     <label className="text-zinc-500 block">Верификатор (Guard)</label>
-                    <select
+                    <Select
                       value={guardModel}
-                      onChange={(e) => onChangeGuardModel(e.target.value)}
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white font-mono text-[11.5px] cursor-pointer"
-                    >
-                      {enabledModels.map((m) => (
-                        <option key={m} value={m}>
-                          {m}
-                        </option>
-                      ))}
-                    </select>
+                      options={enabledModels.map((m) => ({ value: m, label: m }))}
+                      onChange={onChangeGuardModel}
+                      mono
+                      className="w-full"
+                    />
                   </div>
                   <div className="space-y-1">
                     <label className="text-zinc-500 block">Ревьюер задач (Judge)</label>
-                    <select
+                    <Select
                       value={reviewerModel}
-                      onChange={(e) => onChangeReviewerModel(e.target.value)}
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white font-mono text-[11.5px] cursor-pointer"
-                    >
-                      {enabledModels.map((m) => (
-                        <option key={m} value={m}>
-                          {m}
-                        </option>
-                      ))}
-                    </select>
+                      options={enabledModels.map((m) => ({ value: m, label: m }))}
+                      onChange={onChangeReviewerModel}
+                      mono
+                      className="w-full"
+                    />
                   </div>
                   <div className="space-y-1">
                     <label className="text-zinc-500 block">Статусы в сайдбаре</label>
-                    <select
+                    <Select
                       value={summarizerModel}
-                      onChange={(e) => onChangeSummarizerModel(e.target.value)}
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white font-mono text-[11.5px] cursor-pointer"
-                    >
-                      {enabledModels.map((m) => (
-                        <option key={m} value={m}>
-                          {m}
-                        </option>
-                      ))}
-                    </select>
+                      options={enabledModels.map((m) => ({ value: m, label: m }))}
+                      onChange={onChangeSummarizerModel}
+                      mono
+                      className="w-full"
+                    />
                   </div>
                 </div>
 
@@ -541,15 +529,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white font-mono"
                         required
                       />
-                      <select
+                      <Select
                         value={secKind}
-                        onChange={(e) => setSecKind(e.target.value as VaultSecret['kind'])}
-                        className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white cursor-pointer"
-                      >
-                        <option value="login">Логин + пароль</option>
-                        <option value="api_key">API-ключ / ENV</option>
-                        <option value="ssh_key">SSH-ключ</option>
-                      </select>
+                        options={[
+                          { value: 'login', label: 'Логин + пароль' },
+                          { value: 'api_key', label: 'API-ключ / ENV' },
+                          { value: 'ssh_key', label: 'SSH-ключ' },
+                        ]}
+                        onChange={(v) => setSecKind(v as VaultSecret['kind'])}
+                        className="w-full"
+                      />
                       <input
                         value={secDomains}
                         onChange={(e) => setSecDomains(e.target.value)}

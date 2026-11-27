@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import type { BotEntity, BrowserSession, BrowserTabItem } from '../types';
+import { Select } from './Select';
 
 interface BrowserPaneProps {
   bot: BotEntity;
@@ -214,15 +215,17 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
         </div>
 
         <div className="mt-4 flex items-center gap-1.5">
-          <select
+          <Select
             value={browser.engine}
-            onChange={(e) => onChangeEngine(e.target.value as BrowserSession['engine'])}
-            className="h-8 px-2 rounded-lg border border-zinc-200 bg-white text-[11px] font-mono text-zinc-700 focus:outline-none focus:border-zinc-400 cursor-pointer"
-          >
-            <option value="patchright-chromium">patchright-chromium</option>
-            <option value="camoufox">camoufox</option>
-            <option value="chromium-cdp">chromium-cdp</option>
-          </select>
+            options={[
+              { value: 'patchright-chromium', label: 'patchright-chromium' },
+              { value: 'camoufox', label: 'camoufox' },
+              { value: 'chromium-cdp', label: 'chromium-cdp' },
+            ]}
+            onChange={(v) => onChangeEngine(v as BrowserSession['engine'])}
+            mono
+            className="h-8"
+          />
           <button
             type="button"
             onClick={() => onOpen(browser.engine)}

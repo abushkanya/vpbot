@@ -12,6 +12,7 @@ import type {
 import { TerminalView } from './TerminalView';
 import { BrowserPane } from './BrowserPane';
 import { BotProfilePane } from './BotProfilePane';
+import { Select } from './Select';
 
 interface InspectorPaneProps {
   bot: BotEntity;
@@ -146,17 +147,16 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
                 </div>
 
                 <div className="mt-4 flex items-center gap-1.5">
-                  <select
+                  <Select
                     value={connectServerId}
-                    onChange={(e) => setConnectServerId(e.target.value)}
-                    className="h-8 px-2 rounded-lg border border-zinc-200 bg-white text-[11px] font-mono text-zinc-700 focus:outline-none focus:border-zinc-400 cursor-pointer"
-                  >
-                    {allServers.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.user}@{s.name.split(' ')[0]}
-                      </option>
-                    ))}
-                  </select>
+                    options={allServers.map((s) => ({
+                      value: s.id,
+                      label: `${s.user}@${s.name.split(' ')[0]}`,
+                    }))}
+                    onChange={setConnectServerId}
+                    mono
+                    className="h-8"
+                  />
                   <button
                     type="button"
                     onClick={() => handleConnect(connectServerId)}

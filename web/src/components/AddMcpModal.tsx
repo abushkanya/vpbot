@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ExternalLink, KeyRound, Plus, Terminal, Trash2, X } from 'lucide-react';
 import type { McpServer } from '../types';
+import { Select } from './Select';
 
 interface AddMcpModalProps {
   onClose: () => void;
@@ -175,14 +176,16 @@ export const AddMcpModal: React.FC<AddMcpModalProps> = ({ onClose, onAdd }) => {
                 </div>
                 <div className="space-y-1">
                   <label className="text-zinc-600 font-medium">Транспорт</label>
-                  <select
+                  <Select
                     value={transport}
-                    onChange={(e) => setTransport(e.target.value as 'http' | 'sse')}
-                    className="w-full px-3 py-2 rounded-lg border border-zinc-200 bg-white font-mono cursor-pointer"
-                  >
-                    <option value="http">Streamable HTTP (рекомендуется)</option>
-                    <option value="sse">SSE (legacy)</option>
-                  </select>
+                    options={[
+                      { value: 'http', label: 'Streamable HTTP (рекомендуется)' },
+                      { value: 'sse', label: 'SSE (legacy)' },
+                    ]}
+                    onChange={(v) => setTransport(v as 'http' | 'sse')}
+                    mono
+                    className="w-full py-2"
+                  />
                 </div>
               </div>
 

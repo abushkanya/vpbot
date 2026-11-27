@@ -3,6 +3,7 @@ import { Bot, Users, X } from 'lucide-react';
 import type { AvatarShape, BotEntity } from '../types';
 import { AVATAR_PRESETS } from '../lib/avatarRegistry';
 import { BotAvatar } from './BotAvatar';
+import { Select } from './Select';
 
 interface NewBotModalProps {
   availableModels: string[];
@@ -225,17 +226,13 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
           {kind === 'single' && (
             <div className="space-y-1">
               <label className="text-xs font-medium text-zinc-700">Модель</label>
-              <select
+              <Select
                 value={model}
-                onChange={(e) => setModel(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg border border-zinc-200 text-xs font-mono bg-white focus:outline-none focus:border-zinc-400"
-              >
-                {availableModels.map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                ))}
-              </select>
+                options={availableModels.map((m) => ({ value: m, label: m }))}
+                onChange={setModel}
+                mono
+                className="w-full py-2"
+              />
             </div>
           )}
 
