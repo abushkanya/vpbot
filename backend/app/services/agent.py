@@ -206,7 +206,7 @@ async def _build_tools(
         v_rows = (await db.execute(select(VaultSecretRow))).scalars().all()
         for vr in v_rows:
             try:
-                for val in vault_crypto.decrypt_json(vr.payload_enc).values():
+                for val in vault_crypto.decrypt_dict(vr.payload_enc).values():
                     sv = str(val)
                     if len(sv) >= 6:
                         _secret_values.append(sv)
@@ -855,7 +855,7 @@ async def _build_tools(
             _log("vault.fill_browser", "browser", f"{secret_ref}.{field_name} -> {target}", err, 0, "error")
             return err
         try:
-            payload = vault_crypto.decrypt_json(row.payload_enc)
+            payload = vault_crypto.decrypt_dict(row.payload_enc)
             val = payload.get(field_name)
             if val is None:
                 return f"Field '{field_name}' not found in '{secret_ref}'. Available: {list(payload.keys())}"
@@ -1381,9 +1381,8 @@ async def _prepare_turn_context(
         import mimetypes
 
         m_low = model_id.lower()
-        vision_capable = allow_vision and any(
-            k in m_low for k in ("gpt-4o", "gpt-4.1", "gpt-5", "o1", "o3", "o4", "claude", "gemini", "vl", "vision", "pixtral", "llava")
-        )
+        text_only_models = ("deepseek-chat", "deepseek-reasoner", "deepseek-v3", "deepseek-r1")
+        vision_capable = allow_vision and not any(m_low == t or m_low.startswith(t + "-") for t in text_only_models)
         local_notes: list[str] = []
         image_parts: list[dict[str, Any]] = []
         for _url, b_id, fname in img_matches[:4]:

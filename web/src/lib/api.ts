@@ -272,6 +272,35 @@ export const api = {
   deleteTrigger: (id: string) =>
     req(`/api/triggers/${id}`, { method: 'DELETE' }),
 
+  runTriggerNow: (id: string) =>
+    req<{
+      ok: boolean;
+      lastRun: string;
+      lastStatus: 'ok' | 'alert' | 'running';
+      assistantMessage: BotEntity['messages'][number];
+    }>(`/api/triggers/${id}/run`, { method: 'POST' }),
+
+  getUsage: () =>
+    req<{
+      days: {
+        date: string;
+        label: string;
+        inputTokens: number;
+        cachedTokens: number;
+        outputTokens: number;
+        costUsd: number;
+      }[];
+      agents: {
+        botId: string;
+        botName: string;
+        model: string;
+        tokens: number;
+        cacheHitPct: number;
+        costUsd: number;
+      }[];
+      models: { model: string; tokens: number; costUsd: number }[];
+    }>('/api/usage'),
+
   deleteApp: (id: string) => req(`/api/apps/${id}`, { method: 'DELETE' }),
 
   // Live shared PTY Console sessions

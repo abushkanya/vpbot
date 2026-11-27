@@ -2,7 +2,7 @@
 
 import json
 import time
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,6 +16,7 @@ from app.models import (
     PublishedAppRow,
     ServerHostRow,
     TriggerRuleRow,
+    UsageEventRow,
     UserProfileRow,
     VaultSecretRow,
 )
@@ -463,3 +464,111 @@ async def delete_app(app_id: str, db: AsyncSession = Depends(get_db)) -> dict:
         await db.delete(row)
         await db.commit()
     return {"ok": True}
+
+
+@router.post("/triggers/{trigger_id}/run")
+async def run_trigger_now(trigger_id: str, db: AsyncSession = Depends(get_db)) -> dict:
+    """Execute a trigger immediately against its target bot and persist result."""
+    from app.services.agent import run_bot_turn
+
+    trg = await db.get(TriggerRuleRow, trigger_id)
+    if not trg:
+        raise HTTPException(404, "Trigger not found")
+    bot = await db.get(BotRow, trg.bot_id)
+    if not bot:
+        raise HTTPException(404, "Target bot not found")
+
+    sys_msg = MessageRow(
+        id=f"trg-run-{int(time.time() * 1000)}",
+        bot_id=bot.id,
+        sender_role="system",
+        sender_name="Trigger",
+        content=f"Запущен триггер «{trg.name}»",
+    )
+    db.add(sys_msg)
+    await db.commit()
+
+    try:
+        assistant_msg = await run_bot_turn(db, bot, user_text=trg.prompt)
+        trg.last_run = datetime.now().strftime("%d.%m %H:%M")
+        trg.last_status = "ok"
+        await db.commit()
+        return {
+            "ok": True,
+            "lastRun": trg.last_run,
+            "lastStatus": trg.last_status,
+            "assistantMessage": assistant_msg,
+        }
+    except Exception as exc:
+        trg.last_run = datetime.now().strftime("%d.%m %H:%M")
+        trg.last_status = "alert"
+        await db.commit()
+        raise HTTPException(500, f"Trigger execution failed: {exc}")
+
+
+@router.get("/usage")
+async def get_usage_stats(db: AsyncSession = Depends(get_db)) -> dict:
+    """Return real daily token/cost history, per-bot breakdown, and per-model breakdown from PostgreSQL."""
+    now = datetime.now(timezone.utc)
+    start_day = (now - timedelta(days=139)).date()
+    events = (
+        await db.execute(select(UsageEventRow).order_by(UsageEventRow.created_at.asc()))
+    ).scalars().all()
+    bots = (await db.execute(select(BotRow))).scalars().all()
+    bot_map = {b.id: b.name for b in bots}
+
+    daily_map: dict[str, dict] = {}
+    for i in range(140):
+        d = start_day + timedelta(days=i)
+        key = d.isoformat()
+        daily_map[key] = {
+            "date": key,
+            "label": d.strftime("%d.%m"),
+            "inputTokens": 0,
+            "cachedTokens": 0,
+            "outputTokens": 0,
+            "costUsd": 0.0,
+        }
+
+    agent_acc: dict[str, dict] = {}
+    model_acc: dict[str, dict] = {}
+    for ev in events:
+        if ev.created_at:
+            dkey = ev.created_at.date().isoformat()
+            if dkey in daily_map:
+                daily_map[dkey]["inputTokens"] += ev.input_tokens
+                daily_map[dkey]["cachedTokens"] += ev.cached_tokens
+                daily_map[dkey]["outputTokens"] += ev.output_tokens
+                daily_map[dkey]["costUsd"] = round(daily_map[dkey]["costUsd"] + float(ev.cost_usd or 0.0), 4)
+
+        bname = bot_map.get(ev.bot_id, ev.bot_id)
+        ag = agent_acc.setdefault(
+            ev.bot_id,
+            {"botId": ev.bot_id, "botName": bname, "model": ev.model, "tokens": 0, "input": 0, "cached": 0, "costUsd": 0.0},
+        )
+        ag["tokens"] += ev.input_tokens + ev.output_tokens
+        ag["input"] += ev.input_tokens
+        ag["cached"] += ev.cached_tokens
+        ag["costUsd"] = round(ag["costUsd"] + float(ev.cost_usd or 0.0), 4)
+        ag["model"] = ev.model
+
+        md = model_acc.setdefault(ev.model, {"model": ev.model, "tokens": 0, "costUsd": 0.0})
+        md["tokens"] += ev.input_tokens + ev.output_tokens
+        md["costUsd"] = round(md["costUsd"] + float(ev.cost_usd or 0.0), 4)
+
+    agents = [
+        {
+            "botId": a["botId"],
+            "botName": a["botName"],
+            "model": a["model"],
+            "tokens": a["tokens"],
+            "cacheHitPct": round((a["cached"] / max(a["input"], 1)) * 100),
+            "costUsd": round(a["costUsd"], 2),
+        }
+        for a in sorted(agent_acc.values(), key=lambda x: x["tokens"], reverse=True)
+    ]
+    models = [
+        {"model": m["model"], "tokens": m["tokens"], "costUsd": round(m["costUsd"], 2)}
+        for m in sorted(model_acc.values(), key=lambda x: x["tokens"], reverse=True)
+    ]
+    return {"days": list(daily_map.values()), "agents": agents, "models": models}

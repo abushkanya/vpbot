@@ -967,6 +967,7 @@ export function App() {
         b.id === trg.botId
           ? {
               ...b,
+              status: backendOnline ? 'working' : b.status,
               messages: [
                 ...b.messages,
                 {
@@ -981,11 +982,56 @@ export function App() {
           : b
       )
     );
+    if (backendOnline) {
+      api
+        .runTriggerNow(trg.id)
+        .then((res) => {
+          setTriggers((prev) =>
+            prev.map((t) =>
+              t.id === trg.id
+                ? { ...t, lastRun: res.lastRun, lastStatus: res.lastStatus }
+                : t
+            )
+          );
+          setBots((prev) =>
+            prev.map((b) =>
+              b.id === trg.botId
+                ? {
+                    ...b,
+                    status: 'idle',
+                    messages: [...b.messages, res.assistantMessage],
+                  }
+                : b
+            )
+          );
+        })
+        .catch(() => {
+          setBots((prev) =>
+            prev.map((b) => (b.id === trg.botId ? { ...b, status: 'idle' } : b))
+          );
+        });
+    }
   };
 
   const handleAddServer = (
     srv: Omit<ServerNode, 'id' | 'status' | 'cpu' | 'ram' | 'disk'>
   ) => {
+    if (backendOnline) {
+      api
+        .prepareSshServer({
+          name: srv.name,
+          host: srv.host,
+          port: srv.port ?? 22,
+          user: srv.user || 'root',
+        })
+        .then((res) => {
+          setServers((prev) =>
+            prev.some((s) => s.id === res.server.id) ? prev : [...prev, res.server]
+          );
+        })
+        .catch(() => {});
+      return;
+    }
     setServers((prev) => [
       ...prev,
       {
@@ -1000,6 +1046,15 @@ export function App() {
   };
 
   const handleAddProvider = (name: string, baseUrl: string, apiKey: string) => {
+    if (backendOnline) {
+      api
+        .addProvider(name, baseUrl, apiKey)
+        .then((created) => {
+          setProviders((prev) => [...prev, created]);
+        })
+        .catch(() => {});
+      return;
+    }
     const masked = apiKey
       ? `${apiKey.slice(0, 4)}••••••••${apiKey.slice(-4)}`
       : 'no-key';
@@ -1032,6 +1087,9 @@ export function App() {
           : p
       )
     );
+    if (backendOnline) {
+      api.toggleProviderModel(providerId, modelId).catch(() => {});
+    }
   };
 
   const handleAddProviderModel = (providerId: string, modelId: string) => {
@@ -1042,6 +1100,9 @@ export function App() {
           : p
       )
     );
+    if (backendOnline) {
+      api.addProviderModel(providerId, modelId).catch(() => {});
+    }
   };
 
   const handleRemoveProviderModel = (providerId: string, modelId: string) => {
@@ -1052,6 +1113,9 @@ export function App() {
           : p
       )
     );
+    if (backendOnline) {
+      api.removeProviderModel(providerId, modelId).catch(() => {});
+    }
   };
 
   const handleSubmitSecret = (

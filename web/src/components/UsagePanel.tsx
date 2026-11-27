@@ -1,10 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AGENT_USAGE_BREAKDOWN,
   TOP_MODELS_USAGE,
   generateUsageHistory,
 } from '../data/mockData';
 import type { DailyUsage } from '../types';
+import { api } from '../lib/api';
 
 function formatTokens(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
@@ -28,8 +29,51 @@ export const UsagePanel: React.FC = () => {
   const [cumulative, setCumulative] = useState(false);
   const [hoveredDayIdx, setHoveredDayIdx] = useState<number | null>(null);
   const [hoveredWeekIdx, setHoveredWeekIdx] = useState<number | null>(null);
+  const [liveUsage, setLiveUsage] = useState<{
+    days: DailyUsage[];
+    agents: { name: string; tokens: number; share: number; kind: 'agent' | 'bg' }[];
+    models: { model: string; share: number; cost: number }[];
+  } | null>(null);
 
-  const rawDays = useMemo(() => generateUsageHistory(), []);
+  useEffect(() => {
+    let active = true;
+    api
+      .getUsage()
+      .then((res) => {
+        if (!active) return;
+        const totalModelTok = Math.max(
+          res.models.reduce((acc, m) => acc + m.tokens, 0),
+          1
+        );
+        const totalAgentTok = Math.max(
+          res.agents.reduce((acc, a) => acc + a.tokens, 0),
+          1
+        );
+        setLiveUsage({
+          days: res.days,
+          models: res.models.slice(0, 5).map((m) => ({
+            model: m.model,
+            share: Math.max(1, Math.round((m.tokens / totalModelTok) * 100)),
+            cost: m.costUsd,
+          })),
+          agents: res.agents.slice(0, 8).map((a) => ({
+            name: a.botName,
+            tokens: a.tokens,
+            share: Math.max(1, Math.round((a.tokens / totalAgentTok) * 100)),
+            kind: 'agent',
+          })),
+        });
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const fallbackDays = useMemo(() => generateUsageHistory(), []);
+  const rawDays = liveUsage ? liveUsage.days : fallbackDays;
+  const topModels = liveUsage ? liveUsage.models : TOP_MODELS_USAGE;
+  const agentBreakdown = liveUsage ? liveUsage.agents : AGENT_USAGE_BREAKDOWN;
 
   // Cumulative daily series
   const dailySeries = useMemo(() => {
@@ -359,24 +403,28 @@ export const UsagePanel: React.FC = () => {
         <div className="p-4 rounded-xl border border-zinc-200/80 bg-white space-y-3">
           <div className="text-xs font-semibold text-zinc-900">Топ-5 моделей</div>
           <div className="space-y-2.5">
-            {TOP_MODELS_USAGE.map((m) => (
-              <div key={m.model} className="space-y-1">
-                <div className="flex items-center justify-between text-[11px]">
-                  <span className="font-mono text-zinc-800 truncate pr-2">
-                    {m.model}
-                  </span>
-                  <span className="font-mono text-zinc-500 shrink-0">
-                    {m.share}% · ${m.cost.toFixed(2)}
-                  </span>
+            {topModels.length === 0 ? (
+              <div className="text-[11px] text-zinc-400">Пока нет вызовов моделей</div>
+            ) : (
+              topModels.map((m) => (
+                <div key={m.model} className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="font-mono text-zinc-800 truncate pr-2">
+                      {m.model}
+                    </span>
+                    <span className="font-mono text-zinc-500 shrink-0">
+                      {m.share}% · ${m.cost.toFixed(2)}
+                    </span>
+                  </div>
+                  <div className="h-1.5 rounded-full bg-zinc-100 overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-zinc-900"
+                      style={{ width: `${m.share}%` }}
+                    />
+                  </div>
                 </div>
-                <div className="h-1.5 rounded-full bg-zinc-100 overflow-hidden">
-                  <div
-                    className="h-full rounded-full bg-zinc-900"
-                    style={{ width: `${m.share}%` }}
-                  />
-                </div>
-              </div>
-            ))}
+              ))
+            )}
           </div>
         </div>
 
@@ -386,24 +434,28 @@ export const UsagePanel: React.FC = () => {
             По агентам и фону
           </div>
           <div className="space-y-2.5">
-            {AGENT_USAGE_BREAKDOWN.map((a) => (
-              <div key={a.name} className="space-y-1">
-                <div className="flex items-center justify-between text-[11px]">
-                  <span className="text-zinc-800 truncate pr-2">{a.name}</span>
-                  <span className="font-mono text-zinc-500 shrink-0">
-                    {formatTokens(a.tokens)} · {a.share}%
-                  </span>
+            {agentBreakdown.length === 0 ? (
+              <div className="text-[11px] text-zinc-400">Пока нет данных по агентам</div>
+            ) : (
+              agentBreakdown.map((a) => (
+                <div key={a.name} className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-zinc-800 truncate pr-2">{a.name}</span>
+                    <span className="font-mono text-zinc-500 shrink-0">
+                      {formatTokens(a.tokens)} · {a.share}%
+                    </span>
+                  </div>
+                  <div className="h-1.5 rounded-full bg-zinc-100 overflow-hidden">
+                    <div
+                      className={`h-full rounded-full ${
+                        a.kind === 'bg' ? 'bg-amber-500' : 'bg-emerald-600'
+                      }`}
+                      style={{ width: `${a.share}%` }}
+                    />
+                  </div>
                 </div>
-                <div className="h-1.5 rounded-full bg-zinc-100 overflow-hidden">
-                  <div
-                    className={`h-full rounded-full ${
-                      a.kind === 'bg' ? 'bg-amber-500' : 'bg-emerald-600'
-                    }`}
-                    style={{ width: `${a.share}%` }}
-                  />
-                </div>
-              </div>
-            ))}
+              ))
+            )}
           </div>
         </div>
       </div>
