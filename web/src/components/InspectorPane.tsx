@@ -1,12 +1,5 @@
-import React, { useRef, useState } from 'react';
-import {
-  Check,
-  Copy,
-  ExternalLink,
-  MessageSquarePlus,
-  RefreshCw,
-  Trash2,
-} from 'lucide-react';
+import React, { useState } from 'react';
+import { Check, Copy, ExternalLink, RefreshCw } from 'lucide-react';
 import type {
   BotEntity,
   BrowserSession,
@@ -15,6 +8,7 @@ import type {
   McpServer,
   ServerNode,
 } from '../types';
+import { PdfAnnotator } from './PdfAnnotator';
 
 interface InspectorPaneProps {
   bot: BotEntity;
@@ -30,26 +24,6 @@ interface InspectorPaneProps {
   onRemoveAnnotation: (id: string) => void;
   onRunConsoleCommand: (botId: string, host: string, cmd: string) => void;
 }
-
-const SAMPLE_PAGES = [
-  {
-    page: 'Стр. 1',
-    title: 'Архитектура Shell Guard 3B (PDF)',
-    paragraphs: [
-      'Локальная модель Qwen2.5-3B с адаптером QLoRA (rank 16) классифицирует shell-команды на три класса: read-only, mutating и destructive.',
-      'Обучение на синтетическом датасете из 3 200 примеров занимает 22 минуты на одной RTX 4090 ($0.44/hr) и даёт 96.4% точности на отложенной выборке.',
-      'После квантизации в Q4_K_M веса занимают 2.1 GB и запускаются прямо на VPS без GPU с задержкой около 140 мс на запрос.',
-    ],
-  },
-  {
-    page: 'Стр. 2',
-    title: 'Пайплайн верификации и HITL',
-    paragraphs: [
-      'Любая команда, изменяющая состояние файловой системы, Nginx или баланса RunPod, сначала проходит через быстрый Guard-классификатор.',
-      'При среднем или высоком риске граф LangGraph вызывает interrupt() и сохраняет чекпоинт в PostgreSQL до подтверждения пользователем.',
-    ],
-  },
-];
 
 export const InspectorPane: React.FC<InspectorPaneProps> = ({
   bot,
@@ -69,16 +43,6 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
   const [draftContent, setDraftContent] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
-
-  // Document preview & selection annotation state
-  const [docPageIdx, setDocPageIdx] = useState(0);
-  const [pendingSelection, setPendingSelection] = useState<{
-    quote: string;
-    location: string;
-  } | null>(null);
-  const [commentInput, setCommentInput] = useState('');
-  const [showCommentBox, setShowCommentBox] = useState(false);
-  const docContainerRef = useRef<HTMLDivElement>(null);
 
   // Interactive console state
   const [consoleHost, setConsoleHost] = useState(allServers[0]?.name ?? 'vpbot-host');
@@ -105,33 +69,6 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
     setTimeout(() => setSavedNotice(false), 1500);
   };
 
-  const handleTextMouseUp = () => {
-    const sel = window.getSelection();
-    const text = sel?.toString().trim() ?? '';
-    if (text.length >= 3 && docContainerRef.current?.contains(sel?.anchorNode ?? null)) {
-      setPendingSelection({
-        quote: text.slice(0, 240),
-        location: SAMPLE_PAGES[docPageIdx].page,
-      });
-      setShowCommentBox(false);
-    }
-  };
-
-  const handleSubmitAnnotation = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!pendingSelection || !commentInput.trim()) return;
-    onAddAnnotation({
-      docTitle: 'shell_guard_3b.pdf',
-      location: pendingSelection.location,
-      quote: pendingSelection.quote,
-      comment: commentInput.trim(),
-    });
-    setPendingSelection(null);
-    setCommentInput('');
-    setShowCommentBox(false);
-    window.getSelection()?.removeAllRanges();
-  };
-
   const handleRunCommand = (e: React.FormEvent) => {
     e.preventDefault();
     const cmd = consoleInput.trim();
@@ -141,8 +78,6 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
     setHistoryIdx(-1);
     setConsoleInput('');
   };
-
-  const currentPage = SAMPLE_PAGES[docPageIdx];
 
   return (
     <aside className="flex flex-col h-full bg-[#FBFBFB] border-l border-zinc-200/70 min-w-0">
@@ -173,145 +108,13 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
 
       {/* Content */}
       <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-        {/* 1. DOCUMENT / PDF / HTML ANNOTATOR */}
+        {/* 1. REAL PDF ANNOTATOR (pdfjs-dist) */}
         {activeTab === 'preview' && (
-          <div className="flex-1 min-h-0 flex flex-col">
-            {/* Doc Toolbar */}
-            <div className="px-4 py-2 border-b border-zinc-200/70 bg-white flex items-center justify-between gap-2 text-xs shrink-0">
-              <span className="font-mono text-[11.5px] font-medium text-zinc-800 truncate">
-                shell_guard_3b.pdf
-              </span>
-              <div className="flex items-center gap-1 shrink-0">
-                {SAMPLE_PAGES.map((p, idx) => (
-                  <button
-                    key={p.page}
-                    type="button"
-                    onClick={() => {
-                      setDocPageIdx(idx);
-                      setPendingSelection(null);
-                      setShowCommentBox(false);
-                    }}
-                    className={`px-2 py-0.5 rounded-md text-[11px] cursor-pointer transition-colors ${
-                      docPageIdx === idx
-                        ? 'bg-zinc-900 text-white font-medium'
-                        : 'text-zinc-500 hover:bg-zinc-100'
-                    }`}
-                  >
-                    {p.page}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Selectable Document Canvas */}
-            <div
-              ref={docContainerRef}
-              onMouseUp={handleTextMouseUp}
-              className="flex-1 overflow-y-auto p-4 space-y-4 select-text"
-            >
-              <div className="rounded-xl border border-zinc-200/80 bg-white p-5 shadow-2xs space-y-3">
-                <div className="text-[11px] font-mono text-zinc-400">
-                  {currentPage.page} · выдели любой фрагмент, чтобы оставить комментарий
-                </div>
-                <h3 className="text-sm font-semibold text-zinc-900">
-                  {currentPage.title}
-                </h3>
-                {currentPage.paragraphs.map((p, i) => (
-                  <p
-                    key={i}
-                    className="text-[13px] leading-relaxed text-zinc-700 selection:bg-amber-200/70 selection:text-zinc-950"
-                  >
-                    {p}
-                  </p>
-                ))}
-              </div>
-
-              {/* Floating Selection Action / Comment Input */}
-              {pendingSelection && (
-                <div className="rounded-xl border border-zinc-300 bg-white p-3 shadow-md space-y-2.5 text-xs">
-                  <div className="text-[11px] text-zinc-500 border-l-2 border-zinc-900 pl-2.5 line-clamp-2 italic">
-                    «{pendingSelection.quote}»
-                  </div>
-
-                  {!showCommentBox ? (
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setShowCommentBox(true)}
-                        className="px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white font-medium flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <MessageSquarePlus className="w-3.5 h-3.5" /> Комментировать
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setPendingSelection(null)}
-                        className="px-2 py-1.5 text-zinc-400 hover:text-zinc-700 cursor-pointer"
-                      >
-                        Отмена
-                      </button>
-                    </div>
-                  ) : (
-                    <form onSubmit={handleSubmitAnnotation} className="space-y-2">
-                      <input
-                        autoFocus
-                        value={commentInput}
-                        onChange={(e) => setCommentInput(e.target.value)}
-                        placeholder="Что поправить или убрать…"
-                        className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-200 focus:outline-none focus:border-zinc-400"
-                      />
-                      <div className="flex justify-end gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setPendingSelection(null);
-                            setShowCommentBox(false);
-                          }}
-                          className="px-2.5 py-1 text-zinc-500 hover:bg-zinc-100 rounded-lg cursor-pointer"
-                        >
-                          Отмена
-                        </button>
-                        <button
-                          type="submit"
-                          className="px-3 py-1 rounded-lg bg-zinc-900 text-white font-medium cursor-pointer"
-                        >
-                          Добавить в батч
-                        </button>
-                      </div>
-                    </form>
-                  )}
-                </div>
-              )}
-            </div>
-
-            {/* Accumulated Comments Tray (Codex-style) */}
-            {annotations.length > 0 && (
-              <div className="border-t border-zinc-200/80 bg-white p-3 space-y-2 max-h-44 overflow-y-auto shrink-0">
-                <div className="text-[11px] font-medium text-zinc-400">
-                  Накопленные комментарии ({annotations.length}) — уйдут в чат при отправке
-                </div>
-                {annotations.map((a) => (
-                  <div
-                    key={a.id}
-                    className="p-2 rounded-lg bg-[#FAFAFA] border border-zinc-200/70 flex items-start justify-between gap-2 text-[11.5px]"
-                  >
-                    <div className="min-w-0 space-y-0.5">
-                      <div className="text-[10.5px] font-mono text-zinc-400 truncate">
-                        {a.location} · «{a.quote}»
-                      </div>
-                      <div className="text-zinc-800">{a.comment}</div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => onRemoveAnnotation(a.id)}
-                      className="p-1 text-zinc-400 hover:text-red-600 cursor-pointer shrink-0"
-                    >
-                      <Trash2 className="w-3 h-3" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+          <PdfAnnotator
+            annotations={annotations}
+            onAddAnnotation={onAddAnnotation}
+            onRemoveAnnotation={onRemoveAnnotation}
+          />
         )}
 
         {/* 2. INTERACTIVE CONSOLE */}
