@@ -475,18 +475,31 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
                   <div className="px-1.5 text-[10px] font-medium text-zinc-400 uppercase tracking-wide mb-1">
                     Движок
                   </div>
-                  <select
-                    value={browser.engine}
-                    onChange={(e) => {
-                      onChangeEngine(e.target.value as BrowserSession['engine']);
-                      setShowMoreMenu(false);
-                    }}
-                    className="w-full px-2 py-1 rounded-md border border-zinc-200 font-mono text-[11px] text-zinc-700 bg-white cursor-pointer"
-                  >
-                    <option value="patchright-chromium">patchright-chromium</option>
-                    <option value="camoufox">camoufox</option>
-                    <option value="chromium-cdp">chromium-cdp</option>
-                  </select>
+                  <div className="space-y-0.5">
+                    {(
+                      ['patchright-chromium', 'camoufox', 'chromium-cdp'] as const
+                    ).map((eng) => {
+                      const active = browser.engine === eng;
+                      return (
+                        <button
+                          key={eng}
+                          type="button"
+                          onClick={() => {
+                            onChangeEngine(eng);
+                            setShowMoreMenu(false);
+                          }}
+                          className={`w-full px-2 py-1 rounded-md font-mono text-[11px] flex items-center justify-between cursor-pointer transition-colors ${
+                            active
+                              ? 'bg-zinc-900 text-white'
+                              : 'text-zinc-700 hover:bg-zinc-100'
+                          }`}
+                        >
+                          <span>{eng}</span>
+                          {active && <Check className="w-3 h-3" />}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 <div className="pt-1.5 border-t border-zinc-100 px-1.5 flex items-center justify-between text-zinc-500">
