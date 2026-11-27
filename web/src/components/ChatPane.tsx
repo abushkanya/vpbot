@@ -1011,44 +1011,59 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
         </div>
       )}
 
-      {/* Virtualized Message Stream (handles 300k+ messages smoothly) */}
+      {/* Virtualized Message Stream — padding-based flow (zero transform/absolute bugs in Firefox selection) */}
       <div className="relative flex-1 min-h-0 flex flex-col">
         <div
           ref={scrollRef}
           onScroll={handleScroll}
           className="flex-1 overflow-y-auto px-5 py-6"
         >
-          <div
-            className={`${containerClass} relative`}
-            style={{ height: `${rowVirtualizer.getTotalSize()}px` }}
-          >
-            {rowVirtualizer.getVirtualItems().map((virtualRow) => {
-              const msg = visibleMessages[virtualRow.index];
-              if (!msg) return null;
-              return (
-                <div
-                  key={msg.id}
-                  data-index={virtualRow.index}
-                  ref={rowVirtualizer.measureElement}
-                  className="absolute top-0 left-0 w-full pb-6"
-                  style={{
-                    transform: `translateY(${virtualRow.start}px)`,
-                  }}
-                >
-                  <MessageRow
-                    msg={msg}
-                    bot={bot}
-                    formulaCopyMode={formulaCopyMode}
-                    onApproveAction={onApproveAction}
-                    onRejectAction={onRejectAction}
-                    onSubmitSecret={onSubmitSecret}
-                    onCancelSecret={onCancelSecret}
-                    onOpenBrowserInspector={onOpenBrowserInspector}
-                  />
-                </div>
-              );
-            })}
-          </div>
+          {(() => {
+            const virtualItems = rowVirtualizer.getVirtualItems();
+            const paddingTop =
+              virtualItems.length > 0 ? Math.round(virtualItems[0].start) : 0;
+            const paddingBottom =
+              virtualItems.length > 0
+                ? Math.max(
+                    0,
+                    Math.round(
+                      rowVirtualizer.getTotalSize() -
+                        virtualItems[virtualItems.length - 1].end
+                    )
+                  )
+                : 0;
+
+            return (
+              <div
+                className={containerClass}
+                style={{ paddingTop, paddingBottom }}
+              >
+                {virtualItems.map((virtualRow) => {
+                  const msg = visibleMessages[virtualRow.index];
+                  if (!msg) return null;
+                  return (
+                    <div
+                      key={msg.id}
+                      data-index={virtualRow.index}
+                      ref={rowVirtualizer.measureElement}
+                      className="pb-6"
+                    >
+                      <MessageRow
+                        msg={msg}
+                        bot={bot}
+                        formulaCopyMode={formulaCopyMode}
+                        onApproveAction={onApproveAction}
+                        onRejectAction={onRejectAction}
+                        onSubmitSecret={onSubmitSecret}
+                        onCancelSecret={onCancelSecret}
+                        onOpenBrowserInspector={onOpenBrowserInspector}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })()}
         </div>
 
         {/* Floating Scroll-to-Bottom Button */}
