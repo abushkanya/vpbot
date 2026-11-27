@@ -2,6 +2,8 @@
 
 import asyncio
 import base64
+import json
+import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -17,6 +19,53 @@ DESKTOP_USER_AGENT = (
     "Chrome/134.0.0.0 Safari/537.36"
 )
 
+# Ported from OpenMausBot server/browser/cdp/snapshot.ts & refs.ts
+_AX_INTERACTIVE = {
+    "button", "link", "textbox", "searchbox", "checkbox", "radio", "combobox", "listbox",
+    "option", "menuitem", "menuitemcheckbox", "menuitemradio", "tab", "switch", "slider",
+    "spinbutton", "treeitem", "iframe",
+}
+_AX_VALUED = {"textbox", "searchbox", "combobox", "spinbutton", "slider"}
+_AX_FLATTENED = {"generic", "none", "presentation", "GenericContainer", "Section", "LabelText", "Div", "group-unnamed"}
+_AX_SKIPPED = {"InlineTextBox", "LineBreak", "ListMarker"}
+_AX_STYLE_CANDIDATES = {
+    "generic", "none", "presentation", "GenericContainer", "Section", "LabelText", "img",
+    "image", "listitem", "cell", "gridcell", "row", "paragraph", "StaticText", "heading",
+    "figure", "article", "group",
+}
+_REF_RE = re.compile(r"^(?:aria-ref\s*=\s*)?@?(e\d+)$")
+
+_STYLE_READ_JS = """function (...nodes) {
+  return nodes.map((node) => {
+    const element = node && node.nodeType === 1 ? node : (node && node.parentElement);
+    if (!element) return false;
+    const cursor = getComputedStyle(element).cursor;
+    const parent = element.parentElement || (element.getRootNode && element.getRootNode().host) || null;
+    return cursor === "pointer" && !(parent && getComputedStyle(parent).cursor === "pointer");
+  });
+}"""
+
+_SELECT_JS = """function (needle) {
+  const el = this;
+  if (!el || el.tagName.toLowerCase() !== "select") return { ok: false, error: "not_select" };
+  const q = String(needle || "").trim().toLowerCase();
+  const opts = Array.from(el.options || []);
+  const found =
+    opts.find(o => (o.value || "").toLowerCase() === q) ||
+    opts.find(o => (o.text || "").trim().toLowerCase() === q) ||
+    opts.find(o => (o.text || "").toLowerCase().includes(q) || (o.value || "").toLowerCase().includes(q));
+  if (!found) return { ok: false, error: "no_match", sample: opts.slice(0, 10).map(o => (o.text || o.value || "").trim()) };
+  el.value = found.value;
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+  el.dispatchEvent(new Event("change", { bubbles: true }));
+  return { ok: true, value: found.value, label: (found.text || "").trim() };
+}"""
+
+
+def _parse_ref(target: str) -> str | None:
+    m = _REF_RE.match(target.strip())
+    return m.group(1) if m else None
+
 
 @dataclass
 class BotBrowserInstance:
@@ -29,6 +78,27 @@ class BotBrowserInstance:
     tab_counter: int = 1
     last_screenshot_b64: str | None = None
     last_updated: str = "—"
+    ref_counter: int = 0
+    refs_by_id: dict[str, int] = field(default_factory=dict)
+    refs_by_node: dict[int, str] = field(default_factory=dict)
+
+    def ref_for(self, backend_node_id: int) -> str:
+        existing = self.refs_by_node.get(backend_node_id)
+        if existing:
+            return existing
+        self.ref_counter += 1
+        ref = f"e{self.ref_counter}"
+        self.refs_by_id[ref] = backend_node_id
+        self.refs_by_node[backend_node_id] = ref
+        return ref
+
+    def resolve_ref(self, target: str) -> int | None:
+        ref = _parse_ref(target)
+        return self.refs_by_id.get(ref) if ref else None
+
+    def clear_refs(self) -> None:
+        self.refs_by_id.clear()
+        self.refs_by_node.clear()
 
     def active_page(self) -> Page | None:
         page = self.tabs.get(self.active_tab_id)
@@ -346,6 +416,36 @@ class BrowserManager:
         except Exception as exc:
             return f"Eval error: {type(exc).__name__}: {exc}"
 
+    async def _cdp_click_node(self, cdp: CDPSession, backend_node_id: int) -> None:
+        """Click a Chrome backendDOMNodeId via scrollIntoView + boxModel CDP mouse events, falling back to DOM click."""
+        try:
+            await cdp.send("DOM.scrollIntoViewIfNeeded", {"backendNodeId": backend_node_id})
+        except Exception:
+            pass
+        try:
+            box = await cdp.send("DOM.getBoxModel", {"backendNodeId": backend_node_id})
+            quad = box.get("model", {}).get("content") or box.get("model", {}).get("border")
+            if quad and len(quad) >= 8:
+                xs = [quad[0], quad[2], quad[4], quad[6]]
+                ys = [quad[1], quad[3], quad[5], quad[7]]
+                cx = sum(xs) / 4.0
+                cy = sum(ys) / 4.0
+                if max(xs) - min(xs) >= 1 and max(ys) - min(ys) >= 1:
+                    await cdp.send("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": cx, "y": cy})
+                    await cdp.send("Input.dispatchMouseEvent", {"type": "mousePressed", "x": cx, "y": cy, "button": "left", "clickCount": 1})
+                    await cdp.send("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": cx, "y": cy, "button": "left", "clickCount": 1})
+                    return
+        except Exception:
+            pass
+        resolved = await cdp.send("DOM.resolveNode", {"backendNodeId": backend_node_id})
+        obj_id = resolved.get("object", {}).get("objectId")
+        if not obj_id:
+            raise RuntimeError("Node is no longer attached to DOM; call browser_snapshot again.")
+        await cdp.send(
+            "Runtime.callFunctionOn",
+            {"objectId": obj_id, "functionDeclaration": "function() { this.click(); }"},
+        )
+
     async def click_target(self, bot_id: str, target: str) -> str:
         inst = self._instances.get(bot_id)
         if not inst or not inst.active_page():
@@ -354,19 +454,28 @@ class BrowserManager:
         assert page is not None
         before = await self._capture_page_state(page)
         try:
-            loc = self._resolve_locator(page, target)
-            try:
-                await loc.click(timeout=6000)
-            except Exception:
-                if not target.strip().startswith("@e"):
+            backend_id = inst.resolve_ref(target)
+            if backend_id is not None:
+                cdp = await inst.context.new_cdp_session(page)
+                try:
+                    await self._cdp_click_node(cdp, backend_id)
+                finally:
+                    await cdp.detach()
+            elif _parse_ref(target):
+                return f"Stale ref '{target}'. Call browser_snapshot to get fresh refs."
+            else:
+                loc = page.locator(target.strip()).first
+                try:
+                    await loc.click(timeout=5000)
+                except Exception:
                     try:
-                        await page.get_by_text(target.strip(), exact=False).first.click(timeout=4000)
+                        await page.get_by_text(target.strip(), exact=False).first.click(timeout=3500)
                     except Exception:
-                        await loc.click(force=True, timeout=4000)
-                else:
-                    await loc.click(force=True, timeout=4000)
+                        await loc.click(force=True, timeout=3500)
             await asyncio.sleep(0.45)
             after = await self._capture_page_state(page)
+            if after["url"] != before["url"]:
+                inst.clear_refs()
             diff = self._describe_page_change(before, after)
             return f"Clicked '{target}'. {diff}"
         except Exception as exc:
@@ -382,12 +491,60 @@ class BrowserManager:
         assert page is not None
         before = await self._capture_page_state(page)
         try:
-            loc = self._resolve_locator(page, target)
-            tag = await loc.evaluate("el => el.tagName.toLowerCase()")
-            if tag == "select":
-                return await self.select_option(bot_id, target, value)
-            await loc.click(timeout=6000)
-            await loc.fill(value, timeout=6000)
+            backend_id = inst.resolve_ref(target)
+            if backend_id is not None:
+                cdp = await inst.context.new_cdp_session(page)
+                try:
+                    resolved = await cdp.send("DOM.resolveNode", {"backendNodeId": backend_id})
+                    obj_id = resolved.get("object", {}).get("objectId")
+                    if not obj_id:
+                        return f"Stale ref '{target}'. Call browser_snapshot again."
+                    tag_res = await cdp.send(
+                        "Runtime.callFunctionOn",
+                        {
+                            "objectId": obj_id,
+                            "functionDeclaration": "function() { return (this.tagName || '').toLowerCase(); }",
+                            "returnByValue": True,
+                        },
+                    )
+                    tag = str(tag_res.get("result", {}).get("value") or "")
+                    if tag == "select":
+                        await cdp.detach()
+                        return await self.select_option(bot_id, target, value)
+                    await self._cdp_click_node(cdp, backend_id)
+                    await cdp.send(
+                        "Runtime.callFunctionOn",
+                        {
+                            "objectId": obj_id,
+                            "functionDeclaration": """function(val) {
+                                this.focus();
+                                if ('value' in this) {
+                                    this.value = val;
+                                    this.dispatchEvent(new Event('input', { bubbles: true }));
+                                    this.dispatchEvent(new Event('change', { bubbles: true }));
+                                } else if (this.isContentEditable) {
+                                    this.textContent = val;
+                                    this.dispatchEvent(new Event('input', { bubbles: true }));
+                                }
+                            }""",
+                            "arguments": [{"value": value}],
+                        },
+                    )
+                finally:
+                    try:
+                        await cdp.detach()
+                    except Exception:
+                        pass
+            elif _parse_ref(target):
+                return f"Stale ref '{target}'. Call browser_snapshot to get fresh refs."
+            else:
+                loc = page.locator(target.strip()).first
+                tag = await loc.evaluate("el => el.tagName.toLowerCase()")
+                if tag == "select":
+                    return await self.select_option(bot_id, target, value)
+                await loc.click(timeout=5000)
+                await loc.fill(value, timeout=5000)
+
             if press_enter:
                 await page.keyboard.press("Enter")
                 await asyncio.sleep(0.5)
@@ -400,6 +557,7 @@ class BrowserManager:
             return f"Fill failed on '{target}': {type(exc).__name__}: {exc}"
 
     async def select_option(self, bot_id: str, target: str, value: str) -> str:
+        """Fast 1ms JS select matching value -> exact label -> substring label (OpenMausBot actions.ts pattern)."""
         inst = self._instances.get(bot_id)
         if not inst or not inst.active_page():
             return "Browser is not open."
@@ -407,34 +565,55 @@ class BrowserManager:
         assert page is not None
         before = await self._capture_page_state(page)
         try:
-            loc = self._resolve_locator(page, target)
-            try:
-                await loc.select_option(value=value, force=True, timeout=4000)
-            except Exception:
+            backend_id = inst.resolve_ref(target)
+            res: dict[str, Any] = {}
+            if backend_id is not None:
+                cdp = await inst.context.new_cdp_session(page)
                 try:
-                    await loc.select_option(label=value, force=True, timeout=4000)
-                except Exception:
-                    matched = await loc.evaluate(
-                        """(el, needle) => {
-                            const q = needle.toLowerCase();
-                            const opts = Array.from(el.options || []);
-                            const found = opts.find(o =>
-                                (o.value || '').toLowerCase() === q ||
-                                (o.text || '').toLowerCase().includes(q)
-                            );
-                            if (!found) return null;
-                            el.value = found.value;
-                            el.dispatchEvent(new Event('change', { bubbles: true }));
-                            return found.text.trim() + ' (' + found.value + ')';
-                        }""",
-                        value,
+                    resolved = await cdp.send("DOM.resolveNode", {"backendNodeId": backend_id})
+                    obj_id = resolved.get("object", {}).get("objectId")
+                    if not obj_id:
+                        return f"Stale ref '{target}'. Call browser_snapshot again."
+                    call = await cdp.send(
+                        "Runtime.callFunctionOn",
+                        {
+                            "objectId": obj_id,
+                            "functionDeclaration": _SELECT_JS,
+                            "arguments": [{"value": value}],
+                            "returnByValue": True,
+                        },
                     )
-                    if not matched:
-                        return f"No option matching '{value}' found in '{target}'."
-            await asyncio.sleep(0.35)
+                    res = call.get("result", {}).get("value") or {}
+                finally:
+                    await cdp.detach()
+            elif _parse_ref(target):
+                return f"Stale ref '{target}'. Call browser_snapshot to get fresh refs."
+            else:
+                loc = page.locator(target.strip()).first
+                res = await loc.evaluate(
+                    """(el, needle) => {
+                        if (!el || el.tagName.toLowerCase() !== 'select') return { ok: false, error: 'not_select' };
+                        const q = String(needle || '').trim().toLowerCase();
+                        const opts = Array.from(el.options || []);
+                        const found =
+                            opts.find(o => (o.value || '').toLowerCase() === q) ||
+                            opts.find(o => (o.text || '').trim().toLowerCase() === q) ||
+                            opts.find(o => (o.text || '').toLowerCase().includes(q) || (o.value || '').toLowerCase().includes(q));
+                        if (!found) return { ok: false, error: 'no_match', sample: opts.slice(0, 10).map(o => (o.text || o.value || '').trim()) };
+                        el.value = found.value;
+                        el.dispatchEvent(new Event('input', { bubbles: true }));
+                        el.dispatchEvent(new Event('change', { bubbles: true }));
+                        return { ok: true, value: found.value, label: (found.text || '').trim() };
+                    }""",
+                    value,
+                )
+
+            if not res.get("ok"):
+                return f"Select failed on '{target}': {res}"
+            await asyncio.sleep(0.3)
             after = await self._capture_page_state(page)
             diff = self._describe_page_change(before, after)
-            return f"Selected '{value}' in '{target}'. {diff}"
+            return f"Selected '{res.get('label') or value}' in '{target}'. {diff}"
         except Exception as exc:
             return f"Select failed on '{target}': {type(exc).__name__}: {exc}"
 
@@ -447,89 +626,208 @@ class BrowserManager:
         try:
             await page.mouse.wheel(0, delta_y)
             await asyncio.sleep(0.35)
-            await self._snapshot(inst)
             return f"Scrolled by {delta_y}px. Current URL: {page.url}"
         except Exception as exc:
             return f"Scroll failed: {type(exc).__name__}: {exc}"
 
-    async def snapshot_refs(self, bot_id: str, limit: int = 60) -> str:
-        """Stamp visible interactive elements with @e1, @e2... refs and return compact map."""
+    async def snapshot_refs(self, bot_id: str, max_chars: int = 24000) -> str:
+        """Full CDP Accessibility.getFullAXTree snapshot with backendDOMNodeId refs & cursor:pointer detection (OpenMausBot snapshot.ts port)."""
         inst = self._instances.get(bot_id)
         if not inst or not inst.active_page():
             return "Browser is not open."
         page = inst.active_page()
         assert page is not None
+        cdp = await inst.context.new_cdp_session(page)
         try:
             title = await page.title()
-            items = await page.evaluate(
-                """(limit) => {
-                    document.querySelectorAll('[data-vpbot-ref]').forEach(el => el.removeAttribute('data-vpbot-ref'));
-                    const interactiveTags = new Set(['button', 'a', 'input', 'textarea', 'select', 'summary']);
-                    const interactiveRoles = new Set([
-                        'button', 'link', 'textbox', 'combobox', 'option',
-                        'menuitem', 'tab', 'checkbox', 'radio', 'switch', 'gridcell'
-                    ]);
-                    const all = Array.from(document.querySelectorAll('*'));
-                    const out = [];
-                    let idx = 0;
-                    for (const el of all) {
-                        const tag = el.tagName.toLowerCase();
-                        if (tag === 'input' && (el.type || '').toLowerCase() === 'hidden') continue;
-                        const role = (el.getAttribute('role') || '').toLowerCase();
-                        const style = window.getComputedStyle(el);
-                        const r = el.getBoundingClientRect();
-                        const isHidden = style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0';
+            ax_resp = await cdp.send("Accessibility.getFullAXTree")
+            nodes: list[dict[str, Any]] = ax_resp.get("nodes", [])
+            by_id = {n["nodeId"]: n for n in nodes if "nodeId" in n}
+            root = next((n for n in nodes if not n.get("parentId")), nodes[0] if nodes else None)
 
-                        const isNative = interactiveTags.has(tag) && (tag !== 'a' || el.hasAttribute('href'));
-                        const isAria = interactiveRoles.has(role);
-                        const isEditable = el.isContentEditable;
-                        const isPointerLeaf = (
-                            style.cursor === 'pointer' &&
-                            el.children.length <= 2 &&
-                            (el.innerText || '').trim().length > 0 &&
-                            (el.innerText || '').trim().length <= 60
-                        );
+            def _ax_text(val: Any) -> str:
+                if not isinstance(val, dict):
+                    return ""
+                v = val.get("value")
+                return "" if v is None else str(v)
 
-                        if (!isNative && !isAria && !isEditable && !isPointerLeaf) continue;
-                        if (tag !== 'select' && (isHidden || r.width < 4 || r.height < 4)) continue;
-                        if (tag !== 'select' && (r.bottom < 0 || r.top > window.innerHeight + 600)) continue;
-                        // Avoid duplicating child pointer elements inside an already-tagged interactive parent
-                        if (!isNative && el.closest('[data-vpbot-ref]')) continue;
+            def _clean(s: str, limit: int) -> str:
+                c = " ".join(s.split())
+                return c[: limit - 1] + "…" if len(c) > limit else c
 
-                        idx += 1;
-                        const ref = 'e' + idx;
-                        el.setAttribute('data-vpbot-ref', ref);
+            def _out_role(role: str) -> str:
+                if role == "StaticText":
+                    return "text"
+                if role in ("Iframe", "IframePresentational"):
+                    return "iframe"
+                if len(role) > 1 and role[0].isupper() and role[1].islower():
+                    return role[0].lower() + role[1:]
+                return role
 
-                        const label = (
-                            el.getAttribute('aria-label') ||
-                            el.getAttribute('placeholder') ||
-                            el.getAttribute('title') ||
-                            el.getAttribute('name') ||
-                            ''
-                        ).trim().slice(0, 50);
+            budget = [6000]
 
-                        if (tag === 'select') {
-                            const opts = Array.from(el.options || [])
-                                .map(o => (o.text || o.value || '').trim())
-                                .filter(Boolean)
-                                .slice(0, 8)
-                                .join(', ');
-                            out.push(`@${ref} select name="${el.name || el.id}" label="${label}" options=[${opts}]`);
-                        } else {
-                            const txt = (el.innerText || el.value || '').trim().replace(/\\s+/g, ' ').slice(0, 60);
-                            const typeAttr = tag === 'input' ? `[${el.type || 'text'}]` : (role ? `[role=${role}]` : '');
-                            out.push(`@${ref} ${tag}${typeAttr} label="${label}" text="${txt}"`);
-                        }
-                        if (out.length >= limit) break;
+            def _build(node: dict[str, Any] | None) -> list[dict[str, Any]]:
+                if not node or budget[0] <= 0:
+                    return []
+                role = _ax_text(node.get("role"))
+                if role in _AX_SKIPPED:
+                    return []
+                children: list[dict[str, Any]] = []
+                for cid in node.get("childIds") or []:
+                    children.extend(_build(by_id.get(cid)))
+                if node.get("ignored") or role in ("RootWebArea", "WebArea"):
+                    return children
+                budget[0] -= 1
+                props = {
+                    p["name"]: _ax_text(p.get("value")) if isinstance(p.get("value"), dict) else p.get("value")
+                    for p in (node.get("properties") or [])
+                    if "name" in p
+                }
+                return [
+                    {
+                        "role": role,
+                        "name": _clean(_ax_text(node.get("name")), 160),
+                        "value": _ax_text(node.get("value")),
+                        "props": props,
+                        "backend_id": node.get("backendDOMNodeId"),
+                        "children": children,
+                        "pointer": False,
                     }
-                    return out;
-                }""",
-                limit,
-            )
-            header = f"URL: {page.url}\nTitle: {title}\nInteractive elements (use @eN with browser_click / browser_fill / browser_select):"
-            return header + "\n" + ("\n".join(items) if items else "(none)")
+                ]
+
+            items = _build(root)
+
+            # Batch cursor:pointer detection on style candidates (up to 300 nodes, single CDP Runtime.callFunctionOn)
+            candidates: list[dict[str, Any]] = []
+
+            def _collect_candidates(it: dict[str, Any]) -> None:
+                if len(candidates) < 300 and it["backend_id"] is not None and it["role"] in _AX_STYLE_CANDIDATES:
+                    candidates.append(it)
+                for ch in it["children"]:
+                    _collect_candidates(ch)
+
+            for it in items:
+                _collect_candidates(it)
+
+            if candidates:
+                group = f"vpbot-snap-{bot_id}"
+                try:
+                    resolved_pairs: list[tuple[dict[str, Any], str]] = []
+                    for it in candidates:
+                        try:
+                            r = await cdp.send(
+                                "DOM.resolveNode",
+                                {"backendNodeId": it["backend_id"], "objectGroup": group},
+                            )
+                            oid = r.get("object", {}).get("objectId")
+                            if oid:
+                                resolved_pairs.append((it, oid))
+                        except Exception:
+                            pass
+                    if resolved_pairs:
+                        call = await cdp.send(
+                            "Runtime.callFunctionOn",
+                            {
+                                "objectId": resolved_pairs[0][1],
+                                "functionDeclaration": _STYLE_READ_JS,
+                                "arguments": [{"objectId": oid} for _, oid in resolved_pairs],
+                                "returnByValue": True,
+                            },
+                        )
+                        flags = call.get("result", {}).get("value") or []
+                        for (it, _), is_ptr in zip(resolved_pairs, flags):
+                            if is_ptr and _out_role(it["role"]) not in _AX_INTERACTIVE:
+                                it["pointer"] = True
+                except Exception:
+                    pass
+                finally:
+                    try:
+                        await cdp.send("Runtime.releaseObjectGroup", {"objectGroup": group})
+                    except Exception:
+                        pass
+
+            lines: list[str] = []
+
+            def _only_text(it: dict[str, Any]) -> str | None:
+                chs = it["children"]
+                if not chs:
+                    return None
+                if all(c["role"] == "StaticText" and not c["children"] and not c["pointer"] for c in chs):
+                    return _clean(" ".join(c["name"] for c in chs), 200)
+                return None
+
+            def _render(it: dict[str, Any], depth: int) -> None:
+                if len(lines) >= 2500:
+                    return
+                role = _out_role(it["role"])
+                interactive = role in _AX_INTERACTIVE or it["pointer"]
+                if it["role"] in _AX_FLATTENED and not it["name"] and not interactive:
+                    for ch in it["children"]:
+                        _render(ch, depth)
+                    return
+                indent = "  " * min(depth, 10)
+                if it["role"] == "StaticText":
+                    c = _clean(it["name"], 200)
+                    if c:
+                        lines.append(f"{indent}- text: {c}")
+                    return
+
+                ref = inst.ref_for(it["backend_id"]) if interactive and it["backend_id"] is not None else None
+                parts = [f"{indent}- {role}"]
+                if it["name"]:
+                    parts.append(json.dumps(it["name"], ensure_ascii=False))
+                props = it["props"]
+                if props.get("checked") in ("true", True):
+                    parts.append("[checked]")
+                if props.get("disabled") in ("true", True):
+                    parts.append("[disabled]")
+                if props.get("expanded") in ("true", True):
+                    parts.append("[expanded]")
+                if props.get("selected") in ("true", True):
+                    parts.append("[selected]")
+                if ref:
+                    parts.append(f"[ref=@{ref}]")
+                if role in _AX_VALUED and it["value"]:
+                    parts.append(f'[value={json.dumps(_clean(it["value"], 80), ensure_ascii=False)}]')
+                if it["pointer"]:
+                    parts.append("[cursor=pointer]")
+                header = " ".join(parts)
+
+                if role in _AX_VALUED:
+                    lines.append(header)
+                    return
+
+                inline = _only_text(it)
+                if inline is not None:
+                    lines.append(header if (inline == it["name"] or not inline) else f"{header}: {inline}")
+                    return
+
+                at = len(lines)
+                lines.append(header)
+                for ch in it["children"]:
+                    if ch["role"] == "StaticText" and _clean(ch["name"], 200) == it["name"]:
+                        continue
+                    _render(ch, depth + 1)
+                if len(lines) > at + 1:
+                    lines[at] = f"{header}:"
+
+            for it in items:
+                _render(it, 0)
+
+            tree = "\n".join(lines)
+            if len(tree) > max_chars:
+                # Keep both top and bottom (popups/modals/calendars mount at end of body!)
+                half = max_chars // 2 - 40
+                tree = tree[:half] + "\n... (middle truncated) ...\n" + tree[-half:]
+            header = f"URL: {page.url}\nTitle: {title}\nAccessibility tree (pass @eN to browser_click / browser_fill / browser_select):"
+            return header + "\n" + (tree or "(empty)")
         except Exception as exc:
             return f"Snapshot failed: {type(exc).__name__}: {exc}"
+        finally:
+            try:
+                await cdp.detach()
+            except Exception:
+                pass
 
     async def extract_text(self, bot_id: str, max_chars: int = 8000) -> str:
         inst = self._instances.get(bot_id)
