@@ -1,0 +1,42 @@
+services:
+  postgres:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: vpbot
+      POSTGRES_PASSWORD: vpbot_local_password
+      POSTGRES_DB: vpbot
+    volumes:
+      - vpbot_pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vpbot -d vpbot"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  vpbot:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "8000"
+      DATA_DIR: "/app/data"
+      DATABASE_URL: "postgresql+asyncpg://vpbot:vpbot_local_password@postgres:5432/vpbot"
+      CORS_ORIGINS: "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000,http://127.0.0.1:8000"
+    ports:
+      - "5173:8000"
+      - "8000:8000"
+    shm_size: "512m"
+    volumes:
+      - vpbot_data:/app/data
+
+volumes:
+  vpbot_pgdata:
+  vpbot_data:

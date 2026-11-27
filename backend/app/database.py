@@ -32,17 +32,21 @@ async def init_db() -> None:
 
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
-        # Ensure new columns exist on existing SQLite databases without wiping user data
-        for stmt in [
-            "ALTER TABLE user_profile ADD COLUMN guard_mode VARCHAR(16) DEFAULT 'auto'",
-            "ALTER TABLE user_profile ADD COLUMN context_window_tokens INTEGER DEFAULT 500000",
-            "ALTER TABLE user_profile ADD COLUMN compact_threshold_tokens INTEGER DEFAULT 400000",
-            "ALTER TABLE messages ADD COLUMN segments_json TEXT",
-        ]:
-            try:
+
+    is_pg = settings.resolved_database_url.startswith("postgresql")
+    if_not_exists = "IF NOT EXISTS " if is_pg else ""
+    stmts = [
+        f"ALTER TABLE user_profile ADD COLUMN {if_not_exists}guard_mode VARCHAR(16) DEFAULT 'auto'",
+        f"ALTER TABLE user_profile ADD COLUMN {if_not_exists}context_window_tokens INTEGER DEFAULT 500000",
+        f"ALTER TABLE user_profile ADD COLUMN {if_not_exists}compact_threshold_tokens INTEGER DEFAULT 400000",
+        f"ALTER TABLE messages ADD COLUMN {if_not_exists}segments_json TEXT",
+    ]
+    for stmt in stmts:
+        try:
+            async with engine.begin() as conn:
                 await conn.execute(text(stmt))
-            except Exception:
-                pass
+        except Exception:
+            pass
 
 
 async def get_db() -> AsyncGenerator[AsyncSession, None]:

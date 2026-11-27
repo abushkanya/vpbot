@@ -156,6 +156,9 @@ class BrowserManager:
             )
             profile_dir.mkdir(parents=True, exist_ok=True)
 
+            import platform as _plat
+
+            is_linux = _plat.system().lower() == "linux"
             launch_kwargs: dict[str, Any] = {
                 "user_data_dir": str(profile_dir),
                 "headless": True,
@@ -163,6 +166,7 @@ class BrowserManager:
                 "locale": "en-US",
                 "user_agent": DESKTOP_USER_AGENT,
                 "ignore_https_errors": True,
+                "args": ["--no-sandbox", "--disable-dev-shm-usage"] if is_linux else [],
             }
 
             # Prefer real system Chrome, then Playwright's full Chromium binary, then default.

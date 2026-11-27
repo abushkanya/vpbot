@@ -192,13 +192,38 @@ async def _build_tools(
 ) -> list[Any]:
     guard_mode = profile.guard_mode if profile and profile.guard_mode else "auto"
 
+    # Collect sensitive strings (API key + Vault secret values) to redact before sending tool output to LLM
+    _secret_values: list[str] = []
+    if settings.openai_compatible_key and len(settings.openai_compatible_key) >= 6:
+        _secret_values.append(settings.openai_compatible_key)
+    try:
+        v_rows = (await db.execute(select(VaultSecretRow))).scalars().all()
+        for vr in v_rows:
+            try:
+                for val in vault_crypto.decrypt_json(vr.payload_enc).values():
+                    sv = str(val)
+                    if len(sv) >= 6:
+                        _secret_values.append(sv)
+            except Exception:
+                pass
+    except Exception:
+        pass
+
+    def _scrub(text: str) -> str:
+        out = text
+        for sv in _secret_values:
+            if sv in out:
+                out = out.replace(sv, "[REDACTED]")
+        return out
+
     def _log(tool_name: str, category: str, inp: str, out: str, dur_ms: int, status: str = "done") -> None:
+        clean_out = _scrub(out)
         entry = {
             "id": f"tc-{int(time.time() * 1000)}-{len(tool_log)}",
             "tool": tool_name,
             "category": category,
-            "input": inp[:400],
-            "output": out[:800],
+            "input": _scrub(inp)[:400],
+            "output": clean_out[:800],
             "durationMs": dur_ms,
             "status": status,
         }
@@ -255,7 +280,7 @@ async def _build_tools(
             out = f"File not found: {target}"
             _log("code.read", "system", str(target), out, 0, "error")
             return out
-        text = target.read_text(encoding="utf-8", errors="replace")[:16000]
+        text = _scrub(target.read_text(encoding="utf-8", errors="replace")[:16000])
         _log("code.read", "system", str(target), f"Read {len(text)} chars", int((time.perf_counter() - t0) * 1000))
         return text
 
@@ -311,7 +336,7 @@ async def _build_tools(
         if target.is_local:
             code, output = await _run_local_command(command, cwd=bot.workspace_dir)
             dur = int((time.perf_counter() - t0) * 1000)
-            res = f"[exit {code}]\n{output}" if output else f"[exit {code}]"
+            res = _scrub(f"[exit {code}]\n{output}" if output else f"[exit {code}]")
             _log("host.run", "ssh", f"{target.name}: {command}", res, dur, "done" if code == 0 else "error")
             return res
 
@@ -319,7 +344,7 @@ async def _build_tools(
 
         code, output = await run_ssh_command(target, command)
         dur = int((time.perf_counter() - t0) * 1000)
-        res = f"[exit {code}]\n{output}" if output else f"[exit {code}]"
+        res = _scrub(f"[exit {code}]\n{output}" if output else f"[exit {code}]")
         _log("ssh.run", "ssh", f"{target.name}: {command}", res, dur, "done" if code == 0 else "error")
         return res
 
@@ -689,7 +714,7 @@ async def _build_tools(
             target = allowed_servers[0]
         if not target:
             return "No allowed hosts."
-        out = get_console_recent(target.id, max_lines=max(5, min(120, max_lines)))
+        out = _scrub(get_console_recent(target.id, max_lines=max(5, min(120, max_lines))))
         _log("console.read", "ssh", target.name, out[:400], int((time.perf_counter() - t0) * 1000))
         return f"Recent interactive console ({target.name}):\n{out}"
 

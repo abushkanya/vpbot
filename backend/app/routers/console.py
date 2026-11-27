@@ -62,7 +62,11 @@ async def console_ws(ws: WebSocket, server_id: str) -> None:
 
 async def _bridge_local_shell(ws: WebSocket, server: ServerHostRow) -> None:
     is_win = platform.system().lower().startswith("win")
-    cmd = ["pwsh", "-NoLogo", "-NoProfile", "-NoExit"] if is_win else ["/bin/bash", "-i"]
+    if not is_win:
+        await _bridge_unix_pty(ws, server)
+        return
+
+    cmd = ["pwsh", "-NoLogo", "-NoProfile", "-NoExit"]
     proc = await asyncio.create_subprocess_exec(
         *cmd,
         stdin=asyncio.subprocess.PIPE,
@@ -137,6 +141,106 @@ async def _bridge_local_shell(ws: WebSocket, server: ServerHostRow) -> None:
             proc.terminate()
         except Exception:
             pass
+
+
+async def _bridge_unix_pty(ws: WebSocket, server: ServerHostRow) -> None:
+    """Real POSIX PTY (/bin/bash -i) for Linux containers & VPS hosts."""
+    import fcntl
+    import os
+    import pty
+    import signal
+    import struct
+    import termios
+
+    master_fd, slave_fd = pty.openpty()
+    fcntl.ioctl(slave_fd, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
+    env = {**os.environ, "TERM": "xterm-256color"}
+    proc = await asyncio.create_subprocess_exec(
+        "/bin/bash",
+        "-i",
+        stdin=slave_fd,
+        stdout=slave_fd,
+        stderr=slave_fd,
+        env=env,
+        start_new_session=True,
+    )
+    os.close(slave_fd)
+
+    await ws.send_text(f"\x1b[90m[connected] linux bash PTY ({server.name})\x1b[0m\r\n")
+    loop = asyncio.get_running_loop()
+    out_queue: asyncio.Queue[bytes | None] = asyncio.Queue()
+
+    def _on_readable() -> None:
+        try:
+            data = os.read(master_fd, 4096)
+            if not data:
+                loop.remove_reader(master_fd)
+                out_queue.put_nowait(None)
+                return
+            out_queue.put_nowait(data)
+        except OSError:
+            try:
+                loop.remove_reader(master_fd)
+            except Exception:
+                pass
+            out_queue.put_nowait(None)
+
+    loop.add_reader(master_fd, _on_readable)
+
+    async def sender() -> None:
+        try:
+            while True:
+                data = await out_queue.get()
+                if data is None:
+                    break
+                text = data.decode("utf-8", errors="replace")
+                record_console_chunk(server.id, text)
+                await ws.send_text(text)
+        except Exception:
+            pass
+
+    send_task = asyncio.create_task(sender())
+    cmd_buf = ""
+    try:
+        while True:
+            raw = await ws.receive_text()
+            if raw.startswith("{"):
+                try:
+                    msg = json.loads(raw)
+                    if msg.get("type") == "resize":
+                        cols = max(20, int(msg.get("cols", 100)))
+                        rows = max(5, int(msg.get("rows", 30)))
+                        fcntl.ioctl(master_fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+                        continue
+                except Exception:
+                    pass
+            if raw == "\r" and cmd_buf.strip():
+                record_console_chunk(server.id, cmd_buf, prefix="[user] $ ")
+                cmd_buf = ""
+            elif raw in ("\x7f", "\b"):
+                cmd_buf = cmd_buf[:-1]
+            elif len(raw) == 1 and raw.isprintable():
+                cmd_buf += raw
+            os.write(master_fd, raw.encode("utf-8"))
+    except WebSocketDisconnect:
+        pass
+    finally:
+        send_task.cancel()
+        try:
+            loop.remove_reader(master_fd)
+        except Exception:
+            pass
+        try:
+            os.close(master_fd)
+        except Exception:
+            pass
+        try:
+            os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+        except Exception:
+            try:
+                proc.terminate()
+            except Exception:
+                pass
 
 
 async def _bridge_ssh_pty(ws: WebSocket, server: ServerHostRow) -> None:
