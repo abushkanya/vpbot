@@ -23,9 +23,12 @@ export const Select: React.FC<SelectProps> = ({
   mono = false,
 }) => {
   const [open, setOpen] = useState(false);
-  const [pos, setPos] = useState<{ top: number; left: number; width: number } | null>(
-    null
-  );
+  const [pos, setPos] = useState<{
+    top: number;
+    left?: number;
+    right?: number;
+    minWidth: number;
+  } | null>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
 
   const selected = options.find((o) => o.value === value) ?? options[0];
@@ -35,15 +38,28 @@ export const Select: React.FC<SelectProps> = ({
     const updatePos = () => {
       const rect = btnRef.current?.getBoundingClientRect();
       if (!rect) return;
-      const menuWidth = Math.max(rect.width, 160);
-      const left = Math.min(rect.left, window.innerWidth - menuWidth - 8);
+      const minWidth = Math.max(rect.width, 160);
       const spaceBelow = window.innerHeight - rect.bottom;
-      const estHeight = Math.min(options.length * 30 + 12, 240);
+      const estHeight = Math.min(options.length * 32 + 12, 240);
       const top =
         spaceBelow < estHeight && rect.top > estHeight
           ? rect.top - estHeight - 4
           : rect.bottom + 4;
-      setPos({ top, left: Math.max(8, left), width: menuWidth });
+
+      const alignRight = rect.left + rect.width / 2 > window.innerWidth / 2;
+      if (alignRight) {
+        setPos({
+          top: Math.max(8, top),
+          right: Math.max(8, window.innerWidth - rect.right),
+          minWidth,
+        });
+      } else {
+        setPos({
+          top: Math.max(8, top),
+          left: Math.max(8, rect.left),
+          minWidth,
+        });
+      }
     };
     updatePos();
     const onKey = (e: KeyboardEvent) => {
@@ -86,7 +102,13 @@ export const Select: React.FC<SelectProps> = ({
               onClick={() => setOpen(false)}
             />
             <div
-              style={{ top: pos.top, left: pos.left, minWidth: pos.width }}
+              style={{
+                top: pos.top,
+                left: pos.left,
+                right: pos.right,
+                minWidth: pos.minWidth,
+                maxWidth: 'calc(100vw - 16px)',
+              }}
               className="fixed z-[91] max-h-60 overflow-y-auto rounded-xl border border-zinc-200 bg-white shadow-xl p-1 space-y-0.5"
             >
               {options.map((opt) => {
