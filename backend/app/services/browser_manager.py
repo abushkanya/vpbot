@@ -79,12 +79,24 @@ class BrowserManager:
             )
             profile_dir.mkdir(parents=True, exist_ok=True)
 
-            context = await pw.chromium.launch_persistent_context(
-                user_data_dir=str(profile_dir),
-                headless=True,
-                viewport={"width": 1280, "height": 800},
-                ignore_https_errors=True,
-            )
+            launch_kwargs: dict[str, Any] = {
+                "user_data_dir": str(profile_dir),
+                "headless": True,
+                "viewport": {"width": 1280, "height": 800},
+                "locale": "en-US",
+                "user_agent": (
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) "
+                    "Chrome/134.0.0.0 Safari/537.36"
+                ),
+                "ignore_https_errors": True,
+            }
+            try:
+                context = await pw.chromium.launch_persistent_context(
+                    channel="chromium", **launch_kwargs
+                )
+            except Exception:
+                context = await pw.chromium.launch_persistent_context(**launch_kwargs)
             page = context.pages[0] if context.pages else await context.new_page()
             inst = BotBrowserInstance(
                 bot_id=bot_id,
@@ -224,10 +236,69 @@ class BrowserManager:
             return "Browser is not open."
         page = inst.active_page()
         assert page is not None
-        await page.locator(selector).first.click(timeout=10000)
-        await asyncio.sleep(0.3)
+        try:
+            await page.locator(selector).first.click(timeout=10000)
+        except Exception:
+            await page.get_by_text(selector, exact=False).first.click(timeout=8000)
+        await asyncio.sleep(0.4)
         await self._snapshot(inst)
         return f"Clicked '{selector}'. Current URL: {page.url}"
+
+    async def fill_input(self, bot_id: str, selector: str, value: str, press_enter: bool = False) -> str:
+        inst = self._instances.get(bot_id)
+        if not inst or not inst.active_page():
+            return "Browser is not open."
+        page = inst.active_page()
+        assert page is not None
+        loc = page.locator(selector).first
+        await loc.click(timeout=10000)
+        await loc.fill(value, timeout=10000)
+        if press_enter:
+            await page.keyboard.press("Enter")
+            await asyncio.sleep(0.5)
+        else:
+            await asyncio.sleep(0.25)
+        await self._snapshot(inst)
+        return f"Filled '{selector}' with '{value}'. Current URL: {page.url}"
+
+    async def scroll_page(self, bot_id: str, delta_y: int = 600) -> str:
+        inst = self._instances.get(bot_id)
+        if not inst or not inst.active_page():
+            return "Browser is not open."
+        page = inst.active_page()
+        assert page is not None
+        await page.mouse.wheel(0, delta_y)
+        await asyncio.sleep(0.35)
+        await self._snapshot(inst)
+        return f"Scrolled by {delta_y}px. Current URL: {page.url}"
+
+    async def list_elements(self, bot_id: str, limit: int = 40) -> str:
+        inst = self._instances.get(bot_id)
+        if not inst or not inst.active_page():
+            return "Browser is not open."
+        page = inst.active_page()
+        assert page is not None
+        items = await page.evaluate(
+            """(limit) => {
+                const els = Array.from(document.querySelectorAll('input, button, select, textarea, a[href], [role="button"], [role="combobox"]'));
+                const out = [];
+                for (const el of els) {
+                    const r = el.getBoundingClientRect();
+                    if (r.width < 2 || r.height < 2) continue;
+                    const tag = el.tagName.toLowerCase();
+                    const id = el.id ? '#' + el.id : '';
+                    const name = el.getAttribute('name') ? `[name="${el.getAttribute('name')}"]` : '';
+                    const ph = el.getAttribute('placeholder') || el.getAttribute('aria-label') || '';
+                    const txt = (el.innerText || el.value || '').trim().replace(/\\s+/g, ' ').slice(0, 60);
+                    const sel = id || (name ? tag + name : (ph ? `${tag}[placeholder="${ph.slice(0, 40)}"]` : tag));
+                    out.push(`${tag} | sel=${sel} | label="${ph}" | text="${txt}"`);
+                    if (out.length >= limit) break;
+                }
+                return out;
+            }""",
+            limit,
+        )
+        return "\n".join(items) if items else "(no visible interactive elements)"
 
     async def type_text(self, bot_id: str, text: str, press_enter: bool = False) -> dict[str, Any]:
         inst = self._instances.get(bot_id)

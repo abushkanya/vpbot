@@ -440,10 +440,34 @@ async def _build_tools(
 
     @tool
     async def browser_click(selector: str) -> str:
-        """Click an element by CSS selector in the active browser tab."""
+        """Click an element by CSS selector or visible text in the active browser tab."""
         t0 = time.perf_counter()
         out = await browser_manager.click_selector(bot.id, selector)
         _log("browser.click", "browser", selector, out, int((time.perf_counter() - t0) * 1000))
+        return out
+
+    @tool
+    async def browser_fill(selector: str, value: str, press_enter: bool = False) -> str:
+        """Fill an input/textarea by CSS selector in the active browser tab (optionally pressing Enter)."""
+        t0 = time.perf_counter()
+        out = await browser_manager.fill_input(bot.id, selector, value, press_enter=press_enter)
+        _log("browser.fill", "browser", f"{selector} = {value}", out, int((time.perf_counter() - t0) * 1000))
+        return out
+
+    @tool
+    async def browser_scroll(delta_y: int = 600) -> str:
+        """Scroll the active browser tab vertically (positive = down, negative = up)."""
+        t0 = time.perf_counter()
+        out = await browser_manager.scroll_page(bot.id, delta_y)
+        _log("browser.scroll", "browser", str(delta_y), out, int((time.perf_counter() - t0) * 1000))
+        return out
+
+    @tool
+    async def browser_elements() -> str:
+        """List visible interactive inputs, buttons, comboboxes, and links with their selectors."""
+        t0 = time.perf_counter()
+        out = await browser_manager.list_elements(bot.id)
+        _log("browser.elements", "browser", "active_tab", out[:400], int((time.perf_counter() - t0) * 1000))
         return out
 
     @tool
@@ -470,7 +494,10 @@ async def _build_tools(
         browser_new_tab,
         browser_select_tab,
         browser_extract,
+        browser_elements,
         browser_click,
+        browser_fill,
+        browser_scroll,
         browser_close,
     ]
 
