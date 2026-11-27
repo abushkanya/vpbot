@@ -159,6 +159,26 @@ def _resolve_code_path(bot: BotRow, raw_path: str) -> Path:
     return p if p.is_absolute() else (base / p)
 
 
+def _append_audit_log(bot: BotRow, message_id: str, entry: dict[str, Any]) -> None:
+    """Append-only durable JSONL audit trail for every tool call (survives crashes / kill -9)."""
+    try:
+        audit_dir = settings.data_dir / "audit"
+        audit_dir.mkdir(parents=True, exist_ok=True)
+        audit_file = audit_dir / "tool_calls.jsonl"
+        record = {
+            "ts": datetime.now().isoformat(timespec="seconds"),
+            "botId": bot.id,
+            "botName": bot.name,
+            "messageId": message_id,
+            **entry,
+        }
+        with audit_file.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(record, ensure_ascii=False) + "\n")
+            f.flush()
+    except Exception:
+        pass
+
+
 async def _build_tools(
     db: AsyncSession,
     bot: BotRow,
@@ -168,21 +188,22 @@ async def _build_tools(
     attached_mcps: list[McpServerRow],
     tool_log: list[dict[str, Any]],
     blocks_log: list[dict[str, Any]],
+    message_id: str = "",
 ) -> list[Any]:
     guard_mode = profile.guard_mode if profile and profile.guard_mode else "auto"
 
     def _log(tool_name: str, category: str, inp: str, out: str, dur_ms: int, status: str = "done") -> None:
-        tool_log.append(
-            {
-                "id": f"tc-{int(time.time() * 1000)}-{len(tool_log)}",
-                "tool": tool_name,
-                "category": category,
-                "input": inp[:400],
-                "output": out[:800],
-                "durationMs": dur_ms,
-                "status": status,
-            }
-        )
+        entry = {
+            "id": f"tc-{int(time.time() * 1000)}-{len(tool_log)}",
+            "tool": tool_name,
+            "category": category,
+            "input": inp[:400],
+            "output": out[:800],
+            "durationMs": dur_ms,
+            "status": status,
+        }
+        tool_log.append(entry)
+        _append_audit_log(bot, message_id, entry)
 
     @tool
     def list_my_files() -> str:
@@ -1285,6 +1306,7 @@ async def stream_bot_turn(
 ):
     """Stream token deltas, reasoning deltas, tool-call updates, and UI blocks as SSE JSON payloads."""
     model_id = model_override or bot.model
+    reply_id = f"b-{int(time.time() * 1000)}"
     tool_log: list[dict[str, Any]] = []
     blocks_log: list[dict[str, Any]] = []
     emitted_tools = 0
@@ -1294,8 +1316,42 @@ async def stream_bot_turn(
         db, bot, user_text, model_id
     )
     all_tools = await _build_tools(
-        db, bot, profile, user_text, allowed_servers, attached_mcps, tool_log, blocks_log
+        db, bot, profile, user_text, allowed_servers, attached_mcps, tool_log, blocks_log, message_id=reply_id
     )
+
+    # Eagerly insert the assistant MessageRow at turn start so every tool call can be durably persisted immediately
+    reply_row = MessageRow(
+        id=reply_id,
+        bot_id=bot.id,
+        sender_role="bot",
+        sender_name=bot.name,
+        sender_badge=model_id,
+        content="",
+    )
+    db.add(reply_row)
+    await db.commit()
+
+    async def _flush_turn_row(final_text: str | None = None, mark_idle: bool = False) -> None:
+        cleaned = [
+            seg for seg in segments
+            if seg.get("type") != "text" or str(seg.get("text", "")).strip()
+        ]
+        txt_parts = [str(s["text"]).strip() for s in cleaned if s.get("type") == "text"]
+        content_val = final_text if final_text is not None else ("\n\n".join(txt_parts).strip() or "")
+        async with async_session_factory() as flush_db:
+            row = await flush_db.get(MessageRow, reply_id)
+            if row:
+                row.content = content_val
+                row.tool_calls_json = json.dumps(tool_log, ensure_ascii=False) if tool_log else None
+                row.segments_json = json.dumps(cleaned, ensure_ascii=False) if cleaned else None
+                row.blocks_json = json.dumps(blocks_log, ensure_ascii=False) if blocks_log else None
+            if mark_idle:
+                b_row = await flush_db.get(BotRow, bot.id)
+                if b_row:
+                    b_row.status = "idle"
+                    if content_val:
+                        b_row.summary_status = content_val.replace("\n", " ").strip()[:60]
+            await flush_db.commit()
 
     llm = await build_chat_model(db, model_id=model_id)
     agent = create_agent(
@@ -1318,14 +1374,19 @@ async def stream_bot_turn(
         async for event in agent.astream({"messages": lc_messages}, stream_mode="messages"):
             msg = event[0] if isinstance(event, tuple) else event
             meta_ev = event[1] if isinstance(event, tuple) and len(event) > 1 and isinstance(event[1], dict) else {}
+            flushed = False
             while emitted_tools < len(tool_log):
                 tc_item = tool_log[emitted_tools]
                 segments.append({"type": "tool", "toolCall": tc_item})
                 yield {"type": "tool_call", "toolCall": tc_item}
                 emitted_tools += 1
+                flushed = True
             while emitted_blocks < len(blocks_log):
                 yield {"type": "block", "block": blocks_log[emitted_blocks]}
                 emitted_blocks += 1
+                flushed = True
+            if flushed:
+                await _flush_turn_row()
 
             # Ignore internal nested LLM calls (e.g. Guard JSON checks inside tool nodes)
             node_name = meta_ev.get("langgraph_node")
@@ -1372,7 +1433,6 @@ async def stream_bot_turn(
         est_out = total_out if total_out > 0 else max(1, len(chunks) + len(reasoning_chunks))
         tokens_per_sec = round(est_out / gen_seconds, 1)
 
-        # Trim empty whitespace-only text segments and build clean joined reply_text
         cleaned_segments = [
             seg for seg in segments
             if seg.get("type") != "text" or str(seg.get("text", "")).strip()
@@ -1381,33 +1441,20 @@ async def stream_bot_turn(
         reply_text = "\n\n".join(text_parts).strip() or "Готово."
         reasoning_text = "".join(reasoning_chunks).strip() or None
         await record_usage(db, bot.id, model_id, total_in, total_out, total_cached)
-
-        reply_row = MessageRow(
-            id=f"b-{int(time.time() * 1000)}",
-            bot_id=bot.id,
-            sender_role="bot",
-            sender_name=bot.name,
-            sender_badge=model_id,
-            content=reply_text,
-            tool_calls_json=json.dumps(tool_log, ensure_ascii=False) if tool_log else None,
-            segments_json=json.dumps(cleaned_segments, ensure_ascii=False) if cleaned_segments else None,
-            blocks_json=json.dumps(blocks_log, ensure_ascii=False) if blocks_log else None,
-        )
-        db.add(reply_row)
+        await _flush_turn_row(final_text=reply_text, mark_idle=True)
         bot.status = "idle"
         bot.summary_status = reply_text.replace("\n", " ").strip()[:60]
-        await db.commit()
         saved = True
 
         yield {
             "type": "done",
             "assistantMessage": {
-                "id": reply_row.id,
+                "id": reply_id,
                 "senderRole": "bot",
-                "senderName": reply_row.sender_name,
-                "senderBadge": reply_row.sender_badge,
+                "senderName": bot.name,
+                "senderBadge": model_id,
                 "timestamp": reply_row.created_at.strftime("%H:%M") if reply_row.created_at else "",
-                "content": reply_row.content,
+                "content": reply_text,
                 "reasoning": reasoning_text,
                 "tokensPerSec": tokens_per_sec,
                 "durationMs": duration_ms,
@@ -1419,39 +1466,25 @@ async def stream_bot_turn(
             "memoryFiles": list_bot_files(bot.id),
         }
     finally:
-        # Persist partial response & tool calls if user clicked Stop mid-stream
-        if not saved and (segments or tool_log or blocks_log or chunks):
-            async def _persist_partial() -> None:
+        # Update the already-created MessageRow cleanly on Stop/abort (or remove it if truly empty)
+        if not saved:
+            async def _finalize_aborted() -> None:
                 idx = emitted_tools
                 while idx < len(tool_log):
                     segments.append({"type": "tool", "toolCall": tool_log[idx]})
                     idx += 1
-                partial_segs = [
-                    seg for seg in segments
-                    if seg.get("type") != "text" or str(seg.get("text", "")).strip()
-                ]
-                partial_segs.append({"type": "text", "text": "*(остановлено пользователем)*"})
-                txt_parts = [str(s["text"]).strip() for s in partial_segs if s.get("type") == "text"]
-                partial_text = "\n\n".join(txt_parts).strip() or "*(остановлено пользователем)*"
-                async with async_session_factory() as save_db:
-                    row = MessageRow(
-                        id=f"b-{int(time.time() * 1000)}",
-                        bot_id=bot.id,
-                        sender_role="bot",
-                        sender_name=bot.name,
-                        sender_badge=model_id,
-                        content=partial_text,
-                        tool_calls_json=json.dumps(tool_log, ensure_ascii=False) if tool_log else None,
-                        segments_json=json.dumps(partial_segs, ensure_ascii=False),
-                        blocks_json=json.dumps(blocks_log, ensure_ascii=False) if blocks_log else None,
-                    )
-                    save_db.add(row)
-                    b_row = await save_db.get(BotRow, bot.id)
-                    if b_row:
-                        b_row.status = "idle"
-                    await save_db.commit()
+                if segments or tool_log or blocks_log or chunks:
+                    segments.append({"type": "text", "text": "*(остановлено пользователем)*"})
+                    await _flush_turn_row(mark_idle=True)
+                else:
+                    async with async_session_factory() as clean_db:
+                        await clean_db.execute(delete(MessageRow).where(MessageRow.id == reply_id))
+                        b_row = await clean_db.get(BotRow, bot.id)
+                        if b_row:
+                            b_row.status = "idle"
+                        await clean_db.commit()
 
             try:
-                await asyncio.shield(_persist_partial())
+                await asyncio.shield(_finalize_aborted())
             except Exception:
                 pass
