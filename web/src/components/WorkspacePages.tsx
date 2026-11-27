@@ -61,6 +61,8 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
   const [trgName, setTrgName] = useState('');
   const [trgType, setTrgType] = useState<TriggerRule['type']>('cron');
   const [trgSchedule, setTrgSchedule] = useState('0 9 * * *');
+  const [trgScriptPath, setTrgScriptPath] = useState('~/.vpbot/triggers/check.py');
+  const [trgInterval, setTrgInterval] = useState('every 5m');
   const [trgBotId, setTrgBotId] = useState(bots[0]?.id ?? 'bot-batya');
   const [trgPrompt, setTrgPrompt] = useState('');
 
@@ -68,16 +70,15 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
     e.preventDefault();
     if (!trgName.trim() || !trgPrompt.trim()) return;
     const targetBot = bots.find((b) => b.id === trgBotId) ?? bots[0];
+    const finalSchedule =
+      trgType === 'event'
+        ? `${trgInterval} · ${trgScriptPath.trim() || 'check.py'}`
+        : trgSchedule.trim() ||
+          (trgType === 'cron' ? '0 9 * * *' : 'POST /hooks/custom');
     onAddTrigger({
       name: trgName.trim(),
       type: trgType,
-      schedule:
-        trgSchedule.trim() ||
-        (trgType === 'cron'
-          ? '0 9 * * *'
-          : trgType === 'webhook'
-          ? 'POST /hooks/custom'
-          : 'On event'),
+      schedule: finalSchedule,
       botId: targetBot?.id ?? 'bot-batya',
       botName: targetBot?.name ?? 'Батя',
       prompt: trgPrompt.trim(),
@@ -85,6 +86,8 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
     });
     setTrgName('');
     setTrgSchedule('0 9 * * *');
+    setTrgScriptPath('~/.vpbot/triggers/check.py');
+    setTrgInterval('every 5m');
     setTrgPrompt('');
     setShowAddTrgModal(false);
   };
@@ -402,20 +405,15 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
                   <Select
                     value={trgType}
                     options={[
-                      { value: 'cron', label: 'Cron (расписание)' },
+                      { value: 'cron', label: 'Расписание (Cron)' },
+                      { value: 'event', label: 'Скрипт-триггер' },
                       { value: 'webhook', label: 'Webhook (HTTP)' },
-                      { value: 'event', label: 'Событие' },
                     ]}
                     onChange={(v) => {
                       const t = v as TriggerRule['type'];
                       setTrgType(t);
-                      setTrgSchedule(
-                        t === 'cron'
-                          ? '0 9 * * *'
-                          : t === 'webhook'
-                          ? 'POST /hooks/my-hook'
-                          : 'disk.threshold > 85%'
-                      );
+                      if (t === 'cron') setTrgSchedule('0 9 * * *');
+                      if (t === 'webhook') setTrgSchedule('POST /hooks/my-hook');
                     }}
                     className="w-full py-2"
                   />
@@ -438,7 +436,7 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
                     ? 'Расписание (cron)'
                     : trgType === 'webhook'
                     ? 'Webhook URL'
-                    : 'Системное событие'}
+                    : 'Скрипт проверки'}
                 </label>
 
                 {trgType === 'cron' && (
@@ -492,17 +490,32 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
                 )}
 
                 {trgType === 'event' && (
-                  <Select
-                    value={trgSchedule}
-                    options={[
-                      { value: 'disk.threshold > 85%', label: 'Диск > 85% на любом хосте' },
-                      { value: 'host.offline', label: 'Хост перешёл в offline' },
-                      { value: 'console.session.exited', label: 'Завершилась консольная сессия' },
-                      { value: 'gpu.pod.stopped', label: 'GPU-под завершил работу' },
-                    ]}
-                    onChange={setTrgSchedule}
-                    className="w-full py-2"
-                  />
+                  <div className="space-y-2">
+                    <div className="flex gap-2">
+                      <input
+                        value={trgScriptPath}
+                        onChange={(e) => setTrgScriptPath(e.target.value)}
+                        placeholder="~/.vpbot/triggers/check.py"
+                        className="flex-1 px-3 py-2 rounded-lg border border-zinc-200 font-mono text-xs focus:outline-none focus:border-zinc-400"
+                      />
+                      <Select
+                        value={trgInterval}
+                        options={[
+                          { value: 'every 1m', label: '1 мин' },
+                          { value: 'every 5m', label: '5 мин' },
+                          { value: 'every 15m', label: '15 мин' },
+                          { value: 'every 1h', label: '1 час' },
+                        ]}
+                        onChange={setTrgInterval}
+                        mono
+                        className="w-24 py-2 shrink-0"
+                      />
+                    </div>
+                    <div className="text-[10.5px] font-mono text-zinc-400">
+                      stdout: <span className="text-zinc-600">DO NOT TRIGGER</span> — пропуск ·{' '}
+                      <span className="text-zinc-600">TRIGGER: ...</span> — запуск с данными
+                    </div>
+                  </div>
                 )}
               </div>
 
