@@ -288,4 +288,38 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ url }),
     }),
+
+  historyBrowser: (botId: string, action: 'back' | 'forward' | 'reload') =>
+    req<BotEntity['browser']>(`/api/bots/${botId}/browser/history`, {
+      method: 'POST',
+      body: JSON.stringify({ action }),
+    }),
+
+  newBrowserTab: (botId: string, url = 'https://www.google.com') =>
+    req<BotEntity['browser']>(`/api/bots/${botId}/browser/tabs`, {
+      method: 'POST',
+      body: JSON.stringify({ url }),
+    }),
+
+  selectBrowserTab: (botId: string, tabId: string) =>
+    req<BotEntity['browser']>(`/api/bots/${botId}/browser/tabs/${encodeURIComponent(tabId)}/select`, {
+      method: 'POST',
+    }),
+
+  closeBrowserTab: (botId: string, tabId: string) =>
+    req<BotEntity['browser']>(`/api/bots/${botId}/browser/tabs/${encodeURIComponent(tabId)}`, {
+      method: 'DELETE',
+    }),
+
+  clickBrowser: (botId: string, xPct: number, yPct: number) =>
+    req<BotEntity['browser']>(`/api/bots/${botId}/browser/click`, {
+      method: 'POST',
+      body: JSON.stringify({ xPct, yPct }),
+    }),
+
+  typeBrowser: (botId: string, text: string, pressEnter = false) =>
+    req<BotEntity['browser']>(`/api/bots/${botId}/browser/type`, {
+      method: 'POST',
+      body: JSON.stringify({ text, pressEnter }),
+    }),
 };

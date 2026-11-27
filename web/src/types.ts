@@ -250,6 +250,7 @@ export interface BrowserSession {
   screenshotUrl?: string;
   mockPageType: 'aviasales' | 'hh' | 'runpod' | 'idle';
   tabs?: BrowserTabItem[];
+  activeTabId?: string | null;
 }
 
 export interface TerminalLine {

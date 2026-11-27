@@ -8,13 +8,13 @@ import {
   Globe,
   Maximize2,
   MoreHorizontal,
-  MousePointer2,
   Plus,
   RotateCw,
   X,
 } from 'lucide-react';
 import type { BotEntity, BrowserSession, BrowserTabItem } from '../types';
 import { Select } from './Select';
+import { api } from '../lib/api';
 
 interface BrowserPaneProps {
   bot: BotEntity;
@@ -46,11 +46,10 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
   onToggleControl,
   onNavigate,
 }) => {
-  const { browser } = bot;
+  const [liveBrowser, setLiveBrowser] = useState<BrowserSession>(bot.browser);
+  const browser = liveBrowser;
   const control = browser.control ?? 'agent';
 
-  const [tabs, setTabs] = useState<BrowserTabItem[]>(() => makeDefaultTabs(browser));
-  const [activeTabId, setActiveTabId] = useState<string>(() => makeDefaultTabs(browser)[0].id);
   const [urlDraft, setUrlDraft] = useState(browser.url);
   const [editingUrl, setEditingUrl] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -59,32 +58,20 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
   const [showMoreMenu, setShowMoreMenu] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
 
-  // History stack per active session (simple local back/forward)
-  const [history, setHistory] = useState<string[]>([browser.url]);
-  const [historyIdx, setHistoryIdx] = useState(0);
-
-  // Interactive click ripple & animated AgentCursor
+  // User click feedback ripple
   const [clickPing, setClickPing] = useState<{ x: number; y: number; key: number } | null>(null);
-  const [agentCursor, setAgentCursor] = useState<{
-    x: number;
-    y: number;
-    clicking: boolean;
-    active: boolean;
-  }>({ x: 58, y: 42, clicking: false, active: true });
 
   const addressInputRef = useRef<HTMLInputElement>(null);
+  const imgRef = useRef<HTMLImageElement>(null);
 
-  // Reset local tabs when switching bot
+  // Keep liveBrowser synced with parent polling / bot switches
   useEffect(() => {
-    const initial = makeDefaultTabs(browser);
-    setTabs(initial);
-    setActiveTabId(initial[0].id);
-    setUrlDraft(browser.url);
-    setHistory([browser.url]);
-    setHistoryIdx(0);
+    setLiveBrowser(bot.browser);
+  }, [bot.id, bot.browser]);
+
+  useEffect(() => {
     setFullscreen(false);
     setShowMoreMenu(false);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bot.id]);
 
   // Keep URL draft synced when not editing
@@ -94,74 +81,55 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
     }
   }, [browser.url, editingUrl]);
 
-  // Subtle autonomous AgentCursor demo animation while agent holds control
-  useEffect(() => {
-    if (!browser.active || control !== 'agent') return;
-    const waypoints = [
-      { x: 64, y: 38 },
-      { x: 32, y: 55 },
-      { x: 52, y: 68 },
-      { x: 74, y: 46 },
-    ];
-    let idx = 0;
-    const interval = window.setInterval(() => {
-      idx = (idx + 1) % waypoints.length;
-      const pt = waypoints[idx];
-      setAgentCursor({ x: pt.x, y: pt.y, clicking: false, active: true });
-      window.setTimeout(() => {
-        setAgentCursor((prev) => ({ ...prev, clicking: true }));
-      }, 320);
-      window.setTimeout(() => {
-        setAgentCursor((prev) => ({ ...prev, clicking: false, active: false }));
-      }, 950);
-    }, 3600);
-    return () => window.clearInterval(interval);
-  }, [browser.active, control]);
-
+  const tabs = makeDefaultTabs(browser);
+  const activeTabId = browser.activeTabId && tabs.some((t) => t.id === browser.activeTabId)
+    ? browser.activeTabId
+    : tabs[0].id;
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? tabs[0];
 
-  const triggerLoad = (rawUrl: string, pushHistory = true) => {
+  const applyBrowserUpdate = (next: BrowserSession) => {
+    setLiveBrowser(next);
+    if (!editingUrl) {
+      setUrlDraft(next.url);
+    }
+  };
+
+  const triggerLoad = (rawUrl: string) => {
     const trimmed = rawUrl.trim();
     if (!trimmed) return;
     const normalized = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
-    const hostTitle = normalized.replace(/^https?:\/\//, '').split('/')[0];
 
     setLoading(true);
-    setTimeout(() => setLoading(false), 380);
-
-    setTabs((prev) =>
-      prev.map((t) =>
-        t.id === activeTab.id ? { ...t, url: normalized, title: hostTitle } : t
-      )
-    );
-    if (pushHistory) {
-      setHistory((prev) => [...prev.slice(0, historyIdx + 1), normalized]);
-      setHistoryIdx((idx) => idx + 1);
-    }
     onNavigate(normalized);
+    api
+      .navigateBrowser(bot.id, normalized)
+      .then((next) => applyBrowserUpdate(next))
+      .catch(() => {})
+      .finally(() => setLoading(false));
   };
 
   const handleSelectTab = (tab: BrowserTabItem) => {
-    setActiveTabId(tab.id);
-    setUrlDraft(tab.url);
-    onNavigate(tab.url);
+    setLoading(true);
+    api
+      .selectBrowserTab(bot.id, tab.id)
+      .then((next) => applyBrowserUpdate(next))
+      .catch(() => {})
+      .finally(() => setLoading(false));
   };
 
   const handleNewTab = () => {
-    const id = `tab-${Date.now()}`;
-    const nextTab: BrowserTabItem = {
-      id,
-      title: 'Новая вкладка',
-      url: 'https://www.google.com',
-    };
-    setTabs((prev) => [...prev, nextTab]);
-    setActiveTabId(id);
-    setUrlDraft(nextTab.url);
-    onNavigate(nextTab.url);
+    setLoading(true);
     if (control === 'agent') {
       onToggleControl('user');
     }
-    setTimeout(() => addressInputRef.current?.focus(), 40);
+    api
+      .newBrowserTab(bot.id, 'https://www.google.com')
+      .then((next) => {
+        applyBrowserUpdate(next);
+        setTimeout(() => addressInputRef.current?.focus(), 40);
+      })
+      .catch(() => {})
+      .finally(() => setLoading(false));
   };
 
   const handleCloseTab = (e: React.MouseEvent, tabId: string) => {
@@ -170,38 +138,64 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
       onCloseBrowser();
       return;
     }
-    const next = tabs.filter((t) => t.id !== tabId);
-    setTabs(next);
-    if (activeTabId === tabId) {
-      setActiveTabId(next[next.length - 1].id);
-      onNavigate(next[next.length - 1].url);
-    }
+    setLoading(true);
+    api
+      .closeBrowserTab(bot.id, tabId)
+      .then((next) => applyBrowserUpdate(next))
+      .catch(() => {})
+      .finally(() => setLoading(false));
   };
 
-  const handleBack = () => {
-    if (historyIdx <= 0) return;
-    const prevUrl = history[historyIdx - 1];
-    setHistoryIdx(historyIdx - 1);
-    triggerLoad(prevUrl, false);
+  const handleHistory = (action: 'back' | 'forward' | 'reload') => {
+    setLoading(true);
+    api
+      .historyBrowser(bot.id, action)
+      .then((next) => applyBrowserUpdate(next))
+      .catch(() => {})
+      .finally(() => setLoading(false));
   };
 
-  const handleForward = () => {
-    if (historyIdx >= history.length - 1) return;
-    const nextUrl = history[historyIdx + 1];
-    setHistoryIdx(historyIdx + 1);
-    triggerLoad(nextUrl, false);
-  };
-
-  // First click on viewport automatically takes over control (OpenMausBot pattern)
+  // Click on live browser screenshot maps accurately to Playwright viewport %
   const handleViewportClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (control === 'agent') {
       onToggleControl('user');
     }
-    const rect = e.currentTarget.getBoundingClientRect();
-    const x = ((e.clientX - rect.left) / rect.width) * 100;
-    const y = ((e.clientY - rect.top) / rect.height) * 100;
-    setClickPing({ x, y, key: Date.now() });
+    const img = imgRef.current;
+    const targetRect = img ? img.getBoundingClientRect() : e.currentTarget.getBoundingClientRect();
+    if (!targetRect.width || !targetRect.height) return;
+
+    // Compute rendered image content rect when object-contain is active
+    let contentLeft = targetRect.left;
+    let contentTop = targetRect.top;
+    let contentWidth = targetRect.width;
+    let contentHeight = targetRect.height;
+
+    if (img && img.naturalWidth > 0 && img.naturalHeight > 0) {
+      const imgAspect = img.naturalWidth / img.naturalHeight;
+      const boxAspect = targetRect.width / targetRect.height;
+      if (boxAspect > imgAspect) {
+        contentWidth = targetRect.height * imgAspect;
+        contentLeft = targetRect.left + (targetRect.width - contentWidth) / 2;
+      } else {
+        contentHeight = targetRect.width / imgAspect;
+        contentTop = targetRect.top + (targetRect.height - contentHeight) / 2;
+      }
+    }
+
+    const xPct = ((e.clientX - contentLeft) / contentWidth) * 100;
+    const yPct = ((e.clientY - contentTop) / contentHeight) * 100;
+    if (xPct < 0 || xPct > 100 || yPct < 0 || yPct > 100) return;
+
+    const containerRect = e.currentTarget.getBoundingClientRect();
+    const pingX = ((e.clientX - containerRect.left) / containerRect.width) * 100;
+    const pingY = ((e.clientY - containerRect.top) / containerRect.height) * 100;
+    setClickPing({ x: pingX, y: pingY, key: Date.now() });
     setTimeout(() => setClickPing(null), 450);
+
+    api
+      .clickBrowser(bot.id, xPct, yPct)
+      .then((next) => applyBrowserUpdate(next))
+      .catch(() => {});
   };
 
   // Empty state when browser is not running (0 RAM used)
@@ -340,25 +334,23 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
         <div className="flex items-center shrink-0">
           <button
             type="button"
-            onClick={handleBack}
-            disabled={historyIdx <= 0}
+            onClick={() => handleHistory('back')}
             title="Назад"
-            className="w-6 h-6 rounded-md hover:bg-zinc-100 disabled:opacity-35 text-zinc-600 flex items-center justify-center cursor-pointer disabled:cursor-default"
+            className="w-6 h-6 rounded-md hover:bg-zinc-100 text-zinc-600 flex items-center justify-center cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
           </button>
           <button
             type="button"
-            onClick={handleForward}
-            disabled={historyIdx >= history.length - 1}
+            onClick={() => handleHistory('forward')}
             title="Вперёд"
-            className="w-6 h-6 rounded-md hover:bg-zinc-100 disabled:opacity-35 text-zinc-600 flex items-center justify-center cursor-pointer disabled:cursor-default"
+            className="w-6 h-6 rounded-md hover:bg-zinc-100 text-zinc-600 flex items-center justify-center cursor-pointer"
           >
             <ArrowRight className="w-3.5 h-3.5" />
           </button>
           <button
             type="button"
-            onClick={() => triggerLoad(browser.url, false)}
+            onClick={() => handleHistory('reload')}
             title="Обновить"
             className="w-6 h-6 rounded-md hover:bg-zinc-100 text-zinc-600 flex items-center justify-center cursor-pointer"
           >
@@ -537,10 +529,11 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
         >
           {browser.screenshotUrl ? (
             <img
+              ref={imgRef}
               src={browser.screenshotUrl}
               alt={browser.title}
               draggable={false}
-              className="w-full h-full object-cover"
+              className="w-full h-full object-contain bg-zinc-50"
             />
           ) : (
             <div className="w-full h-full flex flex-col items-center justify-center bg-zinc-50 px-6 text-center">
@@ -553,26 +546,6 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
                 {viewportPreset === 'fill' ? 'fill-viewport' : viewportPreset} ·{' '}
                 {browser.engine}
               </div>
-            </div>
-          )}
-
-          {/* Animated Agent Cursor (fades when idle, disappears when user takes over) */}
-          {control === 'agent' && (
-            <div
-              className="pointer-events-none absolute left-0 top-0 z-20 transition-all duration-300 ease-out"
-              style={{
-                left: `${agentCursor.x}%`,
-                top: `${agentCursor.y}%`,
-                opacity: agentCursor.active ? 1 : 0.35,
-              }}
-            >
-              {agentCursor.clicking && (
-                <span className="absolute -left-1.5 -top-1.5 w-5 h-5 rounded-full bg-sky-500/30 animate-ping" />
-              )}
-              <MousePointer2
-                className="w-4 h-4 text-sky-600 fill-white drop-shadow"
-                strokeWidth={2}
-              />
             </div>
           )}
 
