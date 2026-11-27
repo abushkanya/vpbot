@@ -414,7 +414,7 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
                           ? '0 9 * * *'
                           : t === 'webhook'
                           ? 'POST /hooks/my-hook'
-                          : 'On server alert'
+                          : 'disk.threshold > 85%'
                       );
                     }}
                     className="w-full py-2"
@@ -432,19 +432,78 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
                 </div>
               </div>
 
-              <div className="space-y-1">
+              <div className="space-y-1.5">
                 <label className="text-[11px] text-zinc-500 block">
                   {trgType === 'cron'
                     ? 'Расписание (cron)'
                     : trgType === 'webhook'
-                    ? 'Эндпоинт'
-                    : 'Условие'}
+                    ? 'Webhook URL'
+                    : 'Системное событие'}
                 </label>
-                <input
-                  value={trgSchedule}
-                  onChange={(e) => setTrgSchedule(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-zinc-200 font-mono focus:outline-none focus:border-zinc-400"
-                />
+
+                {trgType === 'cron' && (
+                  <>
+                    <div className="flex flex-wrap gap-1">
+                      {[
+                        ['Каждый час', '0 * * * *'],
+                        ['Ежедневно 09:00', '0 9 * * *'],
+                        ['Будни 09:00', '0 9 * * 1-5'],
+                        ['Вс 12:00', '0 12 * * 0'],
+                      ].map(([label, expr]) => (
+                        <button
+                          key={expr}
+                          type="button"
+                          onClick={() => setTrgSchedule(expr)}
+                          className={`px-2 py-1 rounded-md text-[11px] cursor-pointer transition-colors ${
+                            trgSchedule === expr
+                              ? 'bg-zinc-900 text-white'
+                              : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200/70'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                    <input
+                      value={trgSchedule}
+                      onChange={(e) => setTrgSchedule(e.target.value)}
+                      placeholder="0 9 * * *"
+                      className="w-full px-3 py-2 rounded-lg border border-zinc-200 font-mono focus:outline-none focus:border-zinc-400"
+                    />
+                  </>
+                )}
+
+                {trgType === 'webhook' && (
+                  <div className="flex items-center rounded-lg border border-zinc-200 overflow-hidden focus-within:border-zinc-400">
+                    <span className="px-2.5 py-2 bg-zinc-50 border-r border-zinc-200 font-mono text-[11px] text-zinc-500 shrink-0">
+                      POST /hooks/
+                    </span>
+                    <input
+                      value={trgSchedule.replace(/^POST \/hooks\//, '')}
+                      onChange={(e) =>
+                        setTrgSchedule(
+                          `POST /hooks/${e.target.value.replace(/[^a-zA-Z0-9_-]/g, '')}`
+                        )
+                      }
+                      placeholder="gmail-inbound"
+                      className="flex-1 px-2.5 py-2 font-mono text-xs focus:outline-none"
+                    />
+                  </div>
+                )}
+
+                {trgType === 'event' && (
+                  <Select
+                    value={trgSchedule}
+                    options={[
+                      { value: 'disk.threshold > 85%', label: 'Диск > 85% на любом хосте' },
+                      { value: 'host.offline', label: 'Хост перешёл в offline' },
+                      { value: 'console.session.exited', label: 'Завершилась консольная сессия' },
+                      { value: 'gpu.pod.stopped', label: 'GPU-под завершил работу' },
+                    ]}
+                    onChange={setTrgSchedule}
+                    className="w-full py-2"
+                  />
+                )}
               </div>
 
               <div className="space-y-1">
