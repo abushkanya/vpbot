@@ -773,9 +773,15 @@ async def stream_bot_turn(
 
     async for event in agent.astream({"messages": lc_messages}, stream_mode="messages"):
         msg = event[0] if isinstance(event, tuple) else event
+        meta_ev = event[1] if isinstance(event, tuple) and len(event) > 1 and isinstance(event[1], dict) else {}
         while emitted_tools < len(tool_log):
             yield {"type": "tool_call", "toolCall": tool_log[emitted_tools]}
             emitted_tools += 1
+
+        # Ignore internal nested LLM calls (e.g. Guard JSON checks inside tool nodes)
+        node_name = meta_ev.get("langgraph_node")
+        if node_name and node_name != "model":
+            continue
 
         if isinstance(msg, AIMessage):
             extra = getattr(msg, "additional_kwargs", None) or {}
