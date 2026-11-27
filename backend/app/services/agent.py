@@ -3,6 +3,7 @@
 import asyncio
 import json
 import platform
+import re
 import time
 from datetime import datetime
 from pathlib import Path
