@@ -449,7 +449,7 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
   return (
     <div className="flex-1 min-h-0 flex flex-col">
       {/* Toolbar */}
-      <div className="px-3 py-2 border-b border-zinc-200/70 bg-white flex items-center justify-between gap-2 text-xs shrink-0">
+      <div className="h-13 px-3.5 border-b border-zinc-200/70 bg-white flex items-center justify-between gap-2 text-xs shrink-0">
         <span className="font-mono text-[11.5px] font-medium text-zinc-800 truncate">
           {docTitle}
         </span>
