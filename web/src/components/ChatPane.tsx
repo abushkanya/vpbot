@@ -107,7 +107,7 @@ const InlineApproval: React.FC<{
 
   return (
     <div className="mt-3 rounded-xl border border-zinc-200 bg-[#FAFAFA] p-3 text-xs space-y-2.5">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex items-center justify-between gap-2 select-none">
         <span className="font-medium text-zinc-900">{approval.title}</span>
         <span className="font-mono text-[11px] text-zinc-400">
           {approval.costEstimate ?? approval.target}
@@ -122,12 +122,12 @@ const InlineApproval: React.FC<{
           className="w-full font-mono text-[11.5px] p-2 rounded-lg border border-zinc-300 bg-white text-zinc-900 focus:outline-none"
         />
       ) : (
-        <pre className="font-mono text-[11.5px] text-zinc-800 bg-white border border-zinc-200/80 rounded-lg px-2.5 py-2 overflow-x-auto whitespace-pre-wrap break-all">
+        <pre className="font-mono text-[11.5px] text-zinc-800 bg-white border border-zinc-200/80 rounded-lg px-2.5 py-2 overflow-x-auto whitespace-pre-wrap break-all select-text">
           {cmd}
         </pre>
       )}
 
-      <div className="text-[11px] text-zinc-500">
+      <div className="text-[11px] text-zinc-500 select-none">
         <span className="text-zinc-700 font-medium">{approval.verifierModel}:</span>{' '}
         {approval.verifierNote}
       </div>
@@ -691,7 +691,7 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
           />
         </div>
         <div className="min-w-0 flex-1">
-          <div className="flex items-baseline gap-2 mb-1">
+          <div className="flex items-baseline gap-2 mb-1 select-none">
             <span className="text-[13px] font-semibold text-zinc-900">
               {msg.senderName}
             </span>

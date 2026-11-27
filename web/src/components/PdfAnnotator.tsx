@@ -309,13 +309,22 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
       }
       setInspectingAnn(null);
     };
+    const onSelectionChange = () => {
+      if (showCommentBox) return;
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed || (sel.toString().trim().length < 2)) {
+        setPendingSelection(null);
+      }
+    };
     window.addEventListener('keydown', onKey);
     document.addEventListener('mousedown', onMouseDown);
+    document.addEventListener('selectionchange', onSelectionChange);
     return () => {
       window.removeEventListener('keydown', onKey);
       document.removeEventListener('mousedown', onMouseDown);
+      document.removeEventListener('selectionchange', onSelectionChange);
     };
-  }, [pendingSelection, inspectingAnn]);
+  }, [pendingSelection, inspectingAnn, showCommentBox]);
 
   useEffect(() => {
     let cancelled = false;
@@ -346,14 +355,20 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
   const handleMouseUp = () => {
     const sel = window.getSelection();
     const text = sel?.toString().replace(/\s+/g, ' ').trim() ?? '';
-    if (!sel || sel.rangeCount === 0 || text.length < 2) return;
+    if (!sel || sel.rangeCount === 0 || sel.isCollapsed || text.length < 2) {
+      if (!showCommentBox) setPendingSelection(null);
+      return;
+    }
 
     const anchorEl =
       sel.anchorNode instanceof HTMLElement
         ? sel.anchorNode
         : sel.anchorNode?.parentElement;
     const pageEl = anchorEl?.closest('.vp-pdf-page') as HTMLElement | null;
-    if (!pageEl) return;
+    if (!pageEl) {
+      if (!showCommentBox) setPendingSelection(null);
+      return;
+    }
 
     const pageRect = pageEl.getBoundingClientRect();
     const range = sel.getRangeAt(0);
