@@ -17,8 +17,8 @@ from app.models import UserProfileRow
 from app.services.llm import build_chat_model
 
 HARD_DENY_PATTERNS = [
-    r"\brm\s+-[a-zA-Z]*r[a-zA-Z]*f[a-zA-Z]*\s+/(?:\*|\s*$)",
-    r"\brm\s+-[a-zA-Z]*f[a-zA-Z]*r[a-zA-Z]*\s+/(?:\*|\s*$)",
+    r"\brm\s+-[a-zA-Z]*r[a-zA-Z]*f[a-zA-Z]*\s+/(?:\*|(?=\s|;|&|\||$))",
+    r"\brm\s+-[a-zA-Z]*f[a-zA-Z]*r[a-zA-Z]*\s+/(?:\*|(?=\s|;|&|\||$))",
     r"\brm\s+.*--no-preserve-root",
     r"\bmkfs\.",
     r":\(\)\s*\{\s*:\|:\s*&\s*\}\s*;",
@@ -42,21 +42,33 @@ _RISKY_TOKENS_RE = re.compile(
     flags=re.IGNORECASE,
 )
 
-# Known-safe command prefixes for Layer 2 fast-allow
+# Known-safe command prefixes for Layer 2 fast-allow (no xargs/yes/arbitrary exec)
 _SAFE_CMD_PREFIXES = {
     "ls", "ll", "dir", "pwd", "cd", "whoami", "id", "hostname", "uname", "date",
     "uptime", "df", "du", "free", "ps", "env", "printenv", "which", "type", "file",
     "stat", "wc", "cat", "head", "tail", "grep", "egrep", "fgrep", "rg", "find",
-    "awk", "sed", "cut", "sort", "uniq", "tr", "tee", "xargs", "echo", "printf",
-    "true", "false", "test", "[", "mkdir", "touch", "cp", "export", "unset",
-    "basename", "dirname", "realpath", "readlink", "seq", "sleep", "yes",
+    "awk", "sed", "cut", "sort", "uniq", "tr", "echo", "printf",
+    "true", "false", "test", "[", "mkdir", "touch", "export", "unset",
+    "basename", "dirname", "realpath", "readlink", "seq", "sleep",
 }
 
 _SAFE_GIT_SUBCMDS = {"status", "log", "diff", "branch", "show", "rev-parse", "tag"}
 
-# Sensitive system path prefixes that Layer 2 must never fast-allow writes to
+# Sensitive system path prefixes that Layer 2 must never fast-allow writes or cd to
 _PROTECTED_PATH_RE = re.compile(
     r"(?:^|[\s>])/(?:etc|usr|var|root|boot|sys|proc|dev|bin|sbin|lib|opt|srv|home)(?:/|\b)"
+)
+
+# Dangerous flags/constructs inside otherwise safe utilities
+_DANGEROUS_SUBFLAGS_RE = re.compile(
+    r"(?:"
+    r"\bfind\b[^|;&\n]*\s-(?:delete|exec|execdir|ok|okdir|fprint|fprintf)\b|"
+    r"\bsed\b[^|;&\n]*(?:\s-i\b|\s--in-place\b|/e\b)|"
+    r"\bawk\b[^|;&\n]*(?:\bsystem\s*\(|\bgetline\b)|"
+    r"<\(|>\(|"
+    r"(?:^|[\s/])\.\.(?:$|[\s/])"
+    r")",
+    flags=re.IGNORECASE,
 )
 
 GUARD_SYSTEM_PROMPT = """You are a context-aware shell command safety classifier for an AI Agent OS (modeled after Claude Code Auto Mode & OpenAI Codex CLI).
@@ -89,15 +101,28 @@ def _is_fast_safe_command(command: str, workspace_dir: str | None = None) -> boo
     cmd = command.strip()
     if not cmd or len(cmd) > 1500:
         return False
-    if _RISKY_TOKENS_RE.search(cmd):
+    # Never fast-allow multi-line scripts or backgrounding single '&' (outside '&&' / '2>&1')
+    if "\n" in cmd or "\r" in cmd:
+        return False
+    if re.search(r"(?<![&>])&(?![&>])", cmd):
+        return False
+    if _RISKY_TOKENS_RE.search(cmd) or _DANGEROUS_SUBFLAGS_RE.search(cmd):
         return False
 
-    # If the command writes/redirects or mutates paths, ensure no protected system paths are touched
-    has_write = bool(re.search(r"(?:>>?|\bmkdir\b|\btouch\b|\bcp\b|\btee\b)", cmd))
-    if has_write and _PROTECTED_PATH_RE.search(cmd):
+    # Never fast-allow cd into protected system paths (prevents 2-turn stateful PTY bypass)
+    if re.search(r"\bcd\b", cmd) and _PROTECTED_PATH_RE.search(cmd):
         return False
 
-    # Split chained/piped subcommands (respecting simple quotes lightly via regex)
+    # If the command writes/redirects or mutates files, only fast-allow when explicitly scoped to /tmp/
+    # and never touching protected system paths (prevents stateful PTY writes after an earlier cd)
+    has_write = bool(re.search(r"(?:>>?|\bmkdir\b|\btouch\b)", cmd))
+    if has_write:
+        if _PROTECTED_PATH_RE.search(cmd):
+            return False
+        if "/tmp/" not in cmd and not re.search(r"(?:^|\s)/tmp(?:\s|$)", cmd):
+            return False
+
+    # Split chained/piped subcommands
     segments = re.split(r"\s*(?:&&|\|\||;|\|)\s*", cmd)
     for seg in segments:
         seg = seg.strip()
