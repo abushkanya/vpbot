@@ -172,7 +172,7 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
             ) : (
               <>
                 {/* Session tabs + new session button */}
-                <div className="flex items-center justify-between gap-2 shrink-0">
+                <div className="flex items-center justify-between gap-1.5 shrink-0">
                   <div className="flex items-center gap-1 overflow-x-auto min-w-0">
                     {bot.consoleSessions.map((s) => {
                       const isSel = s.id === activeSession.id;
@@ -196,17 +196,23 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
                         </button>
                       );
                     })}
-                    <div className="relative shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => setShowNewSessionPicker((v) => !v)}
-                        title="Открыть новую сессию"
-                        className="w-7 h-7 rounded-md hover:bg-zinc-200/70 text-zinc-500 hover:text-zinc-900 flex items-center justify-center transition-colors cursor-pointer"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                      </button>
-                      {showNewSessionPicker && (
-                        <div className="absolute left-0 top-8 z-20 w-48 rounded-lg border border-zinc-200 bg-white shadow-lg py-1">
+                  </div>
+                  <div className="relative shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setShowNewSessionPicker((v) => !v)}
+                      title="Открыть новую сессию"
+                      className="w-7 h-7 rounded-md hover:bg-zinc-200/70 text-zinc-500 hover:text-zinc-900 flex items-center justify-center transition-colors cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                    </button>
+                    {showNewSessionPicker && (
+                      <>
+                        <div
+                          className="fixed inset-0 z-20"
+                          onClick={() => setShowNewSessionPicker(false)}
+                        />
+                        <div className="absolute right-0 top-8 z-30 w-52 rounded-lg border border-zinc-200 bg-white shadow-lg py-1">
                           {allServers.map((srv) => (
                             <button
                               key={srv.id}
@@ -218,8 +224,8 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
                             </button>
                           ))}
                         </div>
-                      )}
-                    </div>
+                      </>
+                    )}
                   </div>
                 </div>
 
