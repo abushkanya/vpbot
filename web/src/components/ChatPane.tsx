@@ -16,6 +16,7 @@ import {
   Pause,
   Play,
   Plus,
+  Square,
   Target,
   Trash2,
   X,
@@ -47,6 +48,7 @@ interface ChatPaneProps {
   onToggleInspector: () => void;
   onChangeModel: (botId: string, model: string) => void;
   onSendMessage: (botId: string, text: string, isVoice?: boolean) => void;
+  onStopGeneration: (botId: string) => void;
   onApproveAction: (botId: string, messageId: string, editedCommand?: string) => void;
   onRejectAction: (botId: string, messageId: string) => void;
   onSubmitSecret: (botId: string, messageId: string, saveToVault: boolean) => void;
@@ -837,6 +839,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   onToggleInspector,
   onChangeModel,
   onSendMessage,
+  onStopGeneration,
   onApproveAction,
   onRejectAction,
   onSubmitSecret,
@@ -1331,14 +1334,25 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                 )}
               </button>
 
-              <button
-                type="button"
-                onClick={handleSend}
-                disabled={!input.trim() && annotations.length === 0}
-                className="w-7 h-7 rounded-lg bg-zinc-900 hover:bg-zinc-800 disabled:bg-zinc-200 disabled:text-zinc-400 text-white flex items-center justify-center transition-colors cursor-pointer"
-              >
-                <ArrowUp className="w-3.5 h-3.5" />
-              </button>
+              {bot.status === 'working' ? (
+                <button
+                  type="button"
+                  onClick={() => onStopGeneration(bot.id)}
+                  title="Остановить генерацию"
+                  className="w-7 h-7 rounded-lg bg-red-600 hover:bg-red-700 text-white flex items-center justify-center transition-colors cursor-pointer"
+                >
+                  <Square className="w-3 h-3 fill-current" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleSend}
+                  disabled={!input.trim() && annotations.length === 0}
+                  className="w-7 h-7 rounded-lg bg-zinc-900 hover:bg-zinc-800 disabled:bg-zinc-200 disabled:text-zinc-400 text-white flex items-center justify-center transition-colors cursor-pointer"
+                >
+                  <ArrowUp className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
           </div>
         </div>

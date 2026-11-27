@@ -146,6 +146,7 @@ export const api = {
     opts: {
       isVoice?: boolean;
       model?: string;
+      signal?: AbortSignal;
       onToken: (delta: string) => void;
       onReasoning?: (delta: string) => void;
       onToolCall: (tc: NonNullable<BotEntity['messages'][number]['toolCalls']>[number]) => void;
@@ -154,18 +155,30 @@ export const api = {
         summaryStatus: string;
         memoryFiles: BotEntity['memoryFiles'];
       }) => void;
+      onAbort?: () => void;
       onError: (message: string) => void;
     }
   ) => {
-    const res = await fetch(`/api/bots/${botId}/messages/stream`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        content,
-        isVoice: Boolean(opts.isVoice),
-        model: opts.model,
-      }),
-    });
+    let res: Response;
+    try {
+      res = await fetch(`/api/bots/${botId}/messages/stream`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: opts.signal,
+        body: JSON.stringify({
+          content,
+          isVoice: Boolean(opts.isVoice),
+          model: opts.model,
+        }),
+      });
+    } catch (err) {
+      if ((err as Error)?.name === 'AbortError') {
+        opts.onAbort?.();
+        return;
+      }
+      opts.onError(err instanceof Error ? err.message : String(err));
+      return;
+    }
     if (!res.ok || !res.body) {
       opts.onError(`API ${res.status}: ${res.statusText}`);
       return;
@@ -173,32 +186,40 @@ export const api = {
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buf = '';
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buf += decoder.decode(value, { stream: true });
-      const parts = buf.split('\n\n');
-      buf = parts.pop() ?? '';
-      for (const block of parts) {
-        const line = block.trim();
-        if (!line.startsWith('data:')) continue;
-        try {
-          const ev = JSON.parse(line.slice(5).trim());
-          if (ev.type === 'token' && typeof ev.delta === 'string') {
-            opts.onToken(ev.delta);
-          } else if (ev.type === 'reasoning' && typeof ev.delta === 'string') {
-            opts.onReasoning?.(ev.delta);
-          } else if (ev.type === 'tool_call' && ev.toolCall) {
-            opts.onToolCall(ev.toolCall);
-          } else if (ev.type === 'done') {
-            opts.onDone(ev);
-          } else if (ev.type === 'error') {
-            opts.onError(ev.message || 'Unknown streaming error');
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const parts = buf.split('\n\n');
+        buf = parts.pop() ?? '';
+        for (const block of parts) {
+          const line = block.trim();
+          if (!line.startsWith('data:')) continue;
+          try {
+            const ev = JSON.parse(line.slice(5).trim());
+            if (ev.type === 'token' && typeof ev.delta === 'string') {
+              opts.onToken(ev.delta);
+            } else if (ev.type === 'reasoning' && typeof ev.delta === 'string') {
+              opts.onReasoning?.(ev.delta);
+            } else if (ev.type === 'tool_call' && ev.toolCall) {
+              opts.onToolCall(ev.toolCall);
+            } else if (ev.type === 'done') {
+              opts.onDone(ev);
+            } else if (ev.type === 'error') {
+              opts.onError(ev.message || 'Unknown streaming error');
+            }
+          } catch {
+            // ignore malformed SSE chunk
           }
-        } catch {
-          // ignore malformed SSE chunk
         }
       }
+    } catch (err) {
+      if ((err as Error)?.name === 'AbortError') {
+        opts.onAbort?.();
+        return;
+      }
+      opts.onError(err instanceof Error ? err.message : String(err));
     }
   },
 

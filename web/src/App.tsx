@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Menu, X } from 'lucide-react';
 import {
   INITIAL_APPS,
@@ -75,6 +75,37 @@ export function App() {
   const [compactThresholdTokens, setCompactThresholdTokens] = useState(400000);
   const [logoutToast, setLogoutToast] = useState(false);
   const [backendOnline, setBackendOnline] = useState(false);
+  const streamControllersRef = useRef<Record<string, AbortController>>({});
+
+  const handleStopGeneration = (botId: string) => {
+    const ctrl = streamControllersRef.current[botId];
+    if (ctrl) {
+      ctrl.abort();
+      delete streamControllersRef.current[botId];
+    }
+    setBots((prev) =>
+      prev.map((b) =>
+        b.id === botId
+          ? {
+              ...b,
+              status: 'idle',
+              summaryStatus: 'Остановлено пользователем',
+              messages: b.messages.map((m) =>
+                m.isStreaming
+                  ? {
+                      ...m,
+                      isStreaming: false,
+                      content: m.content
+                        ? `${m.content}\n\n_(остановлено)_`
+                        : '_(остановлено пользователем)_',
+                    }
+                  : m
+              ),
+            }
+          : b
+      )
+    );
+  };
 
   // Hydrate workspace from live FastAPI backend on startup
   useEffect(() => {
@@ -197,9 +228,14 @@ export function App() {
         )
       );
 
+      const controller = new AbortController();
+      streamControllersRef.current[botId]?.abort();
+      streamControllersRef.current[botId] = controller;
+
       await api.streamMessage(botId, text, {
         isVoice,
         model: targetBot?.model,
+        signal: controller.signal,
         onReasoning: (delta) => {
           setBots((prev) =>
             prev.map((b) =>
@@ -245,8 +281,25 @@ export function App() {
                 : b
             )
           );
+          // Live-update Browser pane immediately whenever agent uses browser tools
+          if (tc.category === 'browser') {
+            api
+              .getBrowser(botId)
+              .then((br) => {
+                setBots((prev) =>
+                  prev.map((b) =>
+                    b.id === botId ? { ...b, browser: { ...b.browser, ...br } } : b
+                  )
+                );
+              })
+              .catch(() => {});
+          }
+        },
+        onAbort: () => {
+          delete streamControllersRef.current[botId];
         },
         onDone: (res) => {
+          delete streamControllersRef.current[botId];
           setBots((prev) =>
             prev.map((b) =>
               b.id === botId
@@ -1066,6 +1119,7 @@ export function App() {
                 onToggleInspector={() => setInspectorOpen((v) => !v)}
                 onChangeModel={handleChangeModel}
                 onSendMessage={handleSendMessage}
+                onStopGeneration={handleStopGeneration}
                 onApproveAction={handleApproveAction}
                 onRejectAction={handleRejectAction}
                 onSubmitSecret={handleSubmitSecret}
