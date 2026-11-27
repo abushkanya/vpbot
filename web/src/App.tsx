@@ -32,6 +32,7 @@ import { PdfAnnotator } from './components/PdfAnnotator';
 import { SettingsModal } from './components/SettingsModal';
 import { NewBotModal } from './components/NewBotModal';
 import { WorkspacePages } from './components/WorkspacePages';
+import { api } from './lib/api';
 
 const nowTime = () =>
   new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
@@ -66,10 +67,45 @@ export function App() {
   const [showNewBotModal, setShowNewBotModal] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [formulaCopyMode, setFormulaCopyMode] = useState<FormulaCopyMode>('dual');
-  const [guardModel, setGuardModel] = useState('mimo-v2-flash');
-  const [reviewerModel, setReviewerModel] = useState('anthropic/claude-3.7-sonnet');
-  const [summarizerModel, setSummarizerModel] = useState('mimo-v2-flash');
+  const [guardModel, setGuardModel] = useState('deepseek-chat');
+  const [reviewerModel, setReviewerModel] = useState('deepseek-chat');
+  const [summarizerModel, setSummarizerModel] = useState('deepseek-chat');
   const [logoutToast, setLogoutToast] = useState(false);
+  const [backendOnline, setBackendOnline] = useState(false);
+
+  // Hydrate workspace from live FastAPI backend on startup
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .bootstrap()
+      .then((data) => {
+        if (cancelled) return;
+        setBackendOnline(true);
+        setUserProfile(data.userProfile);
+        setGuardModel(data.systemSettings.guardModel);
+        setReviewerModel(data.systemSettings.reviewerModel);
+        setSummarizerModel(data.systemSettings.summarizerModel);
+        setFormulaCopyMode(data.systemSettings.formulaCopyMode);
+        if (data.providers.length > 0) setProviders(data.providers);
+        if (data.bots.length > 0) {
+          setBots(data.bots);
+          setActiveBotId((cur) =>
+            data.bots.some((b) => b.id === cur) ? cur : data.bots[0].id
+          );
+        }
+        setServers(data.servers);
+        setMcps(data.mcps);
+        setVault(data.vault);
+        setTriggers(data.triggers);
+        setApps(data.apps);
+      })
+      .catch(() => {
+        // Fallback silently to local demo state if backend is offline
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Ctrl+, or Cmd+, opens settings
   useEffect(() => {
@@ -95,9 +131,14 @@ export function App() {
 
   const handleChangeModel = (botId: string, model: string) => {
     setBots((prev) => prev.map((b) => (b.id === botId ? { ...b, model } : b)));
+    if (backendOnline) {
+      api.patchBot(botId, { model }).catch(() => {});
+    }
   };
 
-  const handleSendMessage = (botId: string, text: string, isVoice = false) => {
+  const handleSendMessage = async (botId: string, text: string, isVoice = false) => {
+    const optimisticId = `u-${Date.now()}`;
+    const targetBot = bots.find((b) => b.id === botId);
     setBots((prev) =>
       prev.map((b) =>
         b.id === botId
@@ -107,7 +148,7 @@ export function App() {
               messages: [
                 ...b.messages,
                 {
-                  id: `u-${Date.now()}`,
+                  id: optimisticId,
                   senderRole: 'user',
                   senderName: 'Ты',
                   timestamp: nowTime(),
@@ -120,18 +161,62 @@ export function App() {
       )
     );
 
+    if (backendOnline) {
+      try {
+        const res = await api.sendMessage(botId, text, isVoice, targetBot?.model);
+        setBots((prev) =>
+          prev.map((b) =>
+            b.id === botId
+              ? {
+                  ...b,
+                  status: 'idle',
+                  summaryStatus: res.summaryStatus,
+                  memoryFiles: res.memoryFiles,
+                  messages: [...b.messages, res.assistantMessage],
+                }
+              : b
+          )
+        );
+        // Refresh MCP / triggers / servers in case the agent configured something
+        api
+          .bootstrap()
+          .then((fresh) => {
+            setMcps(fresh.mcps);
+            setTriggers(fresh.triggers);
+            setServers(fresh.servers);
+          })
+          .catch(() => {});
+        return;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setBots((prev) =>
+          prev.map((b) =>
+            b.id === botId
+              ? {
+                  ...b,
+                  status: 'error',
+                  messages: [
+                    ...b.messages,
+                    {
+                      id: `err-${Date.now()}`,
+                      senderRole: 'system',
+                      senderName: 'vpbot',
+                      timestamp: nowTime(),
+                      content: `Ошибка бэкенда: ${msg}`,
+                    },
+                  ],
+                }
+              : b
+          )
+        );
+        return;
+      }
+    }
+
     setTimeout(() => {
       setBots((prev) =>
         prev.map((b) => {
           if (b.id !== botId) return b;
-          const isGroup = b.kind === 'group';
-          const replySender = isGroup
-            ? b.members?.[b.members.length - 1]?.name ?? b.name
-            : b.name;
-          const replyModel = isGroup
-            ? b.members?.[b.members.length - 1]?.model ?? 'deepseek-reasoner'
-            : b.model;
-
           return {
             ...b,
             status: 'idle',
@@ -141,30 +226,16 @@ export function App() {
               {
                 id: `b-${Date.now()}`,
                 senderRole: 'bot',
-                senderName: replySender,
-                senderBadge: replyModel,
+                senderName: b.name,
+                senderBadge: b.model,
                 timestamp: nowTime(),
-                content:
-                  'Принял. Пока это локальный мок — как только подцепим бэкенд, ответ и стрим терминала/браузера пойдут в реальном времени.',
-                toolCalls: [
-                  {
-                    id: `tc-${Date.now()}`,
-                    tool: text.toLowerCase().includes('браузер')
-                      ? 'browser.snapshot'
-                      : 'ssh.exec',
-                    category: text.toLowerCase().includes('браузер') ? 'browser' : 'ssh',
-                    input: text,
-                    output: 'OK',
-                    durationMs: 380,
-                    status: 'done',
-                  },
-                ],
+                content: 'Бэкенд недоступен — ответ в локальном мок-режиме.',
               },
             ],
           };
         })
       );
-    }, 550);
+    }, 400);
   };
 
   const handleApproveAction = (
@@ -335,6 +406,9 @@ export function App() {
 
   const handleUpdateBot = (botId: string, patch: Partial<BotEntity>) => {
     setBots((prev) => prev.map((b) => (b.id === botId ? { ...b, ...patch } : b)));
+    if (backendOnline) {
+      api.patchBot(botId, patch as Record<string, unknown>).catch(() => {});
+    }
   };
 
   const handleSaveMemoryFile = (
@@ -366,9 +440,13 @@ export function App() {
         };
       })
     );
+    if (backendOnline) {
+      api.saveMemoryFile(botId, fileName, content).catch(() => {});
+    }
   };
 
   const handleAddMemoryFile = (botId: string, fileName: string) => {
+    const initialContent = `# ${fileName.replace(/\.md$/i, '')}\n\n`;
     setBots((prev) =>
       prev.map((b) => {
         if (b.id !== botId) return b;
@@ -381,12 +459,15 @@ export function App() {
               name: fileName,
               path: `~/.vpbot/bots/${botId}/${fileName}`,
               updatedAt: nowTime(),
-              content: `# ${fileName.replace(/\.md$/i, '')}\n\n`,
+              content: initialContent,
             },
           ],
         };
       })
     );
+    if (backendOnline) {
+      api.saveMemoryFile(botId, fileName, initialContent).catch(() => {});
+    }
   };
 
   const handleRemoveMemoryFile = (botId: string, fileName: string) => {
@@ -400,6 +481,9 @@ export function App() {
           : b
       )
     );
+    if (backendOnline) {
+      api.deleteMemoryFile(botId, fileName).catch(() => {});
+    }
   };
 
   const handleToggleBotServer = (botId: string, serverId: string) => {
@@ -415,6 +499,9 @@ export function App() {
         };
       })
     );
+    if (backendOnline) {
+      api.toggleBotAccess(botId, 'server', serverId).catch(() => {});
+    }
   };
 
   const handleToggleBotMcp = (botId: string, mcpId: string) => {
@@ -430,6 +517,9 @@ export function App() {
         };
       })
     );
+    if (backendOnline) {
+      api.toggleBotAccess(botId, 'mcp', mcpId).catch(() => {});
+    }
   };
 
   const handleToggleBotVault = (botId: string, vaultId: string) => {
@@ -446,6 +536,9 @@ export function App() {
         };
       })
     );
+    if (backendOnline) {
+      api.toggleBotAccess(botId, 'vault', vaultId).catch(() => {});
+    }
   };
 
   const handleRunTriggerNow = (trg: TriggerRule) => {
@@ -976,7 +1069,7 @@ export function App() {
               onRemoveApp={(id) =>
                 setApps((prev) => prev.filter((a) => a.id !== id))
               }
-              onToggleMcp={(id) =>
+              onToggleMcp={(id) => {
                 setMcps((prev) =>
                   prev.map((m) =>
                     m.id === id
@@ -987,9 +1080,19 @@ export function App() {
                         }
                       : m
                   )
-                )
-              }
-              onAddMcp={(mcp) =>
+                );
+                if (backendOnline) {
+                  api.toggleMcp(id).catch(() => {});
+                }
+              }}
+              onAddMcp={(mcp) => {
+                if (backendOnline) {
+                  api
+                    .addMcp(mcp)
+                    .then((created) => setMcps((prev) => [created, ...prev]))
+                    .catch(() => {});
+                  return;
+                }
                 setMcps((prev) => [
                   {
                     ...mcp,
@@ -998,8 +1101,8 @@ export function App() {
                     status: 'connected',
                   },
                   ...prev,
-                ])
-              }
+                ]);
+              }}
             />
           </div>
         )}
@@ -1010,6 +1113,24 @@ export function App() {
           availableModels={enabledModels}
           onClose={() => setShowNewBotModal(false)}
           onCreate={(newBot) => {
+            if (backendOnline) {
+              api
+                .createBot({
+                  name: newBot.name,
+                  kind: newBot.kind,
+                  role: newBot.role,
+                  model: newBot.model,
+                  avatarShape: newBot.avatarShape,
+                  avatarColor: newBot.avatarColor,
+                })
+                .then((created) => {
+                  setBots((prev) => [...prev, created]);
+                  setActiveBotId(created.id);
+                  setActiveSection('chat');
+                })
+                .catch(() => {});
+              return;
+            }
             setBots((prev) => [...prev, newBot]);
             setActiveBotId(newBot.id);
             setActiveSection('chat');
