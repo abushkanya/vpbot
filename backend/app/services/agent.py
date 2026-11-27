@@ -4,6 +4,7 @@ import asyncio
 import json
 import platform
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -104,7 +105,11 @@ def _build_system_prompt(
         stable_parts.append(f"## USER.md ({profile.name})\n{profile.about.strip()}")
 
     # --- VOLATILE SUFFIX (changes as memory evolves without invalidating stable prefix cache) ---
-    volatile_parts: list[str] = []
+    now_str = datetime.now().strftime("%Y-%m-%d (%A) %H:%M")
+    volatile_parts: list[str] = [
+        f"Current local date/time: {now_str}\n"
+        "For web browsing tasks, use browser_* tools (browser_open, browser_snapshot, browser_click, browser_fill, browser_select, browser_scroll, browser_wait) — never call run_command to check the date, sleep, or curl websites."
+    ]
     if memory:
         volatile_parts.append(f"## MEMORY.md\n{memory}")
     if topic_index:
@@ -505,6 +510,16 @@ async def _build_tools(
         return out
 
     @tool
+    async def browser_wait(seconds: float = 2.0) -> str:
+        """Wait for dynamic page content to finish loading (1 to 10 seconds) without using shell commands."""
+        t0 = time.perf_counter()
+        sec = max(0.5, min(10.0, float(seconds)))
+        await asyncio.sleep(sec)
+        text = await browser_manager.extract_text(bot.id, max_chars=2000)
+        _log("browser.wait", "browser", f"{sec}s", f"waited {sec}s", int((time.perf_counter() - t0) * 1000))
+        return f"Waited {sec}s.\n{text}"
+
+    @tool
     async def browser_close() -> str:
         """Close this bot's browser instance to free RAM."""
         t0 = time.perf_counter()
@@ -534,6 +549,7 @@ async def _build_tools(
         browser_select,
         browser_press,
         browser_scroll,
+        browser_wait,
         browser_close,
     ]
 

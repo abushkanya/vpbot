@@ -73,10 +73,17 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
     timer: null,
   });
 
-  // Keep liveBrowser synced with parent bot switches
+  // Keep liveBrowser synced on bot switch or explicit open/close without overwriting live WS frames
   useEffect(() => {
     setLiveBrowser(bot.browser);
-  }, [bot.id, bot.browser]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bot.id, bot.browser.active]);
+
+  useEffect(() => {
+    if (bot.browser.control) {
+      setLiveBrowser((prev) => ({ ...prev, control: bot.browser.control }));
+    }
+  }, [bot.browser.control]);
 
   // Live CDP WebSocket screencast & input bridge (stays connected while Browser tab is mounted)
   useEffect(() => {
@@ -105,8 +112,8 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
             setLiveBrowser((prev) => ({
               ...prev,
               ...msg.state,
-              // Keep latest screencast frame if state snapshot skipped screenshot capture
-              screenshotUrl: msg.state.screenshotUrl || prev.screenshotUrl,
+              // Never overwrite a newer live WS screencast frame with periodic metadata
+              screenshotUrl: prev.screenshotUrl || msg.state.screenshotUrl,
             }));
           }
         } catch {

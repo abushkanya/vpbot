@@ -402,7 +402,7 @@ class BrowserManager:
             items = await page.evaluate(
                 """(limit) => {
                     document.querySelectorAll('[data-vpbot-ref]').forEach(el => el.removeAttribute('data-vpbot-ref'));
-                    const selector = 'button, a[href], input:not([type="hidden"]), textarea, select, [role="button"], [role="combobox"], [role="option"]';
+                    const selector = 'button, a[href], input:not([type="hidden"]), textarea, select, [role="button"], [role="combobox"], [role="option"], [role="gridcell"], td.available:not(.off):not(.disabled), td[data-title]:not(.off):not(.disabled)';
                     const els = Array.from(document.querySelectorAll(selector));
                     const out = [];
                     let idx = 0;
@@ -492,6 +492,27 @@ class BrowserManager:
                 cdp = None
                 attached_page = None
 
+        frame_queue: asyncio.Queue[tuple[str, int | None, str]] = asyncio.Queue(maxsize=2)
+
+        async def _frame_sender() -> None:
+            while not closed:
+                try:
+                    data_url, sid, page_url = await frame_queue.get()
+                    if cdp is not None and sid is not None:
+                        await cdp.send("Page.screencastFrameAck", {"sessionId": sid})
+                    await ws.send_json(
+                        {
+                            "type": "frame",
+                            "screenshotUrl": data_url,
+                            "lastUpdated": datetime.now().strftime("%H:%M:%S"),
+                            "url": page_url,
+                        }
+                    )
+                except asyncio.CancelledError:
+                    break
+                except Exception:
+                    break
+
         async def _attach_page(inst: BotBrowserInstance, page: Page) -> None:
             nonlocal cdp, attached_page
             if attached_page is page and cdp is not None:
@@ -507,25 +528,19 @@ class BrowserManager:
                     data = params.get("data")
                     sid = params.get("sessionId")
                     if data:
-                        inst.last_screenshot_b64 = "data:image/jpeg;base64," + data
+                        data_url = "data:image/jpeg;base64," + data
+                        inst.last_screenshot_b64 = data_url
                         inst.last_updated = datetime.now().strftime("%H:%M:%S")
-
-                        async def _push() -> None:
+                        # Drop stale queued frame if sender is busy so UI always shows latest frame in order
+                        if frame_queue.full():
                             try:
-                                if cdp is not None and sid is not None:
-                                    await cdp.send("Page.screencastFrameAck", {"sessionId": sid})
-                                await ws.send_json(
-                                    {
-                                        "type": "frame",
-                                        "screenshotUrl": inst.last_screenshot_b64,
-                                        "lastUpdated": inst.last_updated,
-                                        "url": page.url,
-                                    }
-                                )
-                            except Exception:
+                                frame_queue.get_nowait()
+                            except asyncio.QueueEmpty:
                                 pass
-
-                        asyncio.create_task(_push())
+                        try:
+                            frame_queue.put_nowait((data_url, sid, page.url))
+                        except asyncio.QueueFull:
+                            pass
 
                 cdp.on("Page.screencastFrame", _on_frame)
                 await cdp.send(
@@ -561,11 +576,14 @@ class BrowserManager:
 
                 try:
                     snap = await self._snapshot(inst, capture=(inst.last_screenshot_b64 is None))
-                    await ws.send_json({"type": "state", "state": snap})
+                    # Avoid re-sending 80KB base64 JPEG in periodic metadata ticks
+                    meta_snap = {**snap, "screenshotUrl": None}
+                    await ws.send_json({"type": "state", "state": meta_snap})
                 except Exception:
                     break
-                await asyncio.sleep(0.8)
+                await asyncio.sleep(1.0)
 
+        frame_task = asyncio.create_task(_frame_sender())
         meta_task = asyncio.create_task(_meta_loop())
         try:
             while True:
@@ -615,6 +633,7 @@ class BrowserManager:
             pass
         finally:
             closed = True
+            frame_task.cancel()
             meta_task.cancel()
             await _detach_cdp()
 

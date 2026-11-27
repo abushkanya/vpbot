@@ -151,28 +151,23 @@ export function App() {
     };
   }, []);
 
-  // Sync live browser state when Browser tab is visible (and poll every 2s while bot is working)
+  // One-shot initial browser state sync when opening Browser tab or switching bots (live frames come via WebSocket)
   useEffect(() => {
     if (!backendOnline || !inspectorOpen || inspectorTab !== 'browser') return;
     let cancelled = false;
-    const syncBrowser = () => {
-      api
-        .getBrowser(activeBotId)
-        .then((br) => {
-          if (cancelled) return;
-          setBots((prev) =>
-            prev.map((b) =>
-              b.id === activeBotId ? { ...b, browser: { ...b.browser, ...br } } : b
-            )
-          );
-        })
-        .catch(() => {});
-    };
-    syncBrowser();
-    const timer = window.setInterval(syncBrowser, 2000);
+    api
+      .getBrowser(activeBotId)
+      .then((br) => {
+        if (cancelled) return;
+        setBots((prev) =>
+          prev.map((b) =>
+            b.id === activeBotId ? { ...b, browser: { ...b.browser, ...br } } : b
+          )
+        );
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
     };
   }, [backendOnline, inspectorOpen, inspectorTab, activeBotId]);
 
