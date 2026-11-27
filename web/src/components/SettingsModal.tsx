@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Lock, Pencil, Plus, Sparkles, Trash2, X } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import { Camera, Lock, Pencil, Plus, Sparkles, Trash2, X } from 'lucide-react';
 import type {
   FormulaCopyMode,
   ProviderConfig,
@@ -88,6 +88,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   // Servers & General
   const [showAddServerModal, setShowAddServerModal] = useState(false);
+  const avatarInputRef = useRef<HTMLInputElement>(null);
+
+  const handleAvatarFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        onChangeUserProfile({ ...userProfile, avatarUrl: reader.result });
+      }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
   const [whisperEndpoint, setWhisperEndpoint] = useState(
     'https://api.groq.com/openai/v1/audio/transcriptions'
   );
@@ -187,17 +201,70 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <div className="flex-1 overflow-y-auto p-5 space-y-5 text-xs">
             {/* PROFILE */}
             {tab === 'profile' && (
-              <div className="space-y-5 max-w-xl">
-                <div className="space-y-1.5">
-                  <label className="font-medium text-zinc-900 block">Имя</label>
-                  <input
-                    value={userProfile.name}
-                    onChange={(e) =>
-                      onChangeUserProfile({ ...userProfile, name: e.target.value })
-                    }
-                    placeholder="Как к тебе обращаться"
-                    className="w-full px-3 py-2 rounded-lg border border-zinc-200 bg-white focus:outline-none focus:border-zinc-400"
-                  />
+              <div className="space-y-5">
+                <div className="flex items-center gap-4">
+                  <div className="relative shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => avatarInputRef.current?.click()}
+                      title="Загрузить аватар"
+                      className="group relative w-14 h-14 rounded-full bg-zinc-900 text-white text-lg font-semibold flex items-center justify-center overflow-hidden cursor-pointer"
+                    >
+                      {userProfile.avatarUrl ? (
+                        <img
+                          src={userProfile.avatarUrl}
+                          alt={userProfile.name}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <span>{(userProfile.name.trim()[0] ?? 'U').toUpperCase()}</span>
+                      )}
+                      <span className="absolute inset-0 bg-zinc-950/45 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                        <Camera className="w-4 h-4 text-white" />
+                      </span>
+                    </button>
+                    <input
+                      ref={avatarInputRef}
+                      type="file"
+                      accept="image/*"
+                      onChange={handleAvatarFile}
+                      className="hidden"
+                    />
+                  </div>
+
+                  <div className="flex-1 min-w-0 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="font-medium text-zinc-900 block">Имя</label>
+                      <div className="flex items-center gap-2 text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() => avatarInputRef.current?.click()}
+                          className="text-zinc-500 hover:text-zinc-900 cursor-pointer"
+                        >
+                          Сменить фото
+                        </button>
+                        {userProfile.avatarUrl && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onChangeUserProfile({ ...userProfile, avatarUrl: undefined })
+                            }
+                            className="text-zinc-400 hover:text-red-600 cursor-pointer"
+                          >
+                            Убрать
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <input
+                      value={userProfile.name}
+                      onChange={(e) =>
+                        onChangeUserProfile({ ...userProfile, name: e.target.value })
+                      }
+                      placeholder="Как к тебе обращаться"
+                      className="w-full px-3 py-2 rounded-lg border border-zinc-200 bg-white focus:outline-none focus:border-zinc-400"
+                    />
+                  </div>
                 </div>
 
                 <div className="space-y-1.5">
@@ -251,7 +318,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             {/* GENERAL */}
             {tab === 'general' && (
-              <div className="space-y-5 max-w-lg">
+              <div className="space-y-5">
                 <div className="space-y-1.5">
                   <label className="font-medium text-zinc-900 block">
                     Копирование формул по клику

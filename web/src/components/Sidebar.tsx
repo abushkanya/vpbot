@@ -17,6 +17,7 @@ interface SidebarProps {
   activeBotId: string;
   activeSection: NavSection;
   userName: string;
+  userAvatarUrl?: string;
   onSelectBot: (botId: string) => void;
   onSelectSection: (section: NavSection) => void;
   onOpenNewBot: () => void;
@@ -66,6 +67,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   activeBotId,
   activeSection,
   userName,
+  userAvatarUrl,
   onSelectBot,
   onSelectSection,
   onOpenNewBot,
@@ -331,8 +333,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
             onClick={() => setUserMenuOpen((v) => !v)}
             className="w-full px-2 py-1.5 rounded-xl hover:bg-zinc-200/50 flex items-center gap-2.5 transition-colors cursor-pointer"
           >
-            <div className="w-7 h-7 rounded-full bg-zinc-900 text-white text-[11px] font-semibold flex items-center justify-center shrink-0">
-              {(userName.trim()[0] ?? 'U').toUpperCase()}
+            <div className="w-7 h-7 rounded-full bg-zinc-900 text-white text-[11px] font-semibold flex items-center justify-center shrink-0 overflow-hidden">
+              {userAvatarUrl ? (
+                <img
+                  src={userAvatarUrl}
+                  alt={userName}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                (userName.trim()[0] ?? 'U').toUpperCase()
+              )}
             </div>
             <div className="min-w-0 flex-1 text-left">
               <div className="text-xs font-medium text-zinc-900 truncate leading-tight">

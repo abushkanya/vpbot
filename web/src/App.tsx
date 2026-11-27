@@ -752,6 +752,7 @@ export function App() {
                 activeBotId={activeBotId}
                 activeSection={activeSection}
                 userName={userProfile.name}
+                userAvatarUrl={userProfile.avatarUrl}
                 onSelectBot={(id) => {
                   setActiveBotId(id);
                   setMobileMenuOpen(false);
@@ -791,6 +792,7 @@ export function App() {
             activeBotId={activeBotId}
             activeSection={activeSection}
             userName={userProfile.name}
+            userAvatarUrl={userProfile.avatarUrl}
             onSelectBot={setActiveBotId}
             onSelectSection={setActiveSection}
             onOpenNewBot={() => setShowNewBotModal(true)}

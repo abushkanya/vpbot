@@ -81,6 +81,7 @@ export interface ApprovalRequest {
 
 export interface UserProfile {
   name: string;
+  avatarUrl?: string;
   about: string;
   allowAgentsToEditAbout: boolean;
   globalRules: string;
