@@ -192,6 +192,7 @@ export type InteractiveBlock =
 
 export type MessageSegment =
   | { type: 'text'; text: string }
+  | { type: 'reasoning'; text: string }
   | { type: 'tool'; toolCall: ToolCall };
 
 export interface ChatMessage {

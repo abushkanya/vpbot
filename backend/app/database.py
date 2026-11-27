@@ -40,6 +40,9 @@ async def init_db() -> None:
         f"ALTER TABLE user_profile ADD COLUMN {if_not_exists}context_window_tokens INTEGER DEFAULT 500000",
         f"ALTER TABLE user_profile ADD COLUMN {if_not_exists}compact_threshold_tokens INTEGER DEFAULT 400000",
         f"ALTER TABLE messages ADD COLUMN {if_not_exists}segments_json TEXT",
+        f"ALTER TABLE messages ADD COLUMN {if_not_exists}reasoning TEXT",
+        f"ALTER TABLE messages ADD COLUMN {if_not_exists}tokens_per_sec DOUBLE PRECISION",
+        f"ALTER TABLE messages ADD COLUMN {if_not_exists}duration_ms INTEGER",
     ]
     for stmt in stmts:
         try:

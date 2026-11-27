@@ -265,11 +265,20 @@ export function App() {
               b.id === botId
                 ? {
                     ...b,
-                    messages: b.messages.map((m) =>
-                      m.id === streamMsgId
-                        ? { ...m, reasoning: (m.reasoning ?? '') + delta }
-                        : m
-                    ),
+                    messages: b.messages.map((m) => {
+                      if (m.id !== streamMsgId) return m;
+                      const prevSegs = m.segments ?? [];
+                      const last = prevSegs[prevSegs.length - 1];
+                      const nextSegs =
+                        last && last.type === 'reasoning'
+                          ? [...prevSegs.slice(0, -1), { type: 'reasoning' as const, text: last.text + delta }]
+                          : [...prevSegs, { type: 'reasoning' as const, text: delta }];
+                      return {
+                        ...m,
+                        reasoning: (m.reasoning ?? '') + delta,
+                        segments: nextSegs,
+                      };
+                    }),
                   }
                 : b
             )

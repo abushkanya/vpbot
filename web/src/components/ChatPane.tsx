@@ -633,6 +633,7 @@ const ActiveGoalStrip: React.FC<{
 interface MessageRowProps {
   msg: ChatMessage;
   bot: BotEntity;
+  isAnswered?: boolean;
   formulaCopyMode: FormulaCopyMode;
   onApproveAction: (botId: string, messageId: string, editedCommand?: string) => void;
   onRejectAction: (botId: string, messageId: string) => void;
@@ -643,10 +644,56 @@ interface MessageRowProps {
   onSendMessage: (botId: string, text: string, isVoice?: boolean) => void;
 }
 
+const CollapsedToolGroup: React.FC<{
+  tools: ToolCall[];
+  onOpenBrowserInspector: () => void;
+}> = ({ tools, onOpenBrowserInspector }) => {
+  const [open, setOpen] = useState(false);
+  const totalSec = (
+    tools.reduce((acc, tc) => acc + (tc.durationMs || 0), 0) / 1000
+  ).toFixed(1);
+  return (
+    <div className="text-xs">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="inline-flex items-center gap-1.5 text-[11.5px] text-zinc-400 hover:text-zinc-700 transition-colors cursor-pointer select-none py-0.5"
+      >
+        <ChevronRight
+          className={`w-3 h-3 transition-transform ${open ? 'rotate-90' : ''}`}
+        />
+        <span>
+          Выполнено {tools.length}{' '}
+          {tools.length === 1
+            ? 'действие'
+            : tools.length < 5
+            ? 'действия'
+            : 'действий'}{' '}
+          · {totalSec}s
+        </span>
+      </button>
+      {open && (
+        <div className="mt-1 pl-3 border-l border-zinc-200/80 space-y-1">
+          {tools.map((tc, i) => (
+            <QuietToolRow
+              key={tc.id || `tc-${i}`}
+              tc={tc}
+              onOpenBrowser={
+                tc.category === 'browser' ? onOpenBrowserInspector : undefined
+              }
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
+
 const MessageRow: React.FC<MessageRowProps> = React.memo(
   ({
     msg,
     bot,
+    isAnswered,
     formulaCopyMode,
     onApproveAction,
     onRejectAction,
@@ -749,19 +796,20 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
             ) : null}
           </div>
 
-          {msg.reasoning && (
-            <details className="mb-2 group">
-              <summary className="list-none cursor-pointer inline-flex items-center gap-1.5 text-[11.5px] text-zinc-400 hover:text-zinc-700 select-none">
-                <ChevronRight className="w-3 h-3 transition-transform group-open:rotate-90" />
-                <span className={msg.isStreaming && !msg.content ? 'vp-shimmer-text font-medium' : ''}>
-                  {msg.isStreaming && !msg.content ? 'Думает…' : 'Размышления'}
-                </span>
-              </summary>
-              <div className="mt-1.5 pl-3 border-l-2 border-zinc-200 text-xs text-zinc-500 whitespace-pre-wrap leading-relaxed max-h-64 overflow-y-auto">
-                {msg.reasoning}
-              </div>
-            </details>
-          )}
+          {msg.reasoning &&
+            !(msg.segments && msg.segments.some((s) => s.type === 'reasoning')) && (
+              <details className="mb-2 group">
+                <summary className="list-none cursor-pointer inline-flex items-center gap-1.5 text-[11.5px] text-zinc-400 hover:text-zinc-700 select-none">
+                  <ChevronRight className="w-3 h-3 transition-transform group-open:rotate-90" />
+                  <span className={msg.isStreaming && !msg.content ? 'vp-shimmer-text font-medium' : ''}>
+                    {msg.isStreaming && !msg.content ? 'Думает…' : 'Размышления'}
+                  </span>
+                </summary>
+                <div className="mt-1.5 pl-3 border-l-2 border-zinc-200 text-xs text-zinc-500 whitespace-pre-wrap leading-relaxed max-h-64 overflow-y-auto">
+                  {msg.reasoning}
+                </div>
+              </details>
+            )}
 
           {msg.isError ? (
             <div className="rounded-xl border border-red-200 bg-red-50/80 px-3 py-2 text-xs text-red-700 font-mono break-words">
@@ -769,25 +817,76 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
             </div>
           ) : msg.segments && msg.segments.length > 0 ? (
             <div className="space-y-2">
-              {msg.segments.map((seg, idx) =>
-                seg.type === 'tool' ? (
-                  <QuietToolRow
-                    key={seg.toolCall.id || `tc-${idx}`}
-                    tc={seg.toolCall}
-                    onOpenBrowser={
-                      seg.toolCall.category === 'browser'
-                        ? onOpenBrowserInspector
-                        : undefined
+              {(() => {
+                // Group consecutive tool segments so finished turns collapse cleanly into one toggle
+                const grouped: Array<
+                  | { kind: 'tools'; tools: ToolCall[] }
+                  | { kind: 'text'; text: string }
+                  | { kind: 'reasoning'; text: string }
+                > = [];
+                for (const seg of msg.segments) {
+                  if (seg.type === 'tool') {
+                    const prev = grouped[grouped.length - 1];
+                    if (prev && prev.kind === 'tools') {
+                      prev.tools.push(seg.toolCall);
+                    } else {
+                      grouped.push({ kind: 'tools', tools: [seg.toolCall] });
                     }
-                  />
-                ) : seg.text.trim() ? (
-                  <MarkdownMessage
-                    key={`txt-${idx}`}
-                    content={seg.text}
-                    formulaCopyMode={formulaCopyMode}
-                  />
-                ) : null
-              )}
+                  } else if (seg.type === 'reasoning' && seg.text.trim()) {
+                    grouped.push({ kind: 'reasoning', text: seg.text });
+                  } else if (seg.type === 'text' && seg.text.trim()) {
+                    grouped.push({ kind: 'text', text: seg.text });
+                  }
+                }
+                return grouped.map((item, idx) => {
+                  if (item.kind === 'reasoning') {
+                    return (
+                      <details key={`rsn-${idx}`} className="group">
+                        <summary className="list-none cursor-pointer inline-flex items-center gap-1.5 text-[11.5px] text-zinc-400 hover:text-zinc-700 select-none">
+                          <ChevronRight className="w-3 h-3 transition-transform group-open:rotate-90" />
+                          <span>Размышления</span>
+                        </summary>
+                        <div className="mt-1 pl-3 border-l-2 border-zinc-200 text-xs text-zinc-500 whitespace-pre-wrap leading-relaxed max-h-64 overflow-y-auto">
+                          {item.text}
+                        </div>
+                      </details>
+                    );
+                  }
+                  if (item.kind === 'tools') {
+                    if (!msg.isStreaming && item.tools.length >= 2) {
+                      return (
+                        <CollapsedToolGroup
+                          key={`grp-${idx}`}
+                          tools={item.tools}
+                          onOpenBrowserInspector={onOpenBrowserInspector}
+                        />
+                      );
+                    }
+                    return (
+                      <div key={`tlist-${idx}`} className="space-y-1">
+                        {item.tools.map((tc, j) => (
+                          <QuietToolRow
+                            key={tc.id || `tc-${idx}-${j}`}
+                            tc={tc}
+                            onOpenBrowser={
+                              tc.category === 'browser'
+                                ? onOpenBrowserInspector
+                                : undefined
+                            }
+                          />
+                        ))}
+                      </div>
+                    );
+                  }
+                  return (
+                    <MarkdownMessage
+                      key={`txt-${idx}`}
+                      content={item.text}
+                      formulaCopyMode={formulaCopyMode}
+                    />
+                  );
+                });
+              })()}
               {msg.isStreaming && (
                 <div className="inline-flex items-center gap-2 py-0.5 text-xs text-zinc-500">
                   <span className="w-1.5 h-1.5 rounded-full bg-zinc-400 animate-pulse" />
@@ -798,16 +897,27 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
           ) : (
             <>
               {msg.toolCalls && msg.toolCalls.length > 0 && (
-                <div className="space-y-1 mb-2.5">
-                  {msg.toolCalls.map((tc) => (
-                    <QuietToolRow
-                      key={tc.id}
-                      tc={tc}
-                      onOpenBrowser={
-                        tc.category === 'browser' ? onOpenBrowserInspector : undefined
-                      }
+                <div className="mb-2">
+                  {!msg.isStreaming && msg.toolCalls.length >= 2 ? (
+                    <CollapsedToolGroup
+                      tools={msg.toolCalls}
+                      onOpenBrowserInspector={onOpenBrowserInspector}
                     />
-                  ))}
+                  ) : (
+                    <div className="space-y-1">
+                      {msg.toolCalls.map((tc) => (
+                        <QuietToolRow
+                          key={tc.id}
+                          tc={tc}
+                          onOpenBrowser={
+                            tc.category === 'browser'
+                              ? onOpenBrowserInspector
+                              : undefined
+                          }
+                        />
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -830,11 +940,20 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
           {msg.blocks && msg.blocks.length > 0 && (
             <InteractiveBlocks
               blocks={msg.blocks}
+              isAnswered={isAnswered}
               onOpenBrowser={onOpenBrowserInspector}
               onOpenDocument={onOpenDocument}
               onSendReply={(text) => onSendMessage(bot.id, text, false)}
             />
           )}
+
+          {!msg.isStreaming && (msg.tokensPerSec || msg.durationMs) ? (
+            <div className="mt-1.5 text-[10.5px] font-mono text-zinc-400/80 tabular-nums select-none">
+              {msg.tokensPerSec ? `${msg.tokensPerSec} tok/s` : ''}
+              {msg.tokensPerSec && msg.durationMs ? ' · ' : ''}
+              {msg.durationMs ? `${(msg.durationMs / 1000).toFixed(1)}s` : ''}
+            </div>
+          ) : null}
 
           {msg.completedPlan && msg.completedPlan.length > 0 && (
             <CompletedPlanCard steps={msg.completedPlan} />
@@ -1153,6 +1272,9 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                 {virtualItems.map((virtualRow) => {
                   const msg = visibleMessages[virtualRow.index];
                   if (!msg) return null;
+                  const hasLaterUser = visibleMessages
+                    .slice(virtualRow.index + 1)
+                    .some((m) => m.senderRole === 'user');
                   return (
                     <div
                       key={msg.id}
@@ -1163,6 +1285,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                       <MessageRow
                         msg={msg}
                         bot={bot}
+                        isAnswered={hasLaterUser}
                         formulaCopyMode={formulaCopyMode}
                         onApproveAction={onApproveAction}
                         onRejectAction={onRejectAction}

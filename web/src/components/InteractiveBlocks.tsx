@@ -20,6 +20,7 @@ import type { FileTreeNode, InteractiveBlock, OpenedDocument } from '../types';
 
 interface InteractiveBlocksProps {
   blocks: InteractiveBlock[];
+  isAnswered?: boolean;
   onOpenBrowser?: () => void;
   onOpenDocument?: (doc: OpenedDocument) => void;
   onSendReply?: (text: string) => void;
@@ -28,12 +29,15 @@ interface InteractiveBlocksProps {
 /* 1. Stepped Question Wizard: one question at a time, vertical option rows separated by lines, Back / Next / Submit */
 const QuestionsBlock: React.FC<{
   block: Extract<InteractiveBlock, { type: 'questions' }>;
+  isAnswered?: boolean;
   onSendReply?: (text: string) => void;
-}> = ({ block, onSendReply }) => {
+}> = ({ block, isAnswered, onSendReply }) => {
   const [step, setStep] = useState(0);
   const [selected, setSelected] = useState<Record<string, string[]>>({});
   const [customText, setCustomText] = useState<Record<string, string>>({});
-  const [submitted, setSubmitted] = useState(false);
+  const [submitted, setSubmitted] = useState(Boolean(isAnswered));
+
+  const isDone = submitted || Boolean(isAnswered);
 
   const total = block.items.length;
   const current = block.items[step];
@@ -56,22 +60,12 @@ const QuestionsBlock: React.FC<{
     });
   };
 
-  if (submitted) {
+  if (isDone) {
     return (
-      <div className="rounded-xl border border-zinc-200 bg-[#FAFAFA] px-3.5 py-3 text-xs flex items-center justify-between">
+      <div className="rounded-xl border border-zinc-200/80 bg-[#FAFAFA] px-3.5 py-2 text-xs flex items-center justify-between">
         <span className="text-emerald-700 font-medium flex items-center gap-1.5">
-          <Check className="w-3.5 h-3.5" /> Ответы отправлены ({total})
+          <Check className="w-3.5 h-3.5" /> Ответ отправлен
         </span>
-        <button
-          type="button"
-          onClick={() => {
-            setSubmitted(false);
-            setStep(0);
-          }}
-          className="text-zinc-400 hover:text-zinc-700 cursor-pointer"
-        >
-          Изменить
-        </button>
       </div>
     );
   }
@@ -635,17 +629,19 @@ const MediaBlock: React.FC<{
 /* 8. Single-column Structured Input Form */
 const FormBlock: React.FC<{
   block: Extract<InteractiveBlock, { type: 'form' }>;
+  isAnswered?: boolean;
   onSendReply?: (text: string) => void;
-}> = ({ block, onSendReply }) => {
+}> = ({ block, isAnswered, onSendReply }) => {
   const [vals, setVals] = useState<Record<string, string>>(() =>
     Object.fromEntries(block.fields.map((f) => [f.key, f.defaultValue ?? '']))
   );
-  const [done, setDone] = useState(false);
+  const [done, setDone] = useState(Boolean(isAnswered));
+  const isDone = done || Boolean(isAnswered);
 
   return (
     <div className="rounded-xl border border-zinc-200 bg-[#FAFAFA] p-3.5 text-xs space-y-3">
       <div className="font-medium text-zinc-900">{block.title}</div>
-      {done ? (
+      {isDone ? (
         <div className="text-[11px] text-emerald-700 flex items-center gap-1 font-medium">
           <Check className="w-3.5 h-3.5" /> Ответ отправлен
         </div>
@@ -713,6 +709,7 @@ const FormBlock: React.FC<{
 
 export const InteractiveBlocks: React.FC<InteractiveBlocksProps> = ({
   blocks,
+  isAnswered,
   onOpenDocument,
   onSendReply,
 }) => {
@@ -721,7 +718,14 @@ export const InteractiveBlocks: React.FC<InteractiveBlocksProps> = ({
       {blocks.map((block) => {
         switch (block.type) {
           case 'questions':
-            return <QuestionsBlock key={block.id} block={block} onSendReply={onSendReply} />;
+            return (
+              <QuestionsBlock
+                key={block.id}
+                block={block}
+                isAnswered={isAnswered}
+                onSendReply={onSendReply}
+              />
+            );
           case 'chart':
             return <ChartBlock key={block.id} block={block} />;
           case 'folder':
@@ -741,7 +745,14 @@ export const InteractiveBlocks: React.FC<InteractiveBlocksProps> = ({
           case 'media':
             return <MediaBlock key={block.id} block={block} />;
           case 'form':
-            return <FormBlock key={block.id} block={block} onSendReply={onSendReply} />;
+            return (
+              <FormBlock
+                key={block.id}
+                block={block}
+                isAnswered={isAnswered}
+                onSendReply={onSendReply}
+              />
+            );
         }
       })}
     </div>

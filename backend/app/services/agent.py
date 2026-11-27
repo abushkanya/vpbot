@@ -1361,10 +1361,16 @@ async def stream_bot_turn(
     db.add(reply_row)
     await db.commit()
 
-    async def _flush_turn_row(final_text: str | None = None, mark_idle: bool = False) -> None:
+    async def _flush_turn_row(
+        final_text: str | None = None,
+        mark_idle: bool = False,
+        reasoning_val: str | None = None,
+        tps_val: float | None = None,
+        dur_val: int | None = None,
+    ) -> None:
         cleaned = [
             seg for seg in segments
-            if seg.get("type") != "text" or str(seg.get("text", "")).strip()
+            if seg.get("type") not in ("text", "reasoning") or str(seg.get("text", "")).strip()
         ]
         txt_parts = [str(s["text"]).strip() for s in cleaned if s.get("type") == "text"]
         content_val = final_text if final_text is not None else ("\n\n".join(txt_parts).strip() or "")
@@ -1372,6 +1378,12 @@ async def stream_bot_turn(
             row = await flush_db.get(MessageRow, reply_id)
             if row:
                 row.content = content_val
+                if reasoning_val is not None:
+                    row.reasoning = reasoning_val
+                if tps_val is not None:
+                    row.tokens_per_sec = tps_val
+                if dur_val is not None:
+                    row.duration_ms = dur_val
                 row.tool_calls_json = json.dumps(tool_log, ensure_ascii=False) if tool_log else None
                 row.segments_json = json.dumps(cleaned, ensure_ascii=False) if cleaned else None
                 row.blocks_json = json.dumps(blocks_log, ensure_ascii=False) if blocks_log else None
@@ -1430,6 +1442,10 @@ async def stream_bot_turn(
                     if first_token_t is None:
                         first_token_t = time.perf_counter()
                     reasoning_chunks.append(r_delta)
+                    if segments and segments[-1].get("type") == "reasoning":
+                        segments[-1]["text"] += r_delta
+                    else:
+                        segments.append({"type": "reasoning", "text": r_delta})
                     yield {"type": "reasoning", "delta": r_delta}
 
                 if isinstance(msg.content, str) and msg.content:
@@ -1465,13 +1481,19 @@ async def stream_bot_turn(
 
         cleaned_segments = [
             seg for seg in segments
-            if seg.get("type") != "text" or str(seg.get("text", "")).strip()
+            if seg.get("type") not in ("text", "reasoning") or str(seg.get("text", "")).strip()
         ]
         text_parts = [str(s["text"]).strip() for s in cleaned_segments if s.get("type") == "text"]
         reply_text = "\n\n".join(text_parts).strip() or "Готово."
         reasoning_text = "".join(reasoning_chunks).strip() or None
         await record_usage(db, bot.id, model_id, total_in, total_out, total_cached)
-        await _flush_turn_row(final_text=reply_text, mark_idle=True)
+        await _flush_turn_row(
+            final_text=reply_text,
+            mark_idle=True,
+            reasoning_val=reasoning_text,
+            tps_val=tokens_per_sec,
+            dur_val=duration_ms,
+        )
         bot.status = "idle"
         bot.summary_status = reply_text.replace("\n", " ").strip()[:60]
         saved = True
