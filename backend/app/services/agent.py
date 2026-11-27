@@ -39,10 +39,15 @@ from app.services.mcp_manager import build_langchain_tools_for_mcps, inspect_mcp
 from app.services.pty_hub import pty_hub
 from app.services.vault import vault_crypto
 from app.services.workspace import (
+    append_memory_entry,
     bot_workspace_dir,
     build_topic_index,
+    delete_bot_file,
+    forget_memory_entries,
     list_bot_files,
+    prune_expired_lines,
     read_bot_file,
+    search_bot_memory,
     write_bot_file,
 )
 
@@ -86,7 +91,8 @@ def _build_system_prompt(
     """Assemble a cache-friendly system prompt: stable prefix first, volatile memory & topic index last."""
     soul = read_bot_file(bot.id, "SOUL.md").strip()
     bot_rules = read_bot_file(bot.id, "RULES.md").strip()
-    memory = read_bot_file(bot.id, "MEMORY.md").strip()
+    raw_memory = read_bot_file(bot.id, "MEMORY.md").strip()
+    memory, _ = prune_expired_lines(raw_memory)
     topic_index = build_topic_index(bot.id).strip()
 
     servers_desc = ", ".join(f"{s.name} ({s.connection_type}/{s.shell})" for s in allowed_servers) or "none"
@@ -113,8 +119,9 @@ def _build_system_prompt(
     now_str = datetime.now().strftime("%Y-%m-%d (%A) %H:%M")
     volatile_parts: list[str] = [
         f"Current local date/time: {now_str}\n"
-        "For web browsing tasks, use browser_* tools (browser_open, browser_snapshot, browser_click, browser_fill, browser_select, browser_scroll, browser_wait, browser_eval) — never call run_command to check the date, sleep, or curl websites.\n"
-        "When presenting a flight/ticket, link, structured result card, chart, server telemetry, file tree, form, or asking the user to choose from options, ALWAYS call show_action_card or show_ui_block to render a real interactive UI card instead of drawing ASCII boxes."
+        "Memory & Profile workflow: use `memory_remember` to safely append durable facts/preferences/decisions to `MEMORY.md` (core facts) or a topic file (`topic='projects'`, with `aliases='...'`, optional `until='YYYY-MM-DD'` for temporary facts); use `memory_search` to search across memory & topic files; use `memory_forget` when asked to forget something; use `read_my_file` / `write_my_file` / `delete_my_file` for editing `SOUL.md`, `RULES.md`, or full topic notes; use `update_user_about` (append/forget) for durable facts about the user that all bots should know.\n"
+        "For quick web lookups use `web_search`. For interactive browsing use `browser_*` tools (`browser_open`, `browser_snapshot`, `browser_screenshot`, `browser_click`, `browser_fill`, `browser_select`, `browser_scroll`, `browser_wait`, `browser_eval`) — never call `run_command` to check the date, sleep, or curl websites.\n"
+        "When presenting a flight/ticket, link, structured result card, chart, server telemetry, file tree, form, or asking the user to choose from options, ALWAYS call `show_action_card` or `show_ui_block` to render a real interactive UI card instead of drawing ASCII boxes."
     ]
     if bot.kind == "group" and bot.members_json:
         try:
@@ -256,11 +263,77 @@ async def _build_tools(
 
     @tool
     def write_my_file(filename: str, content: str) -> str:
-        """Write or update a markdown file (e.g. MEMORY.md, RULES.md, or topic notes) in this bot's workspace."""
+        """Write or update a markdown file (SOUL.md, RULES.md, MEMORY.md, or a topic file) in this bot's workspace. Prefer memory_remember for appending individual facts to MEMORY.md or topic files."""
         t0 = time.perf_counter()
-        info = write_bot_file(bot.id, filename, content)
-        out = f"Saved {info['name']} ({len(content)} chars)"
-        _log("workspace.write_file", "system", filename, out, int((time.perf_counter() - t0) * 1000))
+        clean_content = _scrub(content)
+        try:
+            info = write_bot_file(bot.id, filename, clean_content, max_kb=bot.memory_limit_kb or 64)
+            out = f"Saved {info['name']} ({len(clean_content)} chars)"
+            _log("workspace.write_file", "system", filename, out, int((time.perf_counter() - t0) * 1000))
+            return out
+        except Exception as exc:
+            err = f"Write failed: {exc}"
+            _log("workspace.write_file", "system", filename, err, int((time.perf_counter() - t0) * 1000), "error")
+            return err
+
+    @tool
+    def delete_my_file(filename: str) -> str:
+        """Delete an obsolete topic markdown file from this bot's workspace (SOUL.md, RULES.md, and MEMORY.md are protected and cannot be deleted)."""
+        t0 = time.perf_counter()
+        ok = delete_bot_file(bot.id, filename)
+        out = f"Deleted topic file '{filename}'." if ok else f"Could not delete '{filename}' (not found or protected core file)."
+        _log("workspace.delete_file", "system", filename, out, int((time.perf_counter() - t0) * 1000), "done" if ok else "error")
+        return out
+
+    @tool
+    def memory_remember(fact: str, topic: str = "", aliases: str = "", until: str = "") -> str:
+        """Safely append a dated, deduplicated fact to MEMORY.md (if topic is empty) or a topic file `<topic>.md` (with optional comma-separated aliases for YAML frontmatter and optional `until='YYYY-MM-DD'` auto-expiry). Never overwrites existing memory."""
+        t0 = time.perf_counter()
+        alias_list = [a.strip() for a in aliases.split(",") if a.strip()] if aliases else []
+        res = append_memory_entry(
+            bot.id,
+            fact=_scrub(fact),
+            topic=topic,
+            aliases=alias_list,
+            until=until,
+            max_kb=bot.memory_limit_kb or 64,
+        )
+        dur = int((time.perf_counter() - t0) * 1000)
+        if not res.get("ok"):
+            err = str(res.get("error", "Failed to save memory."))
+            _log("memory.remember", "system", fact[:120], err, dur, "error")
+            return err
+        if res.get("duplicate"):
+            out = f"Already remembered in {res['filename']}."
+        else:
+            out = f"Saved to {res['filename']}: {res.get('line', '')}"
+        _log("memory.remember", "system", f"{res['filename']}: {fact[:100]}", out, dur)
+        return out
+
+    @tool
+    def memory_forget(query: str, filename: str = "") -> str:
+        """Remove memory lines matching `query` from MEMORY.md and topic files (or a single specified file). Never touches SOUL.md or RULES.md."""
+        t0 = time.perf_counter()
+        res = forget_memory_entries(bot.id, query=query, filename=filename)
+        dur = int((time.perf_counter() - t0) * 1000)
+        if res.get("error"):
+            _log("memory.forget", "system", query, res["error"], dur, "error")
+            return res["error"]
+        out = f"Forgot {res['removed']} line(s)" + (f" from {', '.join(res['files'])}" if res["files"] else "") + "."
+        _log("memory.forget", "system", query, out, dur)
+        return out
+
+    @tool
+    def memory_search(query: str) -> str:
+        """Search across MEMORY.md and all topic files (matching titles, YAML aliases, and content) for a keyword or phrase."""
+        t0 = time.perf_counter()
+        hits = search_bot_memory(bot.id, query=query)
+        dur = int((time.perf_counter() - t0) * 1000)
+        if not hits:
+            out = f"No memory matches for '{query}'."
+        else:
+            out = "\n".join(f"- [{h['file']}] {h['snippet']}" for h in hits)
+        _log("memory.search", "system", query, out[:400], dur)
         return out
 
     @tool
@@ -1131,6 +1204,10 @@ async def _build_tools(
         list_my_files,
         read_my_file,
         write_my_file,
+        delete_my_file,
+        memory_remember,
+        memory_forget,
+        memory_search,
         list_directory,
         read_code_file,
         write_code_file,
