@@ -1032,8 +1032,8 @@ async def _build_tools(
         return "Browser closed."
 
     @tool
-    async def browser_screenshot(full_page: bool = False) -> str:
-        """Capture a screenshot of the active browser tab and save it into this bot's uploads so it can be embedded in chat as ![screenshot](url) or inspected."""
+    async def browser_screenshot(full_page: bool = False) -> Any:
+        """Capture a screenshot of the active browser tab and return the image directly so you can visually inspect it (also saved to uploads so you can embed ![screenshot](url) in chat)."""
         t0 = time.perf_counter()
         res = await browser_manager.take_screenshot(bot.id, full_page=full_page)
         dur = int((time.perf_counter() - t0) * 1000)
@@ -1041,13 +1041,23 @@ async def _build_tools(
             err = f"Screenshot failed: {res.get('error', 'unknown')}"
             _log("browser.screenshot", "browser", str(full_page), err, dur, "error")
             return err
-        out = (
-            f"Screenshot saved! Embed in your reply with: ![screenshot]({res['url']})\n"
-            f"Page: {res['title']} ({res['pageUrl']})\n"
-            f"Local path: {res['path']}"
+        text_note = (
+            f"Screenshot of \"{res['title']}\" at {res['pageUrl']} "
+            f"({'full page' if full_page else 'viewport 1280x800'}). "
+            f"Saved at {res['path']} — to show it to the user in chat, include ![screenshot]({res['url']})."
         )
         _log("browser.screenshot", "browser", res["pageUrl"][:120], res["url"], dur)
-        return out
+        m_low = (bot.model or "").lower()
+        text_only_models = ("deepseek-chat", "deepseek-reasoner", "deepseek-v3", "deepseek-r1")
+        if res.get("base64") and not any(m_low == t or m_low.startswith(t + "-") for t in text_only_models):
+            return [
+                {"type": "text", "text": text_note},
+                {
+                    "type": "image_url",
+                    "image_url": {"url": f"data:{res.get('mimeType', 'image/jpeg')};base64,{res['base64']}"},
+                },
+            ]
+        return text_note
 
     @tool
     async def web_search(query: str, max_results: int = 6) -> str:
@@ -1078,9 +1088,12 @@ async def _build_tools(
         return out
 
     @tool
-    async def update_user_about(about_text: str) -> str:
-        """Update the user's global 'About me' profile bio (only works if the user enabled 'Allow agents to edit About me' in Settings)."""
+    async def update_user_about(fact: str, action: str = "append") -> str:
+        """Safely append a learned fact to the user's 'About me' profile (action='append', never overwrites existing bio) or forget matching lines (action='forget'). Respects allowAgentsToEditAbout."""
         t0 = time.perf_counter()
+        clean = _scrub(" ".join(fact.split())).strip()[:300]
+        if not clean:
+            return "Empty fact."
         async with async_session_factory() as tool_db:
             prof = await tool_db.get(UserProfileRow, 1)
             if not prof:
@@ -1089,10 +1102,29 @@ async def _build_tools(
                 out = "Permission denied: user disabled 'allowAgentsToEditAbout' in Settings."
                 _log("profile.update_about", "system", "", out, 0, "error")
                 return out
-            prof.about = about_text.strip()
-            await tool_db.commit()
-        out = f"Updated user 'About me' profile ({len(about_text.strip())} chars)."
-        _log("profile.update_about", "system", about_text[:120], out, int((time.perf_counter() - t0) * 1000))
+
+            current = (prof.about or "").rstrip()
+            lines = current.splitlines() if current else []
+            if action.strip().lower() == "forget":
+                needle = clean.lower()
+                kept = [ln for ln in lines if needle not in ln.lower()]
+                removed_count = len(lines) - len(kept)
+                prof.about = "\n".join(kept)
+                await tool_db.commit()
+                out = f"Removed {removed_count} matching line(s) from 'About me'."
+            else:
+                if any(clean.lower() in ln.lower() for ln in lines):
+                    return "Fact is already recorded in 'About me'."
+                today = datetime.now().strftime("%Y-%m-%d")
+                bot_label = bot.name.replace("·", "-").strip()[:60]
+                new_line = f"- {today} · learned by {bot_label} · {clean}"
+                next_about = f"{current}\n{new_line}" if current else new_line
+                if len(next_about) > 24000:
+                    return "Cannot append: 'About me' reached 24,000 char cap."
+                prof.about = next_about
+                await tool_db.commit()
+                out = f"Appended to 'About me': {new_line}"
+        _log("profile.update_about", "system", f"{action}: {clean[:120]}", out, int((time.perf_counter() - t0) * 1000))
         return out
 
     tools_list: list[Any] = [
@@ -1411,17 +1443,36 @@ async def _build_tools(
             return out
 
         @tool
-        async def update_global_rules(rules_text: str) -> str:
-            """Update the global RULES.md shared by all bots in vpbot (orchestrator only)."""
+        async def update_global_rules(rule_text: str, action: str = "append") -> str:
+            """Safely append a rule to global RULES.md (action='append', never wipes existing rules) or remove matching lines (action='remove'). Orchestrator only."""
             t0 = time.perf_counter()
+            clean = rule_text.strip()
+            if not clean:
+                return "Empty rule."
             async with async_session_factory() as tool_db:
                 prof = await tool_db.get(UserProfileRow, 1)
                 if not prof:
                     return "User profile not found."
-                prof.global_rules = rules_text.strip()
+                current = (prof.global_rules or "").rstrip()
+                lines = current.splitlines() if current else []
+                act = action.strip().lower()
+                if act == "remove":
+                    needle = clean.lower()
+                    kept = [ln for ln in lines if needle not in ln.lower()]
+                    removed = len(lines) - len(kept)
+                    prof.global_rules = "\n".join(kept)
+                    out = f"Removed {removed} matching line(s) from global RULES.md."
+                elif act == "replace":
+                    prof.global_rules = clean
+                    out = f"Replaced global RULES.md ({len(clean)} chars)."
+                else:
+                    if any(clean.lower() in ln.lower() for ln in lines):
+                        return "Rule already present in global RULES.md."
+                    line = clean if clean.startswith("-") else f"- {clean}"
+                    prof.global_rules = f"{current}\n{line}" if current else line
+                    out = f"Appended rule to global RULES.md: {line}"
                 await tool_db.commit()
-            out = f"Updated global RULES.md ({len(rules_text.strip())} chars)."
-            _log("orchestrator.update_global_rules", "system", rules_text[:120], out, int((time.perf_counter() - t0) * 1000))
+            _log("orchestrator.update_global_rules", "system", f"{action}: {clean[:120]}", out, int((time.perf_counter() - t0) * 1000))
             return out
 
         tools_list.extend([list_bots, create_bot, update_bot, delete_bot, create_group_room, update_global_rules])

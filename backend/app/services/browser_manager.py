@@ -1085,7 +1085,7 @@ class BrowserManager:
         }
 
     async def take_screenshot(self, bot_id: str, full_page: bool = False) -> dict[str, Any]:
-        """Capture a screenshot of the active browser tab and save it into the bot's uploads folder."""
+        """Capture a screenshot of the active browser tab, save to uploads, and return base64 for multimodal LLM."""
         import time as _time
         from app.services.workspace import bot_workspace_dir
 
@@ -1101,6 +1101,7 @@ class BrowserManager:
             up_dir.mkdir(parents=True, exist_ok=True)
             dest = up_dir / fname
             dest.write_bytes(raw)
+            b64 = base64.b64encode(raw).decode("ascii")
             title = ""
             try:
                 title = (await page.title()) or page.url
@@ -1112,6 +1113,8 @@ class BrowserManager:
                 "path": str(dest),
                 "pageUrl": page.url,
                 "title": title,
+                "base64": b64,
+                "mimeType": "image/jpeg",
             }
         except Exception as exc:
             return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
