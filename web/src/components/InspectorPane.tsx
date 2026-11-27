@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Check, Copy, ExternalLink, RefreshCw } from 'lucide-react';
+import { Check, Copy, ExternalLink, RefreshCw, X } from 'lucide-react';
 import type {
   BotEntity,
   BrowserSession,
@@ -18,6 +18,7 @@ interface InspectorPaneProps {
   onSaveMemoryFile: (botId: string, fileName: string, content: string) => void;
   onToggleBotMcp: (botId: string, mcpId: string) => void;
   onRunConsoleCommand: (botId: string, host: string, cmd: string) => void;
+  onClose: () => void;
 }
 
 export const InspectorPane: React.FC<InspectorPaneProps> = ({
@@ -30,6 +31,7 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
   onSaveMemoryFile,
   onToggleBotMcp,
   onRunConsoleCommand,
+  onClose,
 }) => {
   const [selectedMemIdx, setSelectedMemIdx] = useState(0);
   const [draftContent, setDraftContent] = useState<string | null>(null);
@@ -72,24 +74,34 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
 
   return (
     <aside className="flex flex-col h-full bg-[#FBFBFB] border-l border-zinc-200/70 min-w-0">
-      {/* Flat Underline Tabs */}
-      <div className="h-13 px-3.5 border-b border-zinc-200/70 flex items-center gap-4 overflow-x-auto shrink-0">
-        {tabs.map((t) => {
-          const active = activeTab === t.id;
-          return (
-            <button
-              key={t.id}
-              onClick={() => onChangeTab(t.id)}
-              className={`h-full text-xs font-medium border-b-2 transition-colors cursor-pointer shrink-0 flex items-center gap-1.5 ${
-                active
-                  ? 'border-zinc-900 text-zinc-900'
-                  : 'border-transparent text-zinc-400 hover:text-zinc-700'
-              }`}
-            >
-              <span>{t.label}</span>
-            </button>
-          );
-        })}
+      {/* Flat Underline Tabs + Close Button */}
+      <div className="h-13 px-3.5 border-b border-zinc-200/70 flex items-center justify-between gap-2 shrink-0">
+        <div className="h-full flex items-center gap-4 overflow-x-auto min-w-0">
+          {tabs.map((t) => {
+            const active = activeTab === t.id;
+            return (
+              <button
+                key={t.id}
+                onClick={() => onChangeTab(t.id)}
+                className={`h-full text-xs font-medium border-b-2 transition-colors cursor-pointer shrink-0 flex items-center gap-1.5 ${
+                  active
+                    ? 'border-zinc-900 text-zinc-900'
+                    : 'border-transparent text-zinc-400 hover:text-zinc-700'
+                }`}
+              >
+                <span>{t.label}</span>
+              </button>
+            );
+          })}
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          title="Закрыть панель"
+          className="w-7 h-7 rounded-md hover:bg-zinc-200/60 text-zinc-400 hover:text-zinc-900 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+        >
+          <X className="w-4 h-4" />
+        </button>
       </div>
 
       {/* Content */}

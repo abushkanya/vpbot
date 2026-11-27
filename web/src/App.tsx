@@ -715,6 +715,7 @@ export function App() {
                     onSaveMemoryFile={handleSaveMemoryFile}
                     onToggleBotMcp={handleToggleBotMcp}
                     onRunConsoleCommand={handleRunConsoleCommand}
+                    onClose={() => setInspectorOpen(false)}
                   />
                 </div>
               </>
