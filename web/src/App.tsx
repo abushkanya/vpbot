@@ -333,24 +333,87 @@ export function App() {
     );
   };
 
+  const handleUpdateBot = (botId: string, patch: Partial<BotEntity>) => {
+    setBots((prev) => prev.map((b) => (b.id === botId ? { ...b, ...patch } : b)));
+  };
+
   const handleSaveMemoryFile = (
     botId: string,
     fileName: string,
     content: string
   ) => {
     setBots((prev) =>
+      prev.map((b) => {
+        if (b.id !== botId) return b;
+        const exists = b.memoryFiles.some((f) => f.name === fileName);
+        return {
+          ...b,
+          memoryFiles: exists
+            ? b.memoryFiles.map((f) =>
+                f.name === fileName
+                  ? { ...f, content, updatedAt: nowTime() }
+                  : f
+              )
+            : [
+                ...b.memoryFiles,
+                {
+                  name: fileName,
+                  path: `~/.vpbot/bots/${botId}/${fileName}`,
+                  updatedAt: nowTime(),
+                  content,
+                },
+              ],
+        };
+      })
+    );
+  };
+
+  const handleAddMemoryFile = (botId: string, fileName: string) => {
+    setBots((prev) =>
+      prev.map((b) => {
+        if (b.id !== botId) return b;
+        if (b.memoryFiles.some((f) => f.name === fileName)) return b;
+        return {
+          ...b,
+          memoryFiles: [
+            ...b.memoryFiles,
+            {
+              name: fileName,
+              path: `~/.vpbot/bots/${botId}/${fileName}`,
+              updatedAt: nowTime(),
+              content: `# ${fileName.replace(/\.md$/i, '')}\n\n`,
+            },
+          ],
+        };
+      })
+    );
+  };
+
+  const handleRemoveMemoryFile = (botId: string, fileName: string) => {
+    setBots((prev) =>
       prev.map((b) =>
         b.id === botId
           ? {
               ...b,
-              memoryFiles: b.memoryFiles.map((f) =>
-                f.name === fileName
-                  ? { ...f, content, updatedAt: nowTime() }
-                  : f
-              ),
+              memoryFiles: b.memoryFiles.filter((f) => f.name !== fileName),
             }
           : b
       )
+    );
+  };
+
+  const handleToggleBotServer = (botId: string, serverId: string) => {
+    setBots((prev) =>
+      prev.map((b) => {
+        if (b.id !== botId) return b;
+        const exists = b.serverIds.includes(serverId);
+        return {
+          ...b,
+          serverIds: exists
+            ? b.serverIds.filter((id) => id !== serverId)
+            : [...b.serverIds, serverId],
+        };
+      })
     );
   };
 
@@ -364,6 +427,22 @@ export function App() {
           mcpIds: exists
             ? b.mcpIds.filter((id) => id !== mcpId)
             : [...b.mcpIds, mcpId],
+        };
+      })
+    );
+  };
+
+  const handleToggleBotVault = (botId: string, vaultId: string) => {
+    setBots((prev) =>
+      prev.map((b) => {
+        if (b.id !== botId) return b;
+        const list = b.vaultIds ?? [];
+        const exists = list.includes(vaultId);
+        return {
+          ...b,
+          vaultIds: exists
+            ? list.filter((id) => id !== vaultId)
+            : [...list, vaultId],
         };
       })
     );
@@ -808,16 +887,32 @@ export function App() {
                   <InspectorPane
                     bot={activeBot}
                     activeTab={inspectorTab}
+                    availableModels={enabledModels}
                     allMcps={mcps}
                     allServers={servers}
+                    allVault={vault}
+                    botTriggers={triggers.filter((t) => t.botId === activeBot.id)}
                     onChangeTab={setInspectorTab}
+                    onUpdateBot={handleUpdateBot}
                     onChangeBrowserEngine={handleChangeBrowserEngine}
                     onOpenBrowser={handleOpenBrowser}
                     onCloseBrowser={handleCloseBrowser}
                     onToggleBrowserControl={handleToggleBrowserControl}
                     onNavigateBrowser={handleNavigateBrowser}
                     onSaveMemoryFile={handleSaveMemoryFile}
+                    onAddMemoryFile={handleAddMemoryFile}
+                    onRemoveMemoryFile={handleRemoveMemoryFile}
+                    onToggleBotServer={handleToggleBotServer}
                     onToggleBotMcp={handleToggleBotMcp}
+                    onToggleBotVault={handleToggleBotVault}
+                    onToggleTrigger={(id) =>
+                      setTriggers((prev) =>
+                        prev.map((t) =>
+                          t.id === id ? { ...t, enabled: !t.enabled } : t
+                        )
+                      )
+                    }
+                    onRunTriggerNow={handleRunTriggerNow}
                     onOpenConsoleSession={handleOpenConsoleSession}
                     onCloseConsoleSession={handleCloseConsoleSession}
                     onToggleConsoleControl={handleToggleConsoleControl}

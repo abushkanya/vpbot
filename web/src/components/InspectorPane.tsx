@@ -6,23 +6,36 @@ import type {
   InspectorTab,
   McpServer,
   ServerNode,
+  TriggerRule,
+  VaultSecret,
 } from '../types';
 import { TerminalView } from './TerminalView';
 import { BrowserPane } from './BrowserPane';
+import { BotProfilePane } from './BotProfilePane';
 
 interface InspectorPaneProps {
   bot: BotEntity;
   activeTab: InspectorTab;
+  availableModels: string[];
   allMcps: McpServer[];
   allServers: ServerNode[];
+  allVault: VaultSecret[];
+  botTriggers: TriggerRule[];
   onChangeTab: (tab: InspectorTab) => void;
+  onUpdateBot: (botId: string, patch: Partial<BotEntity>) => void;
   onChangeBrowserEngine: (botId: string, engine: BrowserSession['engine']) => void;
   onOpenBrowser: (botId: string, engine: BrowserSession['engine']) => void;
   onCloseBrowser: (botId: string) => void;
   onToggleBrowserControl: (botId: string, control: 'agent' | 'user') => void;
   onNavigateBrowser: (botId: string, url: string) => void;
   onSaveMemoryFile: (botId: string, fileName: string, content: string) => void;
+  onAddMemoryFile: (botId: string, fileName: string) => void;
+  onRemoveMemoryFile: (botId: string, fileName: string) => void;
+  onToggleBotServer: (botId: string, serverId: string) => void;
   onToggleBotMcp: (botId: string, mcpId: string) => void;
+  onToggleBotVault: (botId: string, vaultId: string) => void;
+  onToggleTrigger: (triggerId: string) => void;
+  onRunTriggerNow: (trigger: TriggerRule) => void;
   onOpenConsoleSession: (botId: string, serverId: string) => string | undefined;
   onCloseConsoleSession: (botId: string, sessionId: string) => void;
   onToggleConsoleControl: (botId: string, sessionId: string, control: 'agent' | 'user') => void;
@@ -33,26 +46,32 @@ interface InspectorPaneProps {
 export const InspectorPane: React.FC<InspectorPaneProps> = ({
   bot,
   activeTab,
+  availableModels,
   allMcps,
   allServers,
+  allVault,
+  botTriggers,
   onChangeTab,
+  onUpdateBot,
   onChangeBrowserEngine,
   onOpenBrowser,
   onCloseBrowser,
   onToggleBrowserControl,
   onNavigateBrowser,
   onSaveMemoryFile,
+  onAddMemoryFile,
+  onRemoveMemoryFile,
+  onToggleBotServer,
   onToggleBotMcp,
+  onToggleBotVault,
+  onToggleTrigger,
+  onRunTriggerNow,
   onOpenConsoleSession,
   onCloseConsoleSession,
   onToggleConsoleControl,
   onExitConsoleSession,
   onClose,
 }) => {
-  const [selectedMemIdx, setSelectedMemIdx] = useState(0);
-  const [draftContent, setDraftContent] = useState<string | null>(null);
-  const [savedNotice, setSavedNotice] = useState(false);
-
   // Interactive console sessions state
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
   const [connectServerId, setConnectServerId] = useState(allServers[0]?.id ?? 'srv-local');
@@ -66,23 +85,11 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
 
   const hasLiveConsole = bot.consoleSessions.some((s) => s.status === 'live');
 
-  const currentMem = bot.memoryFiles[selectedMemIdx] ?? bot.memoryFiles[0];
-  const displayMem = draftContent !== null ? draftContent : currentMem?.content ?? '';
-
   const tabs: { id: InspectorTab; label: string; dot?: boolean }[] = [
     { id: 'console', label: 'Консоль', dot: hasLiveConsole },
     { id: 'browser', label: 'Браузер', dot: bot.browser.active },
-    { id: 'memory', label: 'Файлы' },
-    { id: 'tools', label: 'Доступ' },
+    { id: 'bot', label: 'Бот' },
   ];
-
-  const handleSave = () => {
-    if (!currentMem) return;
-    onSaveMemoryFile(bot.id, currentMem.name, displayMem);
-    setDraftContent(null);
-    setSavedNotice(true);
-    setTimeout(() => setSavedNotice(false), 1500);
-  };
 
   const handleConnect = (serverId: string) => {
     const newId = onOpenConsoleSession(bot.id, serverId);
@@ -337,107 +344,27 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
           />
         )}
 
-        {/* 4. MEMORY / MD FILES */}
-        {activeTab === 'memory' && (
-          <div className="flex-1 overflow-y-auto p-4 space-y-3">
-            <div className="flex items-center gap-1.5 overflow-x-auto">
-              {bot.memoryFiles.map((f, idx) => (
-                <button
-                  key={f.name}
-                  onClick={() => {
-                    setSelectedMemIdx(idx);
-                    setDraftContent(null);
-                  }}
-                  className={`px-2.5 py-1 rounded-md text-xs font-mono transition-colors cursor-pointer shrink-0 ${
-                    idx === selectedMemIdx
-                      ? 'bg-zinc-900 text-white'
-                      : 'text-zinc-500 hover:bg-zinc-200/60'
-                  }`}
-                >
-                  {f.name}
-                </button>
-              ))}
-            </div>
-
-            {currentMem && (
-              <div className="space-y-2">
-                <div className="text-[11px] font-mono text-zinc-400 truncate">
-                  {currentMem.path}
-                </div>
-                <textarea
-                  value={displayMem}
-                  onChange={(e) => setDraftContent(e.target.value)}
-                  rows={16}
-                  className="w-full font-mono text-xs leading-relaxed text-zinc-800 bg-white border border-zinc-200/80 rounded-xl p-3 focus:outline-none focus:border-zinc-400 resize-y"
-                />
-                <div className="flex items-center justify-between">
-                  <span className="text-xs text-zinc-500">
-                    {savedNotice ? 'Сохранено' : ''}
-                  </span>
-                  <button
-                    onClick={handleSave}
-                    className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-medium cursor-pointer"
-                  >
-                    Сохранить
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* 5. TOOLS / ACCESS */}
-        {activeTab === 'tools' && (
-          <div className="flex-1 overflow-y-auto p-4 space-y-5">
-            <div className="space-y-2">
-              <div className="text-xs font-medium text-zinc-700">MCP серверы</div>
-              <div className="divide-y divide-zinc-200/60 border-y border-zinc-200/60">
-                {allMcps.map((mcp) => {
-                  const attached = bot.mcpIds.includes(mcp.id);
-                  return (
-                    <label
-                      key={mcp.id}
-                      className="py-2 flex items-center justify-between cursor-pointer"
-                    >
-                      <div className="min-w-0 pr-2">
-                        <div className="text-xs font-mono text-zinc-800 truncate">
-                          {mcp.name}
-                        </div>
-                        <div className="text-[11px] text-zinc-400">
-                          {mcp.toolsCount} tools · {mcp.transport}
-                        </div>
-                      </div>
-                      <input
-                        type="checkbox"
-                        checked={attached}
-                        onChange={() => onToggleBotMcp(bot.id, mcp.id)}
-                        className="accent-zinc-900 w-3.5 h-3.5 cursor-pointer"
-                      />
-                    </label>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <div className="text-xs font-medium text-zinc-700">SSH доступ</div>
-              <div className="space-y-1.5">
-                {allServers
-                  .filter((s) => bot.serverIds.includes(s.id))
-                  .map((s) => (
-                    <div
-                      key={s.id}
-                      className="flex items-center justify-between text-xs py-1"
-                    >
-                      <span className="text-zinc-800">{s.name}</span>
-                      <span className="font-mono text-[11px] text-zinc-400">
-                        {s.user}@{s.host}
-                      </span>
-                    </div>
-                  ))}
-              </div>
-            </div>
-          </div>
+        {/* 3. BOT PROFILE / SETTINGS / MEMORY / ACCESS / USAGE */}
+        {activeTab === 'bot' && (
+          <BotProfilePane
+            bot={bot}
+            availableModels={availableModels}
+            allServers={allServers}
+            allMcps={allMcps}
+            allVault={allVault}
+            botTriggers={botTriggers}
+            onUpdateBot={(patch) => onUpdateBot(bot.id, patch)}
+            onSaveMemoryFile={(fileName, content) =>
+              onSaveMemoryFile(bot.id, fileName, content)
+            }
+            onAddMemoryFile={(fileName) => onAddMemoryFile(bot.id, fileName)}
+            onRemoveMemoryFile={(fileName) => onRemoveMemoryFile(bot.id, fileName)}
+            onToggleBotServer={(serverId) => onToggleBotServer(bot.id, serverId)}
+            onToggleBotMcp={(mcpId) => onToggleBotMcp(bot.id, mcpId)}
+            onToggleBotVault={(vaultId) => onToggleBotVault(bot.id, vaultId)}
+            onToggleTrigger={onToggleTrigger}
+            onRunTriggerNow={onRunTriggerNow}
+          />
         )}
       </div>
     </aside>

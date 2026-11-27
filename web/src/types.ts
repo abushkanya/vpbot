@@ -2,7 +2,7 @@ export type BotStatus = 'idle' | 'working' | 'waiting_approval' | 'error';
 
 export type NavSection = 'chat' | 'automations' | 'apps' | 'mcp';
 
-export type InspectorTab = 'console' | 'browser' | 'memory' | 'tools';
+export type InspectorTab = 'console' | 'browser' | 'bot';
 
 export interface OpenedDocument {
   kind: 'pdf' | 'file';
@@ -300,6 +300,9 @@ export interface BotEntity {
   provider: string;
   status: BotStatus;
   unread?: number;
+  isOrchestrator?: boolean;
+  workspaceDir?: string;
+  memoryLimitKb?: number;
   goal?: BotGoal;
   members?: {
     name: string;
@@ -311,6 +314,7 @@ export interface BotEntity {
   }[];
   mcpIds: string[];
   serverIds: string[];
+  vaultIds?: string[];
   messages: ChatMessage[];
   plan: PlanStep[];
   subagents: SubagentRun[];

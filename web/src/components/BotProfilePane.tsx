@@ -1,0 +1,744 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  Crown,
+  Folder,
+  Play,
+  Plus,
+  Trash2,
+} from 'lucide-react';
+import type {
+  AvatarShape,
+  BotEntity,
+  McpServer,
+  ServerNode,
+  TriggerRule,
+  VaultSecret,
+} from '../types';
+import { AVATAR_PRESETS } from '../lib/avatarRegistry';
+import { BotAvatar } from './BotAvatar';
+
+interface BotProfilePaneProps {
+  bot: BotEntity;
+  availableModels: string[];
+  allServers: ServerNode[];
+  allMcps: McpServer[];
+  allVault: VaultSecret[];
+  botTriggers: TriggerRule[];
+  onUpdateBot: (patch: Partial<BotEntity>) => void;
+  onSaveMemoryFile: (fileName: string, content: string) => void;
+  onAddMemoryFile: (fileName: string) => void;
+  onRemoveMemoryFile: (fileName: string) => void;
+  onToggleBotServer: (serverId: string) => void;
+  onToggleBotMcp: (mcpId: string) => void;
+  onToggleBotVault: (vaultId: string) => void;
+  onToggleTrigger: (triggerId: string) => void;
+  onRunTriggerNow: (trigger: TriggerRule) => void;
+}
+
+const AVATAR_COLORS = [
+  '#60A5FA',
+  '#34D399',
+  '#A78BFA',
+  '#F472B6',
+  '#FBBF24',
+  '#FB7185',
+  '#94A3B8',
+];
+
+const REASONING_LEVELS = ['Off', 'Low', 'Med', 'High', 'Max'] as const;
+
+function byteSizeKb(text: string): number {
+  const bytes = new TextEncoder().encode(text).length;
+  return Number((bytes / 1024).toFixed(2));
+}
+
+function generateBotDailyTokens(botId: string) {
+  let seed = 0;
+  for (let i = 0; i < botId.length; i++) {
+    seed = (seed * 31 + botId.charCodeAt(i)) >>> 0;
+  }
+  const days = 14;
+  const labels = [
+    '14 ноя', '15 ноя', '16 ноя', '17 ноя', '18 ноя', '19 ноя', '20 ноя',
+    '21 ноя', '22 ноя', '23 ноя', '24 ноя', '25 ноя', '26 ноя', 'Сегодня',
+  ];
+  const out: { label: string; tokens: number; cost: number }[] = [];
+  for (let i = 0; i < days; i++) {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    const base = botId === 'bot-batya' ? 180_000 : botId === 'grp-lab' ? 140_000 : 55_000;
+    const factor = 0.25 + ((seed % 100) / 100) * 1.4;
+    const tokens = Math.round(base * factor);
+    const cost = Number(((tokens * 0.72) / 1_000_000).toFixed(2));
+    out.push({ label: labels[i], tokens, cost });
+  }
+  return out;
+}
+
+function fmtTokens(n: number) {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${Math.round(n / 1_000)}K`;
+  return String(n);
+}
+
+export const BotProfilePane: React.FC<BotProfilePaneProps> = ({
+  bot,
+  availableModels,
+  allServers,
+  allMcps,
+  allVault,
+  botTriggers,
+  onUpdateBot,
+  onSaveMemoryFile,
+  onAddMemoryFile,
+  onRemoveMemoryFile,
+  onToggleBotServer,
+  onToggleBotMcp,
+  onToggleBotVault,
+  onToggleTrigger,
+  onRunTriggerNow,
+}) => {
+  const [editingAvatar, setEditingAvatar] = useState(false);
+  const [reasoning, setReasoning] = useState<(typeof REASONING_LEVELS)[number]>('Med');
+  const [copiedPath, setCopiedPath] = useState(false);
+
+  // Mind / Files accordion & editor state
+  const [openFile, setOpenFile] = useState<string | null>(null);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [savedFile, setSavedFile] = useState<string | null>(null);
+  const [addingFile, setAddingFile] = useState(false);
+  const [newFileName, setNewFileName] = useState('');
+
+  // Access sub-tab
+  const [accessTab, setAccessTab] = useState<'servers' | 'mcp' | 'vault'>('servers');
+
+  // Usage hover
+  const [hoverDayIdx, setHoverDayIdx] = useState<number | null>(null);
+
+  const isOrchestrator = bot.isOrchestrator ?? Boolean(bot.pinned && bot.kind === 'single');
+  const workspaceDir = bot.workspaceDir ?? `~/.vpbot/bots/${bot.id.replace(/^bot-/, '')}`;
+  const memoryLimitKb = bot.memoryLimitKb ?? 16;
+
+  const soulFile = bot.memoryFiles.find((f) => f.name.toUpperCase() === 'SOUL.MD');
+  const memoryFile = bot.memoryFiles.find((f) => f.name.toUpperCase() === 'MEMORY.MD');
+  const topicFiles = bot.memoryFiles.filter(
+    (f) => f.name.toUpperCase() !== 'SOUL.MD' && f.name.toUpperCase() !== 'MEMORY.MD'
+  );
+
+  const memoryUsedKb = memoryFile ? byteSizeKb(memoryFile.content) : 0;
+  const memoryPct = Math.min(100, Math.round((memoryUsedKb / memoryLimitKb) * 100));
+  const memoryEstTokens = Math.round((memoryUsedKb * 1024) / 3.5);
+
+  const dailyUsage = useMemo(() => generateBotDailyTokens(bot.id), [bot.id]);
+  const maxDayTokens = Math.max(...dailyUsage.map((d) => d.tokens), 1);
+  const totalTokens = dailyUsage.reduce((acc, d) => acc + d.tokens, 0);
+  const totalCost = dailyUsage.reduce((acc, d) => acc + d.cost, 0);
+  const activeDay = hoverDayIdx !== null ? dailyUsage[hoverDayIdx] : null;
+
+  const vaultIds = bot.vaultIds ?? [];
+
+  const handleSaveFile = (fileName: string, currentContent: string) => {
+    const val = drafts[fileName] ?? currentContent;
+    onSaveMemoryFile(fileName, val);
+    setSavedFile(fileName);
+    setTimeout(() => setSavedFile((prev) => (prev === fileName ? null : prev)), 1300);
+  };
+
+  const handleCreateTopicFile = (e: React.FormEvent) => {
+    e.preventDefault();
+    const raw = newFileName.trim();
+    if (!raw) return;
+    const normalized = raw.toLowerCase().endsWith('.md') ? raw : `${raw}.md`;
+    onAddMemoryFile(normalized);
+    setNewFileName('');
+    setAddingFile(false);
+    setOpenFile(normalized);
+  };
+
+  const renderInlineEditor = (fileName: string, content: string) => {
+    const value = drafts[fileName] ?? content;
+    return (
+      <div className="pt-2 space-y-2">
+        <textarea
+          value={value}
+          onChange={(e) =>
+            setDrafts((prev) => ({ ...prev, [fileName]: e.target.value }))
+          }
+          onKeyDown={(e) => {
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+              e.preventDefault();
+              handleSaveFile(fileName, content);
+            }
+          }}
+          rows={7}
+          className="w-full font-mono text-[11.5px] leading-relaxed text-zinc-800 bg-white border border-zinc-200 rounded-lg p-2.5 focus:outline-none focus:border-zinc-400 resize-y"
+        />
+        <div className="flex items-center justify-between text-[11px]">
+          <span className="text-emerald-600">
+            {savedFile === fileName ? 'Сохранено' : ''}
+          </span>
+          <button
+            type="button"
+            onClick={() => handleSaveFile(fileName, content)}
+            className="px-2.5 py-1 rounded-md bg-zinc-900 hover:bg-zinc-800 text-white font-medium cursor-pointer"
+          >
+            Сохранить
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-zinc-200/70 text-xs">
+      {/* 1. IDENTITY (Avatar, Name, Role, Orchestrator) */}
+      <section className="p-4 space-y-3">
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => setEditingAvatar((v) => !v)}
+            title="Сменить аватар"
+            className="relative group shrink-0 rounded-full cursor-pointer"
+          >
+            <BotAvatar
+              shape={bot.avatarShape}
+              color={bot.avatarColor}
+              size={44}
+              status={bot.status}
+            />
+            <span className="absolute inset-0 rounded-full bg-zinc-900/0 group-hover:bg-zinc-900/20 transition-colors" />
+          </button>
+
+          <div className="flex-1 min-w-0 space-y-1">
+            <input
+              value={bot.name}
+              onChange={(e) => onUpdateBot({ name: e.target.value })}
+              className="w-full text-sm font-semibold text-zinc-900 bg-transparent border-b border-transparent hover:border-zinc-200 focus:border-zinc-400 focus:outline-none pb-0.5 truncate"
+            />
+            <input
+              value={bot.role}
+              onChange={(e) => onUpdateBot({ role: e.target.value })}
+              placeholder="Краткая роль бота…"
+              className="w-full text-[11px] text-zinc-500 bg-transparent border-b border-transparent hover:border-zinc-200 focus:border-zinc-400 focus:outline-none pb-0.5 truncate"
+            />
+          </div>
+        </div>
+
+        {/* Inline Avatar Picker */}
+        {editingAvatar && (
+          <div className="p-2.5 rounded-xl border border-zinc-200 bg-white space-y-2.5">
+            <div className="grid grid-cols-6 gap-1.5">
+              {AVATAR_PRESETS.map((preset) => {
+                const active = bot.avatarShape === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => onUpdateBot({ avatarShape: preset.id as AvatarShape })}
+                    className={`p-1 rounded-lg border flex items-center justify-center cursor-pointer transition-colors ${
+                      active
+                        ? 'border-zinc-900 bg-zinc-50'
+                        : 'border-transparent hover:bg-zinc-100'
+                    }`}
+                  >
+                    <BotAvatar
+                      shape={preset.id as AvatarShape}
+                      color={bot.avatarColor ?? '#60A5FA'}
+                      size={28}
+                    />
+                  </button>
+                );
+              })}
+            </div>
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-1.5">
+                {AVATAR_COLORS.map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => onUpdateBot({ avatarColor: c })}
+                    style={{ backgroundColor: c }}
+                    className={`w-4.5 h-4.5 rounded-full cursor-pointer transition-transform ${
+                      bot.avatarColor === c ? 'ring-2 ring-offset-1 ring-zinc-900 scale-110' : ''
+                    }`}
+                  />
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingAvatar(false)}
+                className="text-[11px] text-zinc-500 hover:text-zinc-900 cursor-pointer"
+              >
+                Готово
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Orchestrator toggle */}
+        {bot.kind === 'single' && (
+          <label className="flex items-center justify-between gap-2 pt-0.5 cursor-pointer">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Crown
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  isOrchestrator ? 'text-amber-500' : 'text-zinc-400'
+                }`}
+              />
+              <div className="min-w-0">
+                <div className="text-zinc-800 font-medium">Главный оркестратор</div>
+                <div className="text-[10.5px] text-zinc-400">
+                  Может делегировать задачи другим ботам
+                </div>
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              checked={isOrchestrator}
+              onChange={(e) =>
+                onUpdateBot({
+                  isOrchestrator: e.target.checked,
+                  pinned: e.target.checked,
+                })
+              }
+              className="accent-zinc-900 w-3.5 h-3.5 cursor-pointer shrink-0"
+            />
+          </label>
+        )}
+      </section>
+
+      {/* 2. MODEL & WORKSPACE */}
+      <section className="p-4 space-y-3">
+        <div className="text-[11px] font-medium text-zinc-400 uppercase tracking-wide">
+          Модель и окружение
+        </div>
+
+        <div className="space-y-2.5">
+          {bot.kind === 'single' && (
+            <>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-zinc-600">Модель</span>
+                <select
+                  value={bot.model}
+                  onChange={(e) => onUpdateBot({ model: e.target.value })}
+                  className="max-w-[190px] px-2 py-1 rounded-lg border border-zinc-200 bg-white font-mono text-[11px] text-zinc-800 focus:outline-none focus:border-zinc-400 cursor-pointer"
+                >
+                  {availableModels.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-zinc-600">Размышления</span>
+                <div className="flex items-center gap-0.5 bg-zinc-100 p-0.5 rounded-lg">
+                  {REASONING_LEVELS.map((lvl) => (
+                    <button
+                      key={lvl}
+                      type="button"
+                      onClick={() => setReasoning(lvl)}
+                      className={`px-1.5 py-0.5 rounded-md text-[10.5px] font-mono cursor-pointer transition-colors ${
+                        reasoning === lvl
+                          ? 'bg-white text-zinc-900 shadow-2xs font-medium'
+                          : 'text-zinc-500 hover:text-zinc-800'
+                      }`}
+                    >
+                      {lvl}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </>
+          )}
+
+          <div className="space-y-1">
+            <div className="flex items-center justify-between text-zinc-600">
+              <span className="flex items-center gap-1.5">
+                <Folder className="w-3.5 h-3.5 text-zinc-400" />
+                Рабочая папка
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard.writeText(workspaceDir);
+                  setCopiedPath(true);
+                  setTimeout(() => setCopiedPath(false), 1200);
+                }}
+                title="Копировать путь"
+                className="text-zinc-400 hover:text-zinc-800 cursor-pointer"
+              >
+                {copiedPath ? (
+                  <Check className="w-3 h-3 text-emerald-600" />
+                ) : (
+                  <Copy className="w-3 h-3" />
+                )}
+              </button>
+            </div>
+            <input
+              value={workspaceDir}
+              onChange={(e) => onUpdateBot({ workspaceDir: e.target.value })}
+              className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white font-mono text-[11px] text-zinc-700 focus:outline-none focus:border-zinc-400"
+            />
+          </div>
+        </div>
+      </section>
+
+      {/* 3. SOUL, MEMORY & TOPIC FILES */}
+      <section className="p-4 space-y-3">
+        <div className="text-[11px] font-medium text-zinc-400 uppercase tracking-wide">
+          Душа, память и файлы
+        </div>
+
+        {/* SOUL.md */}
+        <div className="rounded-xl border border-zinc-200/80 bg-white px-3 py-2">
+          <button
+            type="button"
+            onClick={() =>
+              setOpenFile((prev) => (prev === 'SOUL.md' ? null : 'SOUL.md'))
+            }
+            className="w-full flex items-center justify-between text-left cursor-pointer"
+          >
+            <div className="flex items-center gap-1.5">
+              {openFile === 'SOUL.md' ? (
+                <ChevronDown className="w-3.5 h-3.5 text-zinc-400" />
+              ) : (
+                <ChevronRight className="w-3.5 h-3.5 text-zinc-400" />
+              )}
+              <span className="font-medium text-zinc-900">Душа</span>
+              <span className="font-mono text-[10.5px] text-zinc-400">SOUL.md</span>
+            </div>
+            <span className="text-[10.5px] text-zinc-400">
+              {soulFile ? `${byteSizeKb(soulFile.content)} KB` : 'пусто'}
+            </span>
+          </button>
+          {openFile === 'SOUL.md' &&
+            renderInlineEditor('SOUL.md', soulFile?.content ?? `# ${bot.name}\n\n`)}
+        </div>
+
+        {/* MEMORY.md + capacity bar */}
+        <div className="rounded-xl border border-zinc-200/80 bg-white px-3 py-2 space-y-2">
+          <button
+            type="button"
+            onClick={() =>
+              setOpenFile((prev) => (prev === 'MEMORY.md' ? null : 'MEMORY.md'))
+            }
+            className="w-full flex items-center justify-between text-left cursor-pointer"
+          >
+            <div className="flex items-center gap-1.5">
+              {openFile === 'MEMORY.md' ? (
+                <ChevronDown className="w-3.5 h-3.5 text-zinc-400" />
+              ) : (
+                <ChevronRight className="w-3.5 h-3.5 text-zinc-400" />
+              )}
+              <span className="font-medium text-zinc-900">Память</span>
+              <span className="font-mono text-[10.5px] text-zinc-400">MEMORY.md</span>
+            </div>
+            <span className="font-mono text-[10.5px] text-zinc-500 tabular-nums">
+              {memoryUsedKb} / {memoryLimitKb} KB
+            </span>
+          </button>
+
+          <div className="space-y-1">
+            <div className="h-1.5 rounded-full bg-zinc-100 overflow-hidden">
+              <div
+                className={`h-full rounded-full transition-all ${
+                  memoryPct > 85 ? 'bg-amber-500' : 'bg-zinc-900'
+                }`}
+                style={{ width: `${Math.max(memoryPct, memoryUsedKb > 0 ? 4 : 0)}%` }}
+              />
+            </div>
+            <div className="flex items-center justify-between text-[10.5px] text-zinc-400">
+              <span>~{memoryEstTokens} токенов в контексте</span>
+              <span>{memoryPct}% лимита</span>
+            </div>
+          </div>
+
+          {openFile === 'MEMORY.md' &&
+            renderInlineEditor('MEMORY.md', memoryFile?.content ?? '# Память\n\n')}
+        </div>
+
+        {/* Topic files */}
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] text-zinc-500">Файлы по темам</span>
+            <button
+              type="button"
+              onClick={() => setAddingFile((v) => !v)}
+              className="text-[11px] text-zinc-500 hover:text-zinc-900 flex items-center gap-0.5 cursor-pointer"
+            >
+              <Plus className="w-3 h-3" /> Файл
+            </button>
+          </div>
+
+          {addingFile && (
+            <form onSubmit={handleCreateTopicFile} className="flex gap-1.5">
+              <input
+                value={newFileName}
+                onChange={(e) => setNewFileName(e.target.value)}
+                placeholder="DEPLOY.md"
+                autoFocus
+                className="flex-1 px-2 py-1 rounded-lg border border-zinc-200 bg-white font-mono text-[11px] focus:outline-none focus:border-zinc-400"
+              />
+              <button
+                type="submit"
+                className="px-2.5 py-1 rounded-lg bg-zinc-900 text-white text-[11px] cursor-pointer"
+              >
+                Создать
+              </button>
+            </form>
+          )}
+
+          {topicFiles.length === 0 ? (
+            <div className="text-[11px] text-zinc-400">Нет дополнительных файлов</div>
+          ) : (
+            <div className="space-y-1">
+              {topicFiles.map((f) => {
+                const isOpen = openFile === f.name;
+                return (
+                  <div
+                    key={f.name}
+                    className="rounded-lg border border-zinc-200/70 bg-white px-2.5 py-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setOpenFile(isOpen ? null : f.name)}
+                        className="flex items-center gap-1.5 min-w-0 flex-1 text-left cursor-pointer"
+                      >
+                        {isOpen ? (
+                          <ChevronDown className="w-3 h-3 text-zinc-400 shrink-0" />
+                        ) : (
+                          <ChevronRight className="w-3 h-3 text-zinc-400 shrink-0" />
+                        )}
+                        <span className="font-mono text-[11px] text-zinc-800 truncate">
+                          {f.name}
+                        </span>
+                      </button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span className="text-[10px] font-mono text-zinc-400">
+                          {byteSizeKb(f.content)} KB
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onRemoveMemoryFile(f.name)}
+                          title="Удалить файл"
+                          className="p-0.5 text-zinc-400 hover:text-red-600 cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
+                    {isOpen && renderInlineEditor(f.name, f.content)}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* 4. ACCESS (Servers, MCP, Vault) */}
+      <section className="p-4 space-y-3">
+        <div className="flex items-center justify-between">
+          <span className="text-[11px] font-medium text-zinc-400 uppercase tracking-wide">
+            Доступ
+          </span>
+          <div className="flex items-center gap-0.5 bg-zinc-100 p-0.5 rounded-lg text-[11px]">
+            {(
+              [
+                ['servers', `Хосты (${bot.serverIds.length})`],
+                ['mcp', `MCP (${bot.mcpIds.length})`],
+                ['vault', `Сейф (${vaultIds.length})`],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setAccessTab(id)}
+                className={`px-2 py-0.5 rounded-md cursor-pointer transition-colors ${
+                  accessTab === id
+                    ? 'bg-white text-zinc-900 shadow-2xs font-medium'
+                    : 'text-zinc-500 hover:text-zinc-800'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {accessTab === 'servers' && (
+          <div className="divide-y divide-zinc-200/60 border-y border-zinc-200/60">
+            {allServers.map((s) => {
+              const allowed = bot.serverIds.includes(s.id);
+              return (
+                <label
+                  key={s.id}
+                  className="py-2 flex items-center justify-between gap-2 cursor-pointer"
+                >
+                  <div className="min-w-0">
+                    <div className="text-zinc-800 truncate">{s.name}</div>
+                    <div className="font-mono text-[10.5px] text-zinc-400 truncate">
+                      {s.user}@{s.host}
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={allowed}
+                    onChange={() => onToggleBotServer(s.id)}
+                    className="accent-zinc-900 w-3.5 h-3.5 cursor-pointer shrink-0"
+                  />
+                </label>
+              );
+            })}
+          </div>
+        )}
+
+        {accessTab === 'mcp' && (
+          <div className="divide-y divide-zinc-200/60 border-y border-zinc-200/60">
+            {allMcps.map((mcp) => {
+              const allowed = bot.mcpIds.includes(mcp.id);
+              return (
+                <label
+                  key={mcp.id}
+                  className="py-2 flex items-center justify-between gap-2 cursor-pointer"
+                >
+                  <div className="min-w-0">
+                    <div className="font-mono text-zinc-800 truncate">{mcp.name}</div>
+                    <div className="text-[10.5px] text-zinc-400">
+                      {mcp.toolsCount} tools · {mcp.transport}
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={allowed}
+                    onChange={() => onToggleBotMcp(mcp.id)}
+                    className="accent-zinc-900 w-3.5 h-3.5 cursor-pointer shrink-0"
+                  />
+                </label>
+              );
+            })}
+          </div>
+        )}
+
+        {accessTab === 'vault' && (
+          <div className="divide-y divide-zinc-200/60 border-y border-zinc-200/60">
+            {allVault.map((sec) => {
+              const allowed = vaultIds.includes(sec.id);
+              return (
+                <label
+                  key={sec.id}
+                  className="py-2 flex items-center justify-between gap-2 cursor-pointer"
+                >
+                  <div className="min-w-0">
+                    <div className="font-mono text-zinc-800 truncate">{sec.ref}</div>
+                    <div className="font-mono text-[10.5px] text-zinc-400 truncate">
+                      {sec.domains.join(', ')}
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={allowed}
+                    onChange={() => onToggleBotVault(sec.id)}
+                    className="accent-zinc-900 w-3.5 h-3.5 cursor-pointer shrink-0"
+                  />
+                </label>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* 5. BOT AUTOMATIONS */}
+      <section className="p-4 space-y-2.5">
+        <div className="text-[11px] font-medium text-zinc-400 uppercase tracking-wide">
+          Автоматизации ({botTriggers.length})
+        </div>
+
+        {botTriggers.length === 0 ? (
+          <div className="text-[11px] text-zinc-400">
+            Нет привязанных триггеров или расписаний
+          </div>
+        ) : (
+          <div className="space-y-1.5">
+            {botTriggers.map((trg) => (
+              <div
+                key={trg.id}
+                className="p-2.5 rounded-xl border border-zinc-200/80 bg-white flex items-center justify-between gap-2"
+              >
+                <div className="min-w-0">
+                  <div className="font-medium text-zinc-800 truncate">{trg.name}</div>
+                  <div className="font-mono text-[10.5px] text-zinc-400 truncate">
+                    {trg.schedule}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => onRunTriggerNow(trg)}
+                    title="Запустить сейчас"
+                    className="p-1 rounded-md hover:bg-zinc-100 text-zinc-500 hover:text-zinc-900 cursor-pointer"
+                  >
+                    <Play className="w-3 h-3" />
+                  </button>
+                  <input
+                    type="checkbox"
+                    checked={trg.enabled}
+                    onChange={() => onToggleTrigger(trg.id)}
+                    className="accent-zinc-900 w-3.5 h-3.5 cursor-pointer"
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* 6. TOKEN USAGE CHART (14 days) */}
+      <section className="p-4 space-y-2.5">
+        <div className="flex items-center justify-between">
+          <span className="text-[11px] font-medium text-zinc-400 uppercase tracking-wide">
+            Токены (14 дней)
+          </span>
+          <span className="font-mono text-[11px] text-zinc-700 tabular-nums">
+            {activeDay
+              ? `${activeDay.label}: ${fmtTokens(activeDay.tokens)} · $${activeDay.cost.toFixed(2)}`
+              : `${fmtTokens(totalTokens)} · $${totalCost.toFixed(2)}`}
+          </span>
+        </div>
+
+        <div
+          className="h-16 flex items-end gap-1 pt-1"
+          onMouseLeave={() => setHoverDayIdx(null)}
+        >
+          {dailyUsage.map((d, idx) => {
+            const pct = Math.max(8, Math.round((d.tokens / maxDayTokens) * 100));
+            const isHovered = hoverDayIdx === idx;
+            return (
+              <div
+                key={d.label}
+                onMouseEnter={() => setHoverDayIdx(idx)}
+                className="flex-1 h-full flex items-end cursor-pointer"
+              >
+                <div
+                  style={{ height: `${pct}%` }}
+                  className={`w-full rounded-t-xs transition-colors ${
+                    isHovered ? 'bg-zinc-900' : 'bg-zinc-300/90 hover:bg-zinc-500'
+                  }`}
+                />
+              </div>
+            );
+          })}
+        </div>
+        <div className="flex items-center justify-between text-[10px] font-mono text-zinc-400">
+          <span>{dailyUsage[0]?.label}</span>
+          <span>{dailyUsage[dailyUsage.length - 1]?.label}</span>
+        </div>
+      </section>
+    </div>
+  );
+};
