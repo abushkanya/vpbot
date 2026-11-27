@@ -63,11 +63,80 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
 
   const addressInputRef = useRef<HTMLInputElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const wsRef = useRef<WebSocket | null>(null);
+  const lastWheelAtRef = useRef<number>(0);
 
-  // Keep liveBrowser synced with parent polling / bot switches
+  // Keep liveBrowser synced with parent bot switches
   useEffect(() => {
     setLiveBrowser(bot.browser);
   }, [bot.id, bot.browser]);
+
+  // Live CDP WebSocket screencast & input bridge (stays connected while Browser tab is mounted)
+  useEffect(() => {
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const wsUrl = `${proto}//${window.location.host}/ws/browser/${encodeURIComponent(bot.id)}`;
+    let closed = false;
+    let reconnectTimer: number | null = null;
+
+    const connect = () => {
+      if (closed) return;
+      const ws = new WebSocket(wsUrl);
+      wsRef.current = ws;
+
+      ws.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(ev.data);
+          if (msg.type === 'frame' && msg.screenshotUrl) {
+            setLiveBrowser((prev) => ({
+              ...prev,
+              active: true,
+              screenshotUrl: msg.screenshotUrl,
+              lastUpdated: msg.lastUpdated ?? prev.lastUpdated,
+              url: msg.url ?? prev.url,
+            }));
+          } else if (msg.type === 'state' && msg.state) {
+            setLiveBrowser((prev) => ({
+              ...prev,
+              ...msg.state,
+              // Keep latest screencast frame if state snapshot skipped screenshot capture
+              screenshotUrl: msg.state.screenshotUrl || prev.screenshotUrl,
+            }));
+          }
+        } catch {
+          // ignore malformed ws frame
+        }
+      };
+
+      ws.onclose = () => {
+        if (wsRef.current === ws) wsRef.current = null;
+        if (!closed) {
+          reconnectTimer = window.setTimeout(connect, 1500);
+        }
+      };
+    };
+
+    connect();
+    return () => {
+      closed = true;
+      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+      try {
+        wsRef.current?.close();
+      } catch {
+        // ignore
+      }
+      wsRef.current = null;
+    };
+  }, [bot.id]);
+
+  const sendWs = (payload: Record<string, unknown>): boolean => {
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(payload));
+      return true;
+    }
+    return false;
+  };
 
   useEffect(() => {
     setFullscreen(false);
@@ -192,10 +261,51 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
     setClickPing({ x: pingX, y: pingY, key: Date.now() });
     setTimeout(() => setClickPing(null), 450);
 
-    api
-      .clickBrowser(bot.id, xPct, yPct)
-      .then((next) => applyBrowserUpdate(next))
-      .catch(() => {});
+    viewportRef.current?.focus();
+    if (!sendWs({ action: 'click', xPct, yPct })) {
+      api
+        .clickBrowser(bot.id, xPct, yPct)
+        .then((next) => applyBrowserUpdate(next))
+        .catch(() => {});
+    }
+  };
+
+  const handleViewportWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    const now = Date.now();
+    if (now - lastWheelAtRef.current < 80) return;
+    lastWheelAtRef.current = now;
+    if (control === 'agent') {
+      onToggleControl('user');
+    }
+    sendWs({ action: 'wheel', deltaY: Math.round(e.deltaY) });
+  };
+
+  const handleViewportKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (editingUrl) return;
+    const specialKeys = new Set([
+      'Enter',
+      'Backspace',
+      'Tab',
+      'Escape',
+      'Delete',
+      'ArrowUp',
+      'ArrowDown',
+      'ArrowLeft',
+      'ArrowRight',
+      'Home',
+      'End',
+      'PageUp',
+      'PageDown',
+    ]);
+    if (specialKeys.has(e.key)) {
+      e.preventDefault();
+      if (control === 'agent') onToggleControl('user');
+      sendWs({ action: 'key', key: e.key });
+    } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      if (control === 'agent') onToggleControl('user');
+      sendWs({ action: 'type', text: e.key, pressEnter: false });
+    }
   };
 
   // Empty state when browser is not running (0 RAM used)
@@ -514,8 +624,12 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
         }`}
       >
         <div
+          ref={viewportRef}
+          tabIndex={0}
           onClick={handleViewportClick}
-          className={`relative overflow-hidden select-none bg-white transition-all ${
+          onWheel={handleViewportWheel}
+          onKeyDown={handleViewportKeyDown}
+          className={`relative overflow-hidden select-none bg-white transition-all outline-none ${
             control === 'user'
               ? 'cursor-crosshair ring-1 ring-inset ring-emerald-500/40'
               : 'cursor-pointer'

@@ -405,30 +405,45 @@ async def _build_tools(
     async def browser_open(url: str) -> str:
         """Open or navigate this bot's built-in Chromium browser to a URL and return page title + text summary."""
         t0 = time.perf_counter()
-        state = await browser_manager.open(bot.id, url=url, engine=bot.browser_engine, control="agent")
-        text = await browser_manager.extract_text(bot.id, max_chars=4000)
-        out = f"Opened {state['url']} ({state['title']}). Tabs: {len(state['tabs'])}.\n{text}"
-        _log("browser.open", "browser", url, f"{state['title']} ({len(state['tabs'])} tabs)", int((time.perf_counter() - t0) * 1000))
-        return out
+        try:
+            state = await browser_manager.open(bot.id, url=url, engine=bot.browser_engine, control="agent")
+            text = await browser_manager.extract_text(bot.id, max_chars=4000)
+            out = f"Opened {state['url']} ({state['title']}). Tabs: {len(state['tabs'])}.\n{text}"
+            _log("browser.open", "browser", url, f"{state['title']} ({len(state['tabs'])} tabs)", int((time.perf_counter() - t0) * 1000))
+            return out
+        except Exception as exc:
+            err = f"Browser open error: {type(exc).__name__}: {exc}"
+            _log("browser.open", "browser", url, err, int((time.perf_counter() - t0) * 1000), "error")
+            return err
 
     @tool
     async def browser_new_tab(url: str) -> str:
         """Open a new tab in this bot's Chromium browser (supports multi-tab workflows)."""
         t0 = time.perf_counter()
-        state = await browser_manager.new_tab(bot.id, url=url)
-        text = await browser_manager.extract_text(bot.id, max_chars=3000)
-        out = f"New tab {state['activeTabId']}: {state['url']} ({state['title']}). Total tabs: {len(state['tabs'])}.\n{text}"
-        _log("browser.new_tab", "browser", url, f"tab={state['activeTabId']} ({len(state['tabs'])} total)", int((time.perf_counter() - t0) * 1000))
-        return out
+        try:
+            state = await browser_manager.new_tab(bot.id, url=url)
+            text = await browser_manager.extract_text(bot.id, max_chars=3000)
+            out = f"New tab {state['activeTabId']}: {state['url']} ({state['title']}). Total tabs: {len(state['tabs'])}.\n{text}"
+            _log("browser.new_tab", "browser", url, f"tab={state['activeTabId']} ({len(state['tabs'])} total)", int((time.perf_counter() - t0) * 1000))
+            return out
+        except Exception as exc:
+            err = f"Browser new_tab error: {type(exc).__name__}: {exc}"
+            _log("browser.new_tab", "browser", url, err, int((time.perf_counter() - t0) * 1000), "error")
+            return err
 
     @tool
     async def browser_select_tab(tab_id: str) -> str:
         """Switch active tab in this bot's browser by tab_id (e.g. 'tab-1', 'tab-2')."""
         t0 = time.perf_counter()
-        state = await browser_manager.select_tab(bot.id, tab_id)
-        out = f"Switched to {state['activeTabId']}: {state['url']} ({state['title']})"
-        _log("browser.select_tab", "browser", tab_id, out, int((time.perf_counter() - t0) * 1000))
-        return out
+        try:
+            state = await browser_manager.select_tab(bot.id, tab_id)
+            out = f"Switched to {state['activeTabId']}: {state['url']} ({state['title']})"
+            _log("browser.select_tab", "browser", tab_id, out, int((time.perf_counter() - t0) * 1000))
+            return out
+        except Exception as exc:
+            err = f"Browser select_tab error: {type(exc).__name__}: {exc}"
+            _log("browser.select_tab", "browser", tab_id, err, int((time.perf_counter() - t0) * 1000), "error")
+            return err
 
     @tool
     async def browser_extract() -> str:
@@ -439,19 +454,46 @@ async def _build_tools(
         return text
 
     @tool
-    async def browser_click(selector: str) -> str:
-        """Click an element by CSS selector or visible text in the active browser tab."""
+    async def browser_snapshot() -> str:
+        """Take an interactive DOM snapshot assigning @e1, @e2... refs to visible buttons, inputs, selects, and links. Always call this before clicking or filling forms."""
         t0 = time.perf_counter()
-        out = await browser_manager.click_selector(bot.id, selector)
-        _log("browser.click", "browser", selector, out, int((time.perf_counter() - t0) * 1000))
+        out = await browser_manager.snapshot_refs(bot.id)
+        _log("browser.snapshot", "browser", "active_tab", out[:400], int((time.perf_counter() - t0) * 1000))
         return out
 
     @tool
-    async def browser_fill(selector: str, value: str, press_enter: bool = False) -> str:
-        """Fill an input/textarea by CSS selector in the active browser tab (optionally pressing Enter)."""
+    async def browser_click(target: str) -> str:
+        """Click an element by @eN ref (from browser_snapshot), CSS selector, or visible text."""
         t0 = time.perf_counter()
-        out = await browser_manager.fill_input(bot.id, selector, value, press_enter=press_enter)
-        _log("browser.fill", "browser", f"{selector} = {value}", out, int((time.perf_counter() - t0) * 1000))
+        out = await browser_manager.click_target(bot.id, target)
+        status = "error" if out.startswith("Click failed") else "done"
+        _log("browser.click", "browser", target, out, int((time.perf_counter() - t0) * 1000), status)
+        return out
+
+    @tool
+    async def browser_fill(target: str, value: str, press_enter: bool = False) -> str:
+        """Fill an input/textarea (or select dropdown) by @eN ref or CSS selector."""
+        t0 = time.perf_counter()
+        out = await browser_manager.fill_target(bot.id, target, value, press_enter=press_enter)
+        status = "error" if out.startswith(("Fill failed", "Select failed")) else "done"
+        _log("browser.fill", "browser", f"{target} = {value}", out, int((time.perf_counter() - t0) * 1000), status)
+        return out
+
+    @tool
+    async def browser_select(target: str, value: str) -> str:
+        """Select an option in a <select> dropdown by @eN ref or CSS selector (matches by option value or label substring)."""
+        t0 = time.perf_counter()
+        out = await browser_manager.select_option(bot.id, target, value)
+        status = "error" if out.startswith(("Select failed", "No option")) else "done"
+        _log("browser.select", "browser", f"{target} = {value}", out, int((time.perf_counter() - t0) * 1000), status)
+        return out
+
+    @tool
+    async def browser_press(key: str) -> str:
+        """Press a keyboard key in the active browser tab (e.g. 'Enter', 'Tab', 'Escape', 'ArrowDown')."""
+        t0 = time.perf_counter()
+        out = await browser_manager.press_key(bot.id, key)
+        _log("browser.press", "browser", key, out, int((time.perf_counter() - t0) * 1000))
         return out
 
     @tool
@@ -460,14 +502,6 @@ async def _build_tools(
         t0 = time.perf_counter()
         out = await browser_manager.scroll_page(bot.id, delta_y)
         _log("browser.scroll", "browser", str(delta_y), out, int((time.perf_counter() - t0) * 1000))
-        return out
-
-    @tool
-    async def browser_elements() -> str:
-        """List visible interactive inputs, buttons, comboboxes, and links with their selectors."""
-        t0 = time.perf_counter()
-        out = await browser_manager.list_elements(bot.id)
-        _log("browser.elements", "browser", "active_tab", out[:400], int((time.perf_counter() - t0) * 1000))
         return out
 
     @tool
@@ -494,9 +528,11 @@ async def _build_tools(
         browser_new_tab,
         browser_select_tab,
         browser_extract,
-        browser_elements,
+        browser_snapshot,
         browser_click,
         browser_fill,
+        browser_select,
+        browser_press,
         browser_scroll,
         browser_close,
     ]

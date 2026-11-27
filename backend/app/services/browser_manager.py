@@ -1,4 +1,4 @@
-"""Real multi-tab headless Chromium browser manager (Playwright) with persistent per-bot profiles."""
+"""Real multi-tab Chromium browser manager (Playwright + CDP Screencast + @ref snapshots)."""
 
 import asyncio
 import base64
@@ -6,9 +6,16 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from playwright.async_api import BrowserContext, Page, Playwright, async_playwright
+from fastapi import WebSocket, WebSocketDisconnect
+from playwright.async_api import BrowserContext, CDPSession, Page, Playwright, async_playwright
 
 from app.config import settings
+
+DESKTOP_USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/134.0.0.0 Safari/537.36"
+)
 
 
 @dataclass
@@ -36,7 +43,7 @@ class BotBrowserInstance:
 
 
 class BrowserManager:
-    """Manages on-demand, isolated, multi-tab Playwright browser sessions per bot."""
+    """Manages on-demand, isolated, multi-tab Chromium sessions per bot with CDP screencast."""
 
     def __init__(self) -> None:
         self._pw: Playwright | None = None
@@ -84,19 +91,26 @@ class BrowserManager:
                 "headless": True,
                 "viewport": {"width": 1280, "height": 800},
                 "locale": "en-US",
-                "user_agent": (
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                    "AppleWebKit/537.36 (KHTML, like Gecko) "
-                    "Chrome/134.0.0.0 Safari/537.36"
-                ),
+                "user_agent": DESKTOP_USER_AGENT,
                 "ignore_https_errors": True,
             }
-            try:
-                context = await pw.chromium.launch_persistent_context(
-                    channel="chromium", **launch_kwargs
-                )
-            except Exception:
-                context = await pw.chromium.launch_persistent_context(**launch_kwargs)
+
+            # Prefer real system Chrome, then Playwright's full Chromium binary, then default.
+            context: BrowserContext | None = None
+            for channel in ("chrome", "chromium", None):
+                try:
+                    if channel:
+                        context = await pw.chromium.launch_persistent_context(
+                            channel=channel, **launch_kwargs
+                        )
+                    else:
+                        context = await pw.chromium.launch_persistent_context(**launch_kwargs)
+                    break
+                except Exception:
+                    continue
+            if context is None:
+                raise RuntimeError("Failed to launch Chromium browser context")
+
             page = context.pages[0] if context.pages else await context.new_page()
             inst = BotBrowserInstance(
                 bot_id=bot_id,
@@ -227,78 +241,18 @@ class BrowserManager:
             x = max(1, min(vp["width"] - 1, vp["width"] * (x_pct / 100.0)))
             y = max(1, min(vp["height"] - 1, vp["height"] * (y_pct / 100.0)))
             await page.mouse.click(x, y)
-            await asyncio.sleep(0.35)
+            await asyncio.sleep(0.25)
         return await self._snapshot(inst)
 
-    async def click_selector(self, bot_id: str, selector: str) -> str:
+    async def wheel_scroll(self, bot_id: str, delta_y: int = 500) -> dict[str, Any]:
         inst = self._instances.get(bot_id)
-        if not inst or not inst.active_page():
-            return "Browser is not open."
+        if not inst:
+            return self.idle_state()
         page = inst.active_page()
-        assert page is not None
-        try:
-            await page.locator(selector).first.click(timeout=10000)
-        except Exception:
-            await page.get_by_text(selector, exact=False).first.click(timeout=8000)
-        await asyncio.sleep(0.4)
-        await self._snapshot(inst)
-        return f"Clicked '{selector}'. Current URL: {page.url}"
-
-    async def fill_input(self, bot_id: str, selector: str, value: str, press_enter: bool = False) -> str:
-        inst = self._instances.get(bot_id)
-        if not inst or not inst.active_page():
-            return "Browser is not open."
-        page = inst.active_page()
-        assert page is not None
-        loc = page.locator(selector).first
-        await loc.click(timeout=10000)
-        await loc.fill(value, timeout=10000)
-        if press_enter:
-            await page.keyboard.press("Enter")
-            await asyncio.sleep(0.5)
-        else:
-            await asyncio.sleep(0.25)
-        await self._snapshot(inst)
-        return f"Filled '{selector}' with '{value}'. Current URL: {page.url}"
-
-    async def scroll_page(self, bot_id: str, delta_y: int = 600) -> str:
-        inst = self._instances.get(bot_id)
-        if not inst or not inst.active_page():
-            return "Browser is not open."
-        page = inst.active_page()
-        assert page is not None
-        await page.mouse.wheel(0, delta_y)
-        await asyncio.sleep(0.35)
-        await self._snapshot(inst)
-        return f"Scrolled by {delta_y}px. Current URL: {page.url}"
-
-    async def list_elements(self, bot_id: str, limit: int = 40) -> str:
-        inst = self._instances.get(bot_id)
-        if not inst or not inst.active_page():
-            return "Browser is not open."
-        page = inst.active_page()
-        assert page is not None
-        items = await page.evaluate(
-            """(limit) => {
-                const els = Array.from(document.querySelectorAll('input, button, select, textarea, a[href], [role="button"], [role="combobox"]'));
-                const out = [];
-                for (const el of els) {
-                    const r = el.getBoundingClientRect();
-                    if (r.width < 2 || r.height < 2) continue;
-                    const tag = el.tagName.toLowerCase();
-                    const id = el.id ? '#' + el.id : '';
-                    const name = el.getAttribute('name') ? `[name="${el.getAttribute('name')}"]` : '';
-                    const ph = el.getAttribute('placeholder') || el.getAttribute('aria-label') || '';
-                    const txt = (el.innerText || el.value || '').trim().replace(/\\s+/g, ' ').slice(0, 60);
-                    const sel = id || (name ? tag + name : (ph ? `${tag}[placeholder="${ph.slice(0, 40)}"]` : tag));
-                    out.push(`${tag} | sel=${sel} | label="${ph}" | text="${txt}"`);
-                    if (out.length >= limit) break;
-                }
-                return out;
-            }""",
-            limit,
-        )
-        return "\n".join(items) if items else "(no visible interactive elements)"
+        if page:
+            await page.mouse.wheel(0, delta_y)
+            await asyncio.sleep(0.2)
+        return await self._snapshot(inst)
 
     async def type_text(self, bot_id: str, text: str, press_enter: bool = False) -> dict[str, Any]:
         inst = self._instances.get(bot_id)
@@ -306,11 +260,195 @@ class BrowserManager:
             return self.idle_state()
         page = inst.active_page()
         if page:
-            await page.keyboard.type(text)
+            if text:
+                await page.keyboard.type(text)
+            if press_enter:
+                await page.keyboard.press("Enter")
+                await asyncio.sleep(0.35)
+        return await self._snapshot(inst)
+
+    async def press_key(self, bot_id: str, key: str) -> str:
+        inst = self._instances.get(bot_id)
+        if not inst or not inst.active_page():
+            return "Browser is not open."
+        page = inst.active_page()
+        assert page is not None
+        try:
+            await page.keyboard.press(key)
+            await asyncio.sleep(0.25)
+            await self._snapshot(inst)
+            return f"Pressed '{key}'. Current URL: {page.url}"
+        except Exception as exc:
+            return f"Failed to press '{key}': {type(exc).__name__}: {exc}"
+
+    def _resolve_locator(self, page: Page, target: str):
+        t = target.strip()
+        if t.startswith("@e") and t[2:].isdigit():
+            return page.locator(f'[data-vpbot-ref="{t[1:]}"]').first
+        return page.locator(t).first
+
+    async def click_target(self, bot_id: str, target: str) -> str:
+        inst = self._instances.get(bot_id)
+        if not inst or not inst.active_page():
+            return "Browser is not open."
+        page = inst.active_page()
+        assert page is not None
+        try:
+            loc = self._resolve_locator(page, target)
+            try:
+                await loc.click(timeout=6000)
+            except Exception:
+                # Fallback 1: visible text match if not a @ref or CSS selector failed
+                if not target.strip().startswith("@e"):
+                    try:
+                        await page.get_by_text(target.strip(), exact=False).first.click(timeout=4000)
+                    except Exception:
+                        await loc.click(force=True, timeout=4000)
+                else:
+                    # Fallback 2: force click (handles custom overlays / Bootstrap dropdowns)
+                    await loc.click(force=True, timeout=4000)
+            await asyncio.sleep(0.45)
+            await self._snapshot(inst)
+            return f"Clicked '{target}'. Current URL: {page.url}"
+        except Exception as exc:
+            return f"Click failed on '{target}': {type(exc).__name__}: {exc}"
+
+    async def fill_target(
+        self, bot_id: str, target: str, value: str, press_enter: bool = False
+    ) -> str:
+        inst = self._instances.get(bot_id)
+        if not inst or not inst.active_page():
+            return "Browser is not open."
+        page = inst.active_page()
+        assert page is not None
+        try:
+            loc = self._resolve_locator(page, target)
+            tag = await loc.evaluate("el => el.tagName.toLowerCase()")
+            if tag == "select":
+                return await self.select_option(bot_id, target, value)
+            await loc.click(timeout=6000)
+            await loc.fill(value, timeout=6000)
             if press_enter:
                 await page.keyboard.press("Enter")
                 await asyncio.sleep(0.5)
-        return await self._snapshot(inst)
+            else:
+                await asyncio.sleep(0.25)
+            await self._snapshot(inst)
+            return f"Filled '{target}' with '{value}'. Current URL: {page.url}"
+        except Exception as exc:
+            return f"Fill failed on '{target}': {type(exc).__name__}: {exc}"
+
+    async def select_option(self, bot_id: str, target: str, value: str) -> str:
+        inst = self._instances.get(bot_id)
+        if not inst or not inst.active_page():
+            return "Browser is not open."
+        page = inst.active_page()
+        assert page is not None
+        try:
+            loc = self._resolve_locator(page, target)
+            # Try matching by value, then by label, then partial label via JS
+            try:
+                await loc.select_option(value=value, force=True, timeout=4000)
+            except Exception:
+                try:
+                    await loc.select_option(label=value, force=True, timeout=4000)
+                except Exception:
+                    matched = await loc.evaluate(
+                        """(el, needle) => {
+                            const q = needle.toLowerCase();
+                            const opts = Array.from(el.options || []);
+                            const found = opts.find(o =>
+                                (o.value || '').toLowerCase() === q ||
+                                (o.text || '').toLowerCase().includes(q)
+                            );
+                            if (!found) return null;
+                            el.value = found.value;
+                            el.dispatchEvent(new Event('change', { bubbles: true }));
+                            return found.text.trim() + ' (' + found.value + ')';
+                        }""",
+                        value,
+                    )
+                    if not matched:
+                        return f"No option matching '{value}' found in '{target}'."
+            await asyncio.sleep(0.35)
+            await self._snapshot(inst)
+            return f"Selected '{value}' in '{target}'. Current URL: {page.url}"
+        except Exception as exc:
+            return f"Select failed on '{target}': {type(exc).__name__}: {exc}"
+
+    async def scroll_page(self, bot_id: str, delta_y: int = 600) -> str:
+        inst = self._instances.get(bot_id)
+        if not inst or not inst.active_page():
+            return "Browser is not open."
+        page = inst.active_page()
+        assert page is not None
+        try:
+            await page.mouse.wheel(0, delta_y)
+            await asyncio.sleep(0.35)
+            await self._snapshot(inst)
+            return f"Scrolled by {delta_y}px. Current URL: {page.url}"
+        except Exception as exc:
+            return f"Scroll failed: {type(exc).__name__}: {exc}"
+
+    async def snapshot_refs(self, bot_id: str, limit: int = 60) -> str:
+        """Stamp visible interactive elements with @e1, @e2... refs and return compact map."""
+        inst = self._instances.get(bot_id)
+        if not inst or not inst.active_page():
+            return "Browser is not open."
+        page = inst.active_page()
+        assert page is not None
+        try:
+            title = await page.title()
+            items = await page.evaluate(
+                """(limit) => {
+                    document.querySelectorAll('[data-vpbot-ref]').forEach(el => el.removeAttribute('data-vpbot-ref'));
+                    const selector = 'button, a[href], input:not([type="hidden"]), textarea, select, [role="button"], [role="combobox"], [role="option"]';
+                    const els = Array.from(document.querySelectorAll(selector));
+                    const out = [];
+                    let idx = 0;
+                    for (const el of els) {
+                        const tag = el.tagName.toLowerCase();
+                        const style = window.getComputedStyle(el);
+                        const r = el.getBoundingClientRect();
+                        const isHidden = style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0';
+                        // Keep <select> even if styled by selectpicker, otherwise require visible box
+                        if (tag !== 'select' && (isHidden || r.width < 4 || r.height < 4)) continue;
+                        if (tag !== 'select' && (r.bottom < 0 || r.top > window.innerHeight + 600)) continue;
+
+                        idx += 1;
+                        const ref = 'e' + idx;
+                        el.setAttribute('data-vpbot-ref', ref);
+
+                        const label = (
+                            el.getAttribute('aria-label') ||
+                            el.getAttribute('placeholder') ||
+                            el.getAttribute('title') ||
+                            el.getAttribute('name') ||
+                            ''
+                        ).trim().slice(0, 50);
+
+                        if (tag === 'select') {
+                            const opts = Array.from(el.options || [])
+                                .map(o => (o.text || o.value || '').trim())
+                                .filter(Boolean)
+                                .slice(0, 8)
+                                .join(', ');
+                            out.push(`@${ref} select name="${el.name || el.id}" label="${label}" options=[${opts}]`);
+                        } else {
+                            const txt = (el.innerText || el.value || '').trim().replace(/\\s+/g, ' ').slice(0, 60);
+                            const typeAttr = tag === 'input' ? `[${el.type || 'text'}]` : '';
+                            out.push(`@${ref} ${tag}${typeAttr} label="${label}" text="${txt}"`);
+                        }
+                        if (out.length >= limit) break;
+                    }
+                    return out;
+                }""",
+                limit,
+            )
+            header = f"URL: {page.url}\nTitle: {title}\nInteractive elements (use @eN with browser_click / browser_fill / browser_select):"
+            return header + "\n" + ("\n".join(items) if items else "(none)")
+        except Exception as exc:
+            return f"Snapshot failed: {type(exc).__name__}: {exc}"
 
     async def extract_text(self, bot_id: str, max_chars: int = 8000) -> str:
         inst = self._instances.get(bot_id)
@@ -318,15 +456,147 @@ class BrowserManager:
             return "Browser is not open."
         page = inst.active_page()
         assert page is not None
-        title = await page.title()
-        body = await page.evaluate("() => (document.body && document.body.innerText) ? document.body.innerText : ''")
-        links = await page.evaluate(
-            "() => Array.from(document.querySelectorAll('a[href]')).slice(0, 20).map(a => `${a.innerText.trim().slice(0,40)} -> ${a.href}`)"
-        )
-        text = f"URL: {page.url}\nTitle: {title}\n\n{body[:max_chars]}"
-        if links:
-            text += "\n\nLinks:\n" + "\n".join(links[:15])
-        return text
+        try:
+            title = await page.title()
+            body = await page.evaluate(
+                "() => (document.body && document.body.innerText) ? document.body.innerText : ''"
+            )
+            links = await page.evaluate(
+                "() => Array.from(document.querySelectorAll('a[href]')).slice(0, 20).map(a => `${a.innerText.trim().slice(0,40)} -> ${a.href}`)"
+            )
+            text = f"URL: {page.url}\nTitle: {title}\n\n{body[:max_chars]}"
+            if links:
+                text += "\n\nLinks:\n" + "\n".join(links[:15])
+            return text
+        except Exception as exc:
+            return f"Extract failed: {type(exc).__name__}: {exc}"
+
+    async def stream_screencast(self, bot_id: str, ws: WebSocket) -> None:
+        """Stream live CDP Page.startScreencast frames and handle interactive user events over WebSocket."""
+        await ws.accept()
+        cdp: CDPSession | None = None
+        attached_page: Page | None = None
+        closed = False
+
+        async def _detach_cdp() -> None:
+            nonlocal cdp, attached_page
+            if cdp is not None:
+                try:
+                    await cdp.send("Page.stopScreencast")
+                except Exception:
+                    pass
+                try:
+                    await cdp.detach()
+                except Exception:
+                    pass
+                cdp = None
+                attached_page = None
+
+        async def _attach_page(inst: BotBrowserInstance, page: Page) -> None:
+            nonlocal cdp, attached_page
+            if attached_page is page and cdp is not None:
+                return
+            await _detach_cdp()
+            try:
+                cdp = await inst.context.new_cdp_session(page)
+                attached_page = page
+
+                def _on_frame(params: dict[str, Any]) -> None:
+                    if closed:
+                        return
+                    data = params.get("data")
+                    sid = params.get("sessionId")
+                    if data:
+                        inst.last_screenshot_b64 = "data:image/jpeg;base64," + data
+                        inst.last_updated = datetime.now().strftime("%H:%M:%S")
+
+                        async def _push() -> None:
+                            try:
+                                if cdp is not None and sid is not None:
+                                    await cdp.send("Page.screencastFrameAck", {"sessionId": sid})
+                                await ws.send_json(
+                                    {
+                                        "type": "frame",
+                                        "screenshotUrl": inst.last_screenshot_b64,
+                                        "lastUpdated": inst.last_updated,
+                                        "url": page.url,
+                                    }
+                                )
+                            except Exception:
+                                pass
+
+                        asyncio.create_task(_push())
+
+                cdp.on("Page.screencastFrame", _on_frame)
+                await cdp.send(
+                    "Page.startScreencast",
+                    {
+                        "format": "jpeg",
+                        "quality": 70,
+                        "maxWidth": 1280,
+                        "maxHeight": 800,
+                        "everyNthFrame": 1,
+                    },
+                )
+            except Exception:
+                await _detach_cdp()
+
+        async def _meta_loop() -> None:
+            """Periodically sync tab list, URL, title, and ensure CDP stays attached to the active tab."""
+            while not closed:
+                inst = self._instances.get(bot_id)
+                if not inst or not inst.active_page():
+                    await _detach_cdp()
+                    try:
+                        await ws.send_json({"type": "state", "state": self.idle_state()})
+                    except Exception:
+                        break
+                    await asyncio.sleep(1.0)
+                    continue
+
+                page = inst.active_page()
+                assert page is not None
+                if page is not attached_page:
+                    await _attach_page(inst, page)
+
+                try:
+                    snap = await self._snapshot(inst, capture=(inst.last_screenshot_b64 is None))
+                    await ws.send_json({"type": "state", "state": snap})
+                except Exception:
+                    break
+                await asyncio.sleep(0.8)
+
+        meta_task = asyncio.create_task(_meta_loop())
+        try:
+            while True:
+                msg = await ws.receive_json()
+                action = msg.get("action")
+                if action == "click":
+                    await self.click_pct(bot_id, float(msg.get("xPct", 50)), float(msg.get("yPct", 50)))
+                elif action == "wheel":
+                    await self.wheel_scroll(bot_id, int(msg.get("deltaY", 200)))
+                elif action == "type":
+                    await self.type_text(bot_id, str(msg.get("text", "")), bool(msg.get("pressEnter", False)))
+                elif action == "key":
+                    await self.press_key(bot_id, str(msg.get("key", "")))
+                elif action == "navigate":
+                    await self.navigate(bot_id, str(msg.get("url", "")))
+                elif action == "history":
+                    await self.history_nav(bot_id, str(msg.get("dir", "reload")))
+                elif action == "new_tab":
+                    await self.new_tab(bot_id, str(msg.get("url", "https://www.google.com")))
+                elif action == "select_tab":
+                    await self.select_tab(bot_id, str(msg.get("tabId", "")))
+                elif action == "close_tab":
+                    await self.close_tab(bot_id, str(msg.get("tabId", "")))
+                elif action == "control":
+                    await self.set_control(bot_id, str(msg.get("control", "user")))
+        except (WebSocketDisconnect, Exception):
+            pass
+        finally:
+            closed = True
+            meta_task.cancel()
+            await _detach_cdp()
 
     async def _safe_goto(self, page: Page | None, url: str) -> None:
         if not page:

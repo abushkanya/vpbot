@@ -1,12 +1,12 @@
-"""Live browser control REST endpoints for BrowserPane UI."""
+"""Live browser control REST + WebSocket CDP Screencast endpoints for BrowserPane UI."""
 
 from typing import Literal
-from fastapi import APIRouter
+from fastapi import APIRouter, WebSocket
 from pydantic import BaseModel
 
 from app.services.browser_manager import browser_manager
 
-router = APIRouter(prefix="/api/bots/{bot_id}/browser", tags=["browser"])
+router = APIRouter(tags=["browser"])
 
 
 class BrowserOpenIn(BaseModel):
@@ -37,58 +37,65 @@ class BrowserHistoryIn(BaseModel):
     action: Literal["back", "forward", "reload"]
 
 
-@router.get("")
+@router.get("/api/bots/{bot_id}/browser")
 async def get_browser(bot_id: str) -> dict:
     return await browser_manager.get_state(bot_id)
 
 
-@router.post("/open")
+@router.post("/api/bots/{bot_id}/browser/open")
 async def open_browser(bot_id: str, body: BrowserOpenIn) -> dict:
     return await browser_manager.open(
         bot_id, url=body.url, engine=body.engine, control=body.control
     )
 
 
-@router.post("/close")
+@router.post("/api/bots/{bot_id}/browser/close")
 async def close_browser(bot_id: str) -> dict:
     return await browser_manager.close(bot_id)
 
 
-@router.post("/control")
+@router.post("/api/bots/{bot_id}/browser/control")
 async def set_browser_control(bot_id: str, body: BrowserControlIn) -> dict:
     return await browser_manager.set_control(bot_id, body.control)
 
 
-@router.post("/navigate")
+@router.post("/api/bots/{bot_id}/browser/navigate")
 async def navigate_browser(bot_id: str, body: BrowserNavIn) -> dict:
     return await browser_manager.navigate(bot_id, body.url)
 
 
-@router.post("/history")
+@router.post("/api/bots/{bot_id}/browser/history")
 async def browser_history(bot_id: str, body: BrowserHistoryIn) -> dict:
     return await browser_manager.history_nav(bot_id, body.action)
 
 
-@router.post("/tabs")
+@router.post("/api/bots/{bot_id}/browser/tabs")
 async def new_browser_tab(bot_id: str, body: BrowserNavIn | None = None) -> dict:
-    return await browser_manager.new_tab(bot_id, url=body.url if body else "https://example.com")
+    return await browser_manager.new_tab(
+        bot_id, url=body.url if body else "https://example.com"
+    )
 
 
-@router.post("/tabs/{tab_id}/select")
+@router.post("/api/bots/{bot_id}/browser/tabs/{tab_id}/select")
 async def select_browser_tab(bot_id: str, tab_id: str) -> dict:
     return await browser_manager.select_tab(bot_id, tab_id)
 
 
-@router.delete("/tabs/{tab_id}")
+@router.delete("/api/bots/{bot_id}/browser/tabs/{tab_id}")
 async def close_browser_tab(bot_id: str, tab_id: str) -> dict:
     return await browser_manager.close_tab(bot_id, tab_id)
 
 
-@router.post("/click")
+@router.post("/api/bots/{bot_id}/browser/click")
 async def click_browser(bot_id: str, body: BrowserClickIn) -> dict:
     return await browser_manager.click_pct(bot_id, body.xPct, body.yPct)
 
 
-@router.post("/type")
+@router.post("/api/bots/{bot_id}/browser/type")
 async def type_browser(bot_id: str, body: BrowserTypeIn) -> dict:
     return await browser_manager.type_text(bot_id, body.text, body.pressEnter)
+
+
+@router.websocket("/ws/browser/{bot_id}")
+async def browser_ws(websocket: WebSocket, bot_id: str) -> None:
+    await browser_manager.stream_screencast(bot_id, websocket)
