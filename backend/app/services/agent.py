@@ -191,6 +191,7 @@ async def _build_tools(
     blocks_log: list[dict[str, Any]],
     pending_ui: dict[str, Any] | None = None,
     message_id: str = "",
+    conversation_context: str = "",
 ) -> list[Any]:
     guard_mode = profile.guard_mode if profile and profile.guard_mode else "auto"
     if pending_ui is None:
@@ -309,6 +310,9 @@ async def _build_tools(
             user_intent=user_text,
             mode=guard_mode,
             fallback_model=bot.model,
+            conversation_context=conversation_context,
+            host_name=host_name,
+            workspace_dir=bot.workspace_dir or "",
         )
         if verdict["action"] == "block":
             err = f"BLOCKED by Guard ({verdict['risk']}): {verdict['reason']}"
@@ -746,6 +750,9 @@ async def _build_tools(
             user_intent=user_text,
             mode=guard_mode,
             fallback_model=bot.model,
+            conversation_context=conversation_context,
+            host_name=server_name,
+            workspace_dir=bot.workspace_dir or "",
         )
         if verdict["action"] == "block":
             err = f"BLOCKED by Guard ({verdict['risk']}): {verdict['reason']}"
@@ -1392,8 +1399,13 @@ async def run_bot_turn(
     profile, allowed_servers, attached_mcps, lc_messages, system_prompt = await _prepare_turn_context(
         db, bot, user_text, model_id
     )
+    recent_ctx = "\n".join(
+        f"{'User' if isinstance(m, HumanMessage) else 'Assistant'}: {str(m.content)[:400]}"
+        for m in lc_messages[-6:]
+    )
     all_tools = await _build_tools(
-        db, bot, profile, user_text, allowed_servers, attached_mcps, tool_log, blocks_log
+        db, bot, profile, user_text, allowed_servers, attached_mcps, tool_log, blocks_log,
+        conversation_context=recent_ctx,
     )
 
     llm = await build_chat_model(db, model_id=model_id)
@@ -1480,8 +1492,13 @@ async def stream_bot_turn(
     profile, allowed_servers, attached_mcps, lc_messages, system_prompt = await _prepare_turn_context(
         db, bot, user_text, model_id
     )
+    recent_ctx = "\n".join(
+        f"{'User' if isinstance(m, HumanMessage) else 'Assistant'}: {str(m.content)[:400]}"
+        for m in lc_messages[-6:]
+    )
     all_tools = await _build_tools(
-        db, bot, profile, user_text, allowed_servers, attached_mcps, tool_log, blocks_log, pending_ui=pending_ui, message_id=reply_id
+        db, bot, profile, user_text, allowed_servers, attached_mcps, tool_log, blocks_log,
+        pending_ui=pending_ui, message_id=reply_id, conversation_context=recent_ctx,
     )
 
     # Eagerly insert the assistant MessageRow at turn start so every tool call can be durably persisted immediately
