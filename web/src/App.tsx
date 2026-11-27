@@ -257,6 +257,82 @@ export function App() {
     );
   };
 
+  const handleOpenBrowser = (botId: string, engine: BrowserSession['engine']) => {
+    setBots((prev) =>
+      prev.map((b) =>
+        b.id === botId
+          ? {
+              ...b,
+              browser: {
+                ...b.browser,
+                active: true,
+                control: 'user',
+                engine,
+                url: b.browser.url.startsWith('http')
+                  ? b.browser.url
+                  : 'https://www.google.com',
+                title:
+                  b.browser.url.startsWith('http') && b.browser.title !== 'Браузер не активен'
+                    ? b.browser.title
+                    : 'Новая вкладка',
+                resolution: '1920×1080',
+                lastUpdated: nowTime(),
+              },
+            }
+          : b
+      )
+    );
+  };
+
+  const handleCloseBrowser = (botId: string) => {
+    setBots((prev) =>
+      prev.map((b) =>
+        b.id === botId
+          ? {
+              ...b,
+              browser: {
+                ...b.browser,
+                active: false,
+                control: 'agent',
+              },
+            }
+          : b
+      )
+    );
+  };
+
+  const handleToggleBrowserControl = (
+    botId: string,
+    control: 'agent' | 'user'
+  ) => {
+    setBots((prev) =>
+      prev.map((b) =>
+        b.id === botId ? { ...b, browser: { ...b.browser, control } } : b
+      )
+    );
+  };
+
+  const handleNavigateBrowser = (botId: string, rawUrl: string) => {
+    const trimmed = rawUrl.trim();
+    if (!trimmed) return;
+    const url = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    setBots((prev) =>
+      prev.map((b) =>
+        b.id === botId
+          ? {
+              ...b,
+              browser: {
+                ...b.browser,
+                url,
+                title: url.replace(/^https?:\/\//, '').split('/')[0],
+                lastUpdated: nowTime(),
+              },
+            }
+          : b
+      )
+    );
+  };
+
   const handleSaveMemoryFile = (
     botId: string,
     fileName: string,
@@ -736,6 +812,10 @@ export function App() {
                     allServers={servers}
                     onChangeTab={setInspectorTab}
                     onChangeBrowserEngine={handleChangeBrowserEngine}
+                    onOpenBrowser={handleOpenBrowser}
+                    onCloseBrowser={handleCloseBrowser}
+                    onToggleBrowserControl={handleToggleBrowserControl}
+                    onNavigateBrowser={handleNavigateBrowser}
                     onSaveMemoryFile={handleSaveMemoryFile}
                     onToggleBotMcp={handleToggleBotMcp}
                     onOpenConsoleSession={handleOpenConsoleSession}

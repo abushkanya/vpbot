@@ -229,6 +229,7 @@ export interface MemoryFile {
 
 export interface BrowserSession {
   active: boolean;
+  control?: 'agent' | 'user';
   engine: 'patchright-chromium' | 'camoufox' | 'chromium-cdp';
   url: string;
   title: string;

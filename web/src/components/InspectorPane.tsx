@@ -1,5 +1,15 @@
-import React, { useState } from 'react';
-import { Check, Copy, ExternalLink, Plus, RefreshCw, Terminal, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import {
+  Check,
+  Copy,
+  ExternalLink,
+  Globe,
+  Maximize2,
+  Plus,
+  RefreshCw,
+  Terminal,
+  X,
+} from 'lucide-react';
 import type {
   BotEntity,
   BrowserSession,
@@ -16,6 +26,10 @@ interface InspectorPaneProps {
   allServers: ServerNode[];
   onChangeTab: (tab: InspectorTab) => void;
   onChangeBrowserEngine: (botId: string, engine: BrowserSession['engine']) => void;
+  onOpenBrowser: (botId: string, engine: BrowserSession['engine']) => void;
+  onCloseBrowser: (botId: string) => void;
+  onToggleBrowserControl: (botId: string, control: 'agent' | 'user') => void;
+  onNavigateBrowser: (botId: string, url: string) => void;
   onSaveMemoryFile: (botId: string, fileName: string, content: string) => void;
   onToggleBotMcp: (botId: string, mcpId: string) => void;
   onOpenConsoleSession: (botId: string, serverId: string) => string | undefined;
@@ -32,6 +46,10 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
   allServers,
   onChangeTab,
   onChangeBrowserEngine,
+  onOpenBrowser,
+  onCloseBrowser,
+  onToggleBrowserControl,
+  onNavigateBrowser,
   onSaveMemoryFile,
   onToggleBotMcp,
   onOpenConsoleSession,
@@ -44,6 +62,26 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
   const [draftContent, setDraftContent] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
+
+  // Browser interactive state
+  const [browserUrlDraft, setBrowserUrlDraft] = useState(bot.browser.url);
+  const [browserFullscreen, setBrowserFullscreen] = useState(false);
+  const [clickPing, setClickPing] = useState<{ x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    setBrowserUrlDraft(bot.browser.url);
+  }, [bot.id, bot.browser.url]);
+
+  const browserControl = bot.browser.control ?? 'agent';
+
+  const handleBrowserViewportClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (browserControl !== 'user') return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = ((e.clientX - rect.left) / rect.width) * 100;
+    const y = ((e.clientY - rect.top) / rect.height) * 100;
+    setClickPing({ x, y });
+    setTimeout(() => setClickPing(null), 450);
+  };
 
   // Interactive console sessions state
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
@@ -317,88 +355,284 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
           </div>
         )}
 
-        {/* 3. BROWSER */}
+        {/* 2. BROWSER (on-demand shared browser session) */}
         {activeTab === 'browser' && (
-          <div className="flex-1 overflow-y-auto p-4 space-y-3">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-medium text-zinc-700">Движок</span>
-              <select
-                value={bot.browser.engine}
-                onChange={(e) =>
-                  onChangeBrowserEngine(
-                    bot.id,
-                    e.target.value as BrowserSession['engine']
-                  )
-                }
-                className="text-[11px] font-mono text-zinc-500 hover:text-zinc-900 bg-transparent focus:outline-none cursor-pointer"
-              >
-                <option value="patchright-chromium">patchright-chromium</option>
-                <option value="camoufox">camoufox</option>
-                <option value="chromium-cdp">chromium-cdp</option>
-              </select>
-            </div>
+          <div className="flex-1 min-h-0 flex flex-col p-3 gap-2.5 overflow-y-auto">
+            {!bot.browser.active ? (
+              <div className="flex-1 flex flex-col items-center justify-center text-center px-4">
+                <Globe className="w-6 h-6 text-zinc-300 mb-2" />
+                <div className="text-xs font-medium text-zinc-600">
+                  Браузер не запущен
+                </div>
+                <div className="text-[11px] text-zinc-400 mt-1 max-w-[230px]">
+                  Открывается, когда агент заходит на сайт или ты запускаешь его сам (например, чтобы залогиниться).
+                </div>
 
-            <div className="rounded-xl border border-zinc-200/80 bg-white overflow-hidden">
-              <div className="px-3 py-1.5 border-b border-zinc-100 flex items-center justify-between gap-2 text-[11px] font-mono text-zinc-400">
-                {bot.browser.url.startsWith('http') ? (
-                  <a
-                    href={bot.browser.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="flex items-center gap-1 min-w-0 hover:text-zinc-800 hover:underline underline-offset-2"
+                <div className="mt-4 flex items-center gap-1.5">
+                  <select
+                    value={bot.browser.engine}
+                    onChange={(e) =>
+                      onChangeBrowserEngine(
+                        bot.id,
+                        e.target.value as BrowserSession['engine']
+                      )
+                    }
+                    className="h-8 px-2 rounded-lg border border-zinc-200 bg-white text-[11px] font-mono text-zinc-700 focus:outline-none focus:border-zinc-400 cursor-pointer"
                   >
-                    <span className="truncate">{bot.browser.url}</span>
-                    <ExternalLink className="w-3 h-3 shrink-0" />
-                  </a>
-                ) : (
-                  <span className="truncate">{bot.browser.url}</span>
-                )}
-                <div className="flex items-center gap-2 shrink-0">
-                  {bot.browser.url.startsWith('http') && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        navigator.clipboard.writeText(bot.browser.url);
-                        setCopiedUrl(true);
-                        setTimeout(() => setCopiedUrl(false), 1200);
-                      }}
-                      title="Копировать ссылку"
-                      className="hover:text-zinc-700 cursor-pointer"
-                    >
-                      {copiedUrl ? (
-                        <Check className="w-3 h-3 text-emerald-600" />
-                      ) : (
-                        <Copy className="w-3 h-3" />
-                      )}
-                    </button>
-                  )}
-                  <button title="Обновить" className="hover:text-zinc-700 cursor-pointer">
-                    <RefreshCw className="w-3 h-3" />
+                    <option value="patchright-chromium">patchright-chromium</option>
+                    <option value="camoufox">camoufox</option>
+                    <option value="chromium-cdp">chromium-cdp</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => onOpenBrowser(bot.id, bot.browser.engine)}
+                    className="h-8 px-3 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-medium transition-colors cursor-pointer"
+                  >
+                    Запустить
                   </button>
                 </div>
               </div>
+            ) : (
+              <>
+                {/* Top control bar */}
+                <div className="flex items-center justify-between gap-2 text-[11px] shrink-0">
+                  <div className="flex items-center gap-2 min-w-0 font-mono text-zinc-500">
+                    <span className="truncate">{bot.browser.engine}</span>
+                    <span className="text-zinc-300">·</span>
+                    <span
+                      className={
+                        browserControl === 'agent' ? 'text-sky-600' : 'text-emerald-600 font-medium'
+                      }
+                    >
+                      {browserControl === 'agent' ? 'агент' : 'вы'}
+                    </span>
+                  </div>
 
-              <div className="aspect-video bg-zinc-50 flex flex-col items-center justify-center overflow-hidden">
-                {bot.browser.active && bot.browser.screenshotUrl ? (
-                  <img
-                    src={bot.browser.screenshotUrl}
-                    alt={bot.browser.title}
-                    className="w-full h-full object-cover"
-                  />
-                ) : bot.browser.active ? (
-                  <div className="px-6 text-center">
-                    <div className="text-xs font-medium text-zinc-700">
-                      {bot.browser.title}
-                    </div>
-                    <div className="text-[11px] font-mono text-zinc-400 mt-1">
-                      {bot.browser.resolution} · {bot.browser.lastUpdated}
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {browserControl === 'agent' ? (
+                      <button
+                        type="button"
+                        onClick={() => onToggleBrowserControl(bot.id, 'user')}
+                        className="px-2 py-0.5 rounded-md bg-zinc-900 hover:bg-zinc-800 text-white text-[11px] transition-colors cursor-pointer"
+                      >
+                        Перехватить
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => onToggleBrowserControl(bot.id, 'agent')}
+                        className="px-2 py-0.5 rounded-md bg-zinc-200/80 hover:bg-zinc-200 text-zinc-800 text-[11px] transition-colors cursor-pointer"
+                      >
+                        Вернуть
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setBrowserFullscreen(true)}
+                      title="Развернуть на весь экран"
+                      className="p-1 rounded-md hover:bg-zinc-200/70 text-zinc-500 hover:text-zinc-900 cursor-pointer"
+                    >
+                      <Maximize2 className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onCloseBrowser(bot.id)}
+                      title="Закрыть браузер"
+                      className="p-1 rounded-md hover:bg-zinc-200/70 text-zinc-500 hover:text-zinc-900 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Browser viewport card */}
+                <div
+                  className={`rounded-xl border bg-white overflow-hidden transition-colors ${
+                    browserControl === 'user'
+                      ? 'border-emerald-400/80 ring-1 ring-emerald-500/20'
+                      : 'border-zinc-200/80'
+                  }`}
+                >
+                  {/* Address bar */}
+                  <div className="px-2.5 py-1.5 border-b border-zinc-100 flex items-center justify-between gap-2 text-[11px] font-mono text-zinc-500">
+                    {browserControl === 'user' ? (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          onNavigateBrowser(bot.id, browserUrlDraft);
+                        }}
+                        className="flex-1 min-w-0"
+                      >
+                        <input
+                          value={browserUrlDraft}
+                          onChange={(e) => setBrowserUrlDraft(e.target.value)}
+                          className="w-full bg-zinc-50 px-2 py-0.5 rounded border border-zinc-200/80 text-zinc-800 focus:outline-none focus:border-zinc-400"
+                        />
+                      </form>
+                    ) : bot.browser.url.startsWith('http') ? (
+                      <a
+                        href={bot.browser.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="flex items-center gap-1 min-w-0 hover:text-zinc-800 hover:underline underline-offset-2"
+                      >
+                        <span className="truncate">{bot.browser.url}</span>
+                        <ExternalLink className="w-3 h-3 shrink-0" />
+                      </a>
+                    ) : (
+                      <span className="truncate">{bot.browser.url}</span>
+                    )}
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      {bot.browser.url.startsWith('http') && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard.writeText(bot.browser.url);
+                            setCopiedUrl(true);
+                            setTimeout(() => setCopiedUrl(false), 1200);
+                          }}
+                          title="Копировать ссылку"
+                          className="hover:text-zinc-800 cursor-pointer"
+                        >
+                          {copiedUrl ? (
+                            <Check className="w-3 h-3 text-emerald-600" />
+                          ) : (
+                            <Copy className="w-3 h-3" />
+                          )}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onNavigateBrowser(bot.id, bot.browser.url)}
+                        title="Обновить"
+                        className="hover:text-zinc-800 cursor-pointer"
+                      >
+                        <RefreshCw className="w-3 h-3" />
+                      </button>
                     </div>
                   </div>
-                ) : (
-                  <span className="text-xs text-zinc-400">Браузер не открыт</span>
+
+                  {/* Live viewport */}
+                  <div
+                    onClick={handleBrowserViewportClick}
+                    className={`relative aspect-video bg-zinc-50 flex flex-col items-center justify-center overflow-hidden select-none ${
+                      browserControl === 'user' ? 'cursor-crosshair' : ''
+                    }`}
+                  >
+                    {bot.browser.screenshotUrl ? (
+                      <img
+                        src={bot.browser.screenshotUrl}
+                        alt={bot.browser.title}
+                        draggable={false}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <div className="px-6 text-center">
+                        <div className="text-xs font-medium text-zinc-700">
+                          {bot.browser.title}
+                        </div>
+                        <div className="text-[11px] font-mono text-zinc-400 mt-1">
+                          {bot.browser.resolution} · {bot.browser.lastUpdated}
+                        </div>
+                      </div>
+                    )}
+
+                    {clickPing && (
+                      <span
+                        style={{ left: `${clickPing.x}%`, top: `${clickPing.y}%` }}
+                        className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 w-5 h-5 rounded-full border-2 border-emerald-400 bg-emerald-400/20 animate-ping"
+                      />
+                    )}
+                  </div>
+
+                  {/* Watch / interactive footer */}
+                  {browserControl === 'agent' ? (
+                    <button
+                      type="button"
+                      onClick={() => onToggleBrowserControl(bot.id, 'user')}
+                      className="w-full px-3 py-1.5 border-t border-zinc-100 text-left text-[11px] text-zinc-500 hover:text-zinc-800 hover:bg-zinc-50 transition-colors cursor-pointer"
+                    >
+                      Режим наблюдения · кликни, чтобы перехватить управление
+                    </button>
+                  ) : (
+                    <div className="px-3 py-1.5 border-t border-zinc-100 flex items-center justify-between text-[11px] text-emerald-700 bg-emerald-50/40">
+                      <span>Интерактивный режим (клики и ввод передаются в браузер)</span>
+                    </div>
+                  )}
+                </div>
+
+                {/* Fullscreen interactive modal */}
+                {browserFullscreen && (
+                  <div
+                    className="fixed inset-0 z-50 bg-zinc-950/60 backdrop-blur-[2px] flex items-center justify-center p-6"
+                    onClick={() => setBrowserFullscreen(false)}
+                  >
+                    <div
+                      className="w-full max-w-5xl rounded-2xl bg-white border border-zinc-200 shadow-2xl overflow-hidden flex flex-col"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <div className="px-4 py-2.5 border-b border-zinc-200 flex items-center justify-between gap-3 text-xs">
+                        <div className="flex items-center gap-2 min-w-0 font-mono text-zinc-600">
+                          <span className="truncate">{bot.browser.url}</span>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          {browserControl === 'agent' ? (
+                            <button
+                              type="button"
+                              onClick={() => onToggleBrowserControl(bot.id, 'user')}
+                              className="px-2.5 py-1 rounded-lg bg-zinc-900 text-white text-xs cursor-pointer"
+                            >
+                              Перехватить
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => onToggleBrowserControl(bot.id, 'agent')}
+                              className="px-2.5 py-1 rounded-lg bg-zinc-200 text-zinc-800 text-xs cursor-pointer"
+                            >
+                              Вернуть агенту
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setBrowserFullscreen(false)}
+                            className="p-1 rounded-lg hover:bg-zinc-100 text-zinc-500 hover:text-zinc-900 cursor-pointer"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                      <div
+                        onClick={handleBrowserViewportClick}
+                        className={`relative aspect-video bg-zinc-950 flex items-center justify-center overflow-hidden ${
+                          browserControl === 'user' ? 'cursor-crosshair' : ''
+                        }`}
+                      >
+                        {bot.browser.screenshotUrl ? (
+                          <img
+                            src={bot.browser.screenshotUrl}
+                            alt={bot.browser.title}
+                            draggable={false}
+                            className="w-full h-full object-contain"
+                          />
+                        ) : (
+                          <div className="text-zinc-400 text-sm font-mono">
+                            {bot.browser.title} ({bot.browser.resolution})
+                          </div>
+                        )}
+                        {clickPing && (
+                          <span
+                            style={{ left: `${clickPing.x}%`, top: `${clickPing.y}%` }}
+                            className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 w-6 h-6 rounded-full border-2 border-emerald-400 bg-emerald-400/20 animate-ping"
+                          />
+                        )}
+                      </div>
+                    </div>
+                  </div>
                 )}
-              </div>
-            </div>
+              </>
+            )}
           </div>
         )}
 
