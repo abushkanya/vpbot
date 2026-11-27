@@ -91,6 +91,8 @@ async def patch_bot(
         row.workspace_dir = body.workspaceDir
     if body.memoryLimitKb is not None:
         row.memory_limit_kb = body.memoryLimitKb
+    if body.status is not None:
+        row.status = body.status
     if body.goal is not None:
         row.goal_json = json.dumps(body.goal, ensure_ascii=False)
     if body.browserEngine is not None:

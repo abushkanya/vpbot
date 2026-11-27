@@ -83,6 +83,9 @@ export function App() {
       ctrl.abort();
       delete streamControllersRef.current[botId];
     }
+    if (backendOnline) {
+      api.patchBot(botId, { status: 'idle' }).catch(() => {});
+    }
     setBots((prev) =>
       prev.map((b) =>
         b.id === botId

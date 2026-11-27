@@ -60,6 +60,7 @@ class BotPatchIn(BaseModel):
     avatarColor: str | None = None
     workspaceDir: str | None = None
     memoryLimitKb: int | None = None
+    status: str | None = None
     goal: dict[str, Any] | None = None
     browserEngine: str | None = None
 

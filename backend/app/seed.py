@@ -2,7 +2,7 @@
 
 import json
 import platform
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -154,4 +154,6 @@ async def seed_database(db: AsyncSession) -> None:
             )
         )
 
+    # Reset any bots left in 'working' state from a previous interrupted server run
+    await db.execute(update(BotRow).where(BotRow.status == "working").values(status="idle"))
     await db.commit()
