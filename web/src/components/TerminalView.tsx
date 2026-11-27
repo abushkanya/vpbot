@@ -124,24 +124,58 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
 
     const prompt = formatPrompt(session.user, session.host);
 
-    // Write initial lines
-    for (const line of session.lines) {
-      const color =
-        line.type === 'cmd'
-          ? ANSI_CMD
-          : line.type === 'ok'
-          ? ANSI_OK
-          : line.type === 'err'
-          ? ANSI_ERR
-          : line.type === 'sys'
-          ? ANSI_DIM
-          : ANSI_OUT;
-      term.writeln(`${color}${line.text}${ANSI_RESET}`);
+    // If session is bound to a real backend serverId, bridge over WebSocket PTY
+    let ws: WebSocket | null = null;
+    let wsConnected = false;
+
+    if (session.serverId) {
+      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const wsUrl = `${proto}//${window.location.host}/ws/console/${encodeURIComponent(
+        session.serverId
+      )}`;
+      try {
+        ws = new WebSocket(wsUrl);
+        ws.onopen = () => {
+          wsConnected = true;
+          ws?.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
+          if (controlRef.current === 'user') term.focus();
+        };
+        ws.onmessage = (ev) => {
+          if (typeof ev.data === 'string') {
+            term.write(ev.data);
+          }
+        };
+        ws.onclose = () => {
+          if (wsConnected) {
+            term.writeln(`\r\n${ANSI_DIM}[disconnected]${ANSI_RESET}`);
+            onExitRef.current();
+          }
+        };
+      } catch {
+        ws = null;
+      }
     }
 
-    if (session.control === 'user' && session.status === 'live') {
-      term.write(prompt);
-      term.focus();
+    if (!session.serverId) {
+      // Write initial mock lines
+      for (const line of session.lines) {
+        const color =
+          line.type === 'cmd'
+            ? ANSI_CMD
+            : line.type === 'ok'
+            ? ANSI_OK
+            : line.type === 'err'
+            ? ANSI_ERR
+            : line.type === 'sys'
+            ? ANSI_DIM
+            : ANSI_OUT;
+        term.writeln(`${color}${line.text}${ANSI_RESET}`);
+      }
+
+      if (session.control === 'user' && session.status === 'live') {
+        term.write(prompt);
+        term.focus();
+      }
     }
 
     const replaceInputLine = (nextText: string) => {
@@ -157,6 +191,12 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
 
     const dataDisposable = term.onData((data) => {
       if (statusRef.current !== 'live' || controlRef.current !== 'user') {
+        return;
+      }
+
+      // Live WebSocket PTY mode
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(data);
         return;
       }
 
@@ -249,6 +289,9 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
     const ro = new ResizeObserver(() => {
       try {
         fitAddon.fit();
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
+        }
       } catch {
         // ignore if detached
       }
@@ -258,6 +301,11 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
     return () => {
       ro.disconnect();
       dataDisposable.dispose();
+      try {
+        ws?.close();
+      } catch {
+        // ignore
+      }
       term.dispose();
       termRef.current = null;
     };

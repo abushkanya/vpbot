@@ -131,6 +131,71 @@ export const api = {
   testMcp: (mcpId: string) =>
     req(`/api/mcp/${mcpId}/test`, { method: 'POST' }),
 
+  startMcpOAuth: (mcpId: string, clientId?: string) =>
+    req<{ authorizationUrl: string; state: string }>(`/api/mcp/${mcpId}/oauth/start`, {
+      method: 'POST',
+      body: JSON.stringify({ clientId }),
+    }),
+
+  streamMessage: async (
+    botId: string,
+    content: string,
+    opts: {
+      isVoice?: boolean;
+      model?: string;
+      onToken: (delta: string) => void;
+      onToolCall: (tc: NonNullable<BotEntity['messages'][number]['toolCalls']>[number]) => void;
+      onDone: (payload: {
+        assistantMessage: BotEntity['messages'][number];
+        summaryStatus: string;
+        memoryFiles: BotEntity['memoryFiles'];
+      }) => void;
+      onError: (message: string) => void;
+    }
+  ) => {
+    const res = await fetch(`/api/bots/${botId}/messages/stream`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        content,
+        isVoice: Boolean(opts.isVoice),
+        model: opts.model,
+      }),
+    });
+    if (!res.ok || !res.body) {
+      opts.onError(`API ${res.status}: ${res.statusText}`);
+      return;
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      const parts = buf.split('\n\n');
+      buf = parts.pop() ?? '';
+      for (const block of parts) {
+        const line = block.trim();
+        if (!line.startsWith('data:')) continue;
+        try {
+          const ev = JSON.parse(line.slice(5).trim());
+          if (ev.type === 'token' && typeof ev.delta === 'string') {
+            opts.onToken(ev.delta);
+          } else if (ev.type === 'tool_call' && ev.toolCall) {
+            opts.onToolCall(ev.toolCall);
+          } else if (ev.type === 'done') {
+            opts.onDone(ev);
+          } else if (ev.type === 'error') {
+            opts.onError(ev.message || 'Unknown streaming error');
+          }
+        } catch {
+          // ignore malformed SSE chunk
+        }
+      }
+    }
+  },
+
   addVaultSecret: (body: {
     ref: string;
     kind: VaultSecret['kind'];

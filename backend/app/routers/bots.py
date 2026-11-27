@@ -3,14 +3,14 @@
 import json
 import time
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
+from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.models import BotRow, MessageRow, ProviderRow
 from app.routers.workspace import serialize_bot
 from app.schemas import BotCreateIn, BotPatchIn, ChatSendIn, MemoryFileSaveIn
-from app.services.agent import run_bot_turn
+from app.services.agent import run_bot_turn, stream_bot_turn
 from app.services.workspace import (
     bot_workspace_dir,
     delete_bot_file,
@@ -212,3 +212,43 @@ async def send_message(
         bot.status = "error"
         await db.commit()
         raise HTTPException(500, f"Agent execution failed: {exc}") from exc
+
+
+@router.post("/{bot_id}/messages/stream")
+async def send_message_stream(
+    bot_id: str,
+    body: ChatSendIn,
+    db: AsyncSession = Depends(get_db),
+) -> StreamingResponse:
+    """Persist user message and stream assistant tokens + tool calls over SSE."""
+    bot = await db.get(BotRow, bot_id)
+    if not bot:
+        raise HTTPException(404, "Bot not found")
+
+    user_msg = MessageRow(
+        id=f"u-{int(time.time() * 1000)}",
+        bot_id=bot.id,
+        sender_role="user",
+        sender_name="Ты",
+        content=body.content,
+        is_voice=body.isVoice,
+    )
+    db.add(user_msg)
+    bot.status = "working"
+    await db.commit()
+
+    async def event_gen():
+        try:
+            async for payload in stream_bot_turn(
+                db,
+                bot,
+                user_text=body.content,
+                model_override=body.model,
+            ):
+                yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+        except Exception as exc:
+            bot.status = "error"
+            await db.commit()
+            yield f"data: {json.dumps({'type': 'error', 'message': str(exc)}, ensure_ascii=False)}\n\n"
+
+    return StreamingResponse(event_gen(), media_type="text/event-stream")

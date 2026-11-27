@@ -255,6 +255,7 @@ export interface TerminalLine {
 
 export interface ConsoleSession {
   id: string;
+  serverId?: string;
   title: string;
   host: string;
   user: string;

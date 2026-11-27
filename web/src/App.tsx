@@ -162,55 +162,106 @@ export function App() {
     );
 
     if (backendOnline) {
-      try {
-        const res = await api.sendMessage(botId, text, isVoice, targetBot?.model);
-        setBots((prev) =>
-          prev.map((b) =>
-            b.id === botId
-              ? {
-                  ...b,
-                  status: 'idle',
-                  summaryStatus: res.summaryStatus,
-                  memoryFiles: res.memoryFiles,
-                  messages: [...b.messages, res.assistantMessage],
-                }
-              : b
-          )
-        );
-        // Refresh MCP / triggers / servers in case the agent configured something
-        api
-          .bootstrap()
-          .then((fresh) => {
-            setMcps(fresh.mcps);
-            setTriggers(fresh.triggers);
-            setServers(fresh.servers);
-          })
-          .catch(() => {});
-        return;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        setBots((prev) =>
-          prev.map((b) =>
-            b.id === botId
-              ? {
-                  ...b,
-                  status: 'error',
-                  messages: [
-                    ...b.messages,
-                    {
-                      id: `err-${Date.now()}`,
-                      senderRole: 'system',
-                      senderName: 'vpbot',
-                      timestamp: nowTime(),
-                      content: `Ошибка бэкенда: ${msg}`,
-                    },
-                  ],
-                }
-              : b
-          )
-        );
-        return;
-      }
+      const streamMsgId = `b-stream-${Date.now()}`;
+      setBots((prev) =>
+        prev.map((b) =>
+          b.id === botId
+            ? {
+                ...b,
+                messages: [
+                  ...b.messages,
+                  {
+                    id: streamMsgId,
+                    senderRole: 'bot',
+                    senderName: b.name,
+                    senderBadge: targetBot?.model ?? b.model,
+                    timestamp: nowTime(),
+                    content: '',
+                    toolCalls: [],
+                  },
+                ],
+              }
+            : b
+        )
+      );
+
+      await api.streamMessage(botId, text, {
+        isVoice,
+        model: targetBot?.model,
+        onToken: (delta) => {
+          setBots((prev) =>
+            prev.map((b) =>
+              b.id === botId
+                ? {
+                    ...b,
+                    messages: b.messages.map((m) =>
+                      m.id === streamMsgId ? { ...m, content: m.content + delta } : m
+                    ),
+                  }
+                : b
+            )
+          );
+        },
+        onToolCall: (tc) => {
+          setBots((prev) =>
+            prev.map((b) =>
+              b.id === botId
+                ? {
+                    ...b,
+                    messages: b.messages.map((m) =>
+                      m.id === streamMsgId
+                        ? { ...m, toolCalls: [...(m.toolCalls ?? []), tc] }
+                        : m
+                    ),
+                  }
+                : b
+            )
+          );
+        },
+        onDone: (res) => {
+          setBots((prev) =>
+            prev.map((b) =>
+              b.id === botId
+                ? {
+                    ...b,
+                    status: 'idle',
+                    summaryStatus: res.summaryStatus,
+                    memoryFiles: res.memoryFiles,
+                    messages: b.messages.map((m) =>
+                      m.id === streamMsgId ? res.assistantMessage : m
+                    ),
+                  }
+                : b
+            )
+          );
+          api
+            .bootstrap()
+            .then((fresh) => {
+              setMcps(fresh.mcps);
+              setTriggers(fresh.triggers);
+              setServers(fresh.servers);
+            })
+            .catch(() => {});
+        },
+        onError: (errMsg) => {
+          setBots((prev) =>
+            prev.map((b) =>
+              b.id === botId
+                ? {
+                    ...b,
+                    status: 'error',
+                    messages: b.messages.map((m) =>
+                      m.id === streamMsgId
+                        ? { ...m, content: `Ошибка бэкенда: ${errMsg}` }
+                        : m
+                    ),
+                  }
+                : b
+            )
+          );
+        },
+      });
+      return;
     }
 
     setTimeout(() => {
@@ -744,6 +795,7 @@ export function App() {
                 ...b.consoleSessions,
                 {
                   id: newId,
+                  serverId: srv.id,
                   title: srv.name.split(' ')[0],
                   host: srv.name.split(' ')[0],
                   user: srv.user,

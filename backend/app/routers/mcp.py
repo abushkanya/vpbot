@@ -1,7 +1,9 @@
 """MCP server CRUD, live tool discovery, and OAuth 2.1 metadata endpoints."""
 
 import time
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import HTMLResponse
+from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -9,7 +11,13 @@ from app.database import get_db
 from app.models import McpServerRow
 from app.schemas import McpCreateIn
 from app.services.mcp_manager import discover_oauth_metadata, inspect_mcp_server
+from app.services.mcp_oauth import exchange_oauth_code, start_mcp_oauth_flow
 from app.services.vault import vault_crypto
+
+
+class OAuthStartIn(BaseModel):
+    clientId: str | None = None
+    scope: str | None = None
 
 router = APIRouter(prefix="/api/mcp", tags=["mcp"])
 
@@ -88,6 +96,72 @@ async def mcp_oauth_metadata(mcp_id: str, db: AsyncSession = Depends(get_db)) ->
     if row.transport == "stdio":
         raise HTTPException(400, "OAuth metadata applies only to remote HTTP/SSE MCP servers")
     return await discover_oauth_metadata(row.endpoint)
+
+
+@router.post("/{mcp_id}/oauth/start")
+async def mcp_oauth_start(
+    mcp_id: str,
+    request: Request,
+    body: OAuthStartIn | None = None,
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Start OAuth 2.1 + PKCE authorization flow for a remote MCP server."""
+    row = await db.get(McpServerRow, mcp_id)
+    if not row:
+        raise HTTPException(404, "MCP server not found")
+    redirect_uri = str(request.url_for("mcp_oauth_callback"))
+    try:
+        return await start_mcp_oauth_flow(
+            mcp_id=row.id,
+            endpoint=row.endpoint,
+            redirect_uri=redirect_uri,
+            client_id=body.clientId if body else None,
+            scope=body.scope if body else None,
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.get("/oauth/callback", name="mcp_oauth_callback")
+async def mcp_oauth_callback(
+    state: str,
+    code: str,
+    db: AsyncSession = Depends(get_db),
+) -> HTMLResponse:
+    """Receive OAuth 2.1 callback, encrypt tokens in DB, and re-inspect MCP tools."""
+    try:
+        mcp_id, tokens = await exchange_oauth_code(state, code)
+    except ValueError as exc:
+        return HTMLResponse(
+            f"<html><body style='font-family:sans-serif;padding:24px'><h3>OAuth error</h3><p>{exc}</p></body></html>",
+            status_code=400,
+        )
+
+    row = await db.get(McpServerRow, mcp_id)
+    if not row:
+        return HTMLResponse("<html><body>MCP server not found.</body></html>", status_code=404)
+
+    row.oauth_tokens_enc = vault_crypto.encrypt_dict(tokens)
+    row.auth_type = "oauth"
+    await db.commit()
+
+    info = await inspect_mcp_server(row)
+    row.status = info["status"]
+    row.tools_count = info["toolsCount"]
+    await db.commit()
+
+    return HTMLResponse(
+        """
+        <html><body style="font-family:sans-serif;padding:32px;text-align:center">
+          <h3>MCP authorized!</h3>
+          <p>You can close this tab and return to vpbot.</p>
+          <script>
+            if (window.opener) { window.opener.postMessage({ type: 'vpbot-mcp-oauth-done' }, '*'); }
+            setTimeout(() => window.close(), 1000);
+          </script>
+        </body></html>
+        """
+    )
 
 
 @router.patch("/{mcp_id}/toggle")
