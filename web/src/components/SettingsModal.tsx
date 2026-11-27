@@ -26,6 +26,11 @@ interface SettingsModalProps {
   summarizerModel: string;
   contextWindowTokens: number;
   compactThresholdTokens: number;
+  searchProvider: 'duckduckgo' | 'tavily' | 'brave' | 'serper' | 'searxng';
+  searchApiKeyMasked: string;
+  searchBaseUrl: string;
+  onChangeSearchProvider: (p: 'duckduckgo' | 'tavily' | 'brave' | 'serper' | 'searxng') => void;
+  onSaveSearchConfig: (apiKey: string | undefined, baseUrl: string) => void;
   onChangeUserProfile: (profile: UserProfile) => void;
   onChangeFormulaCopyMode: (mode: FormulaCopyMode) => void;
   onChangeGuardModel: (m: string) => void;
@@ -59,6 +64,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   summarizerModel,
   contextWindowTokens,
   compactThresholdTokens,
+  searchProvider,
+  searchApiKeyMasked,
+  searchBaseUrl,
+  onChangeSearchProvider,
+  onSaveSearchConfig,
   onChangeUserProfile,
   onChangeFormulaCopyMode,
   onChangeGuardModel,
@@ -90,6 +100,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   // Add OpenAI-compatible provider state
   const [showAddProv, setShowAddProv] = useState(false);
+  const [searchKeyDraft, setSearchKeyDraft] = useState('');
+  const [searchUrlDraft, setSearchUrlDraft] = useState(searchBaseUrl);
+  const [searchSavedToast, setSearchSavedToast] = useState(false);
   const [provName, setProvName] = useState('');
   const [provUrl, setProvUrl] = useState('');
   const [provKey, setProvKey] = useState('');
@@ -402,6 +415,95 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       />
                     </div>
                   </div>
+                </div>
+
+                {/* Web Search Provider & Optional API Key */}
+                <div className="pt-4 border-t border-zinc-200/70 space-y-3">
+                  <div>
+                    <label className="font-medium text-zinc-900 block">
+                      Веб-поиск агентов (<span className="font-mono">web_search</span>)
+                    </label>
+                    <p className="text-[11px] text-zinc-500">
+                      Выберите провайдера поиска. DuckDuckGo работает сразу без ключа; для Tavily, Brave и Serper укажите API-ключ.
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <label className="text-zinc-500 block">Провайдер поиска</label>
+                      <Select
+                        value={searchProvider}
+                        options={[
+                          { value: 'duckduckgo', label: 'DuckDuckGo (бесплатно, без ключа)' },
+                          { value: 'tavily', label: 'Tavily Search API' },
+                          { value: 'brave', label: 'Brave Search API' },
+                          { value: 'serper', label: 'Serper (Google Search API)' },
+                          { value: 'searxng', label: 'SearXNG (свой инстанс)' },
+                        ]}
+                        onChange={(v) =>
+                          onChangeSearchProvider(
+                            v as 'duckduckgo' | 'tavily' | 'brave' | 'serper' | 'searxng'
+                          )
+                        }
+                        className="w-full"
+                      />
+                    </div>
+                    {searchProvider !== 'duckduckgo' && (
+                      <div className="space-y-1">
+                        <label className="text-zinc-500 flex items-center justify-between">
+                          <span>API Key</span>
+                          {searchApiKeyMasked && (
+                            <span className="font-mono text-[10px] text-emerald-700">
+                              сохранён: {searchApiKeyMasked}
+                            </span>
+                          )}
+                        </label>
+                        <input
+                          type="password"
+                          value={searchKeyDraft}
+                          onChange={(e) => setSearchKeyDraft(e.target.value)}
+                          placeholder={
+                            searchApiKeyMasked
+                              ? 'Оставь пустым или введи новый ключ'
+                              : 'Вставьте API-ключ…'
+                          }
+                          className="w-full px-3 py-2 rounded-lg border border-zinc-200 font-mono focus:outline-none focus:border-zinc-400"
+                        />
+                      </div>
+                    )}
+                  </div>
+                  {searchProvider === 'searxng' && (
+                    <div className="space-y-1">
+                      <label className="text-zinc-500 block">SearXNG Base URL</label>
+                      <input
+                        value={searchUrlDraft}
+                        onChange={(e) => setSearchUrlDraft(e.target.value)}
+                        placeholder="https://searx.example.com"
+                        className="w-full px-3 py-2 rounded-lg border border-zinc-200 font-mono focus:outline-none focus:border-zinc-400"
+                      />
+                    </div>
+                  )}
+                  {searchProvider !== 'duckduckgo' && (
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSaveSearchConfig(
+                            searchKeyDraft.trim() ? searchKeyDraft.trim() : undefined,
+                            searchUrlDraft.trim()
+                          );
+                          setSearchKeyDraft('');
+                          setSearchSavedToast(true);
+                          setTimeout(() => setSearchSavedToast(false), 1800);
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-medium cursor-pointer"
+                      >
+                        Сохранить ключ поиска
+                      </button>
+                      {searchSavedToast && (
+                        <span className="text-[11px] text-emerald-700">Сохранено ✓</span>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
             )}

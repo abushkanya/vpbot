@@ -1031,6 +1031,70 @@ async def _build_tools(
         _log("browser.close", "browser", "", "Browser closed", int((time.perf_counter() - t0) * 1000))
         return "Browser closed."
 
+    @tool
+    async def browser_screenshot(full_page: bool = False) -> str:
+        """Capture a screenshot of the active browser tab and save it into this bot's uploads so it can be embedded in chat as ![screenshot](url) or inspected."""
+        t0 = time.perf_counter()
+        res = await browser_manager.take_screenshot(bot.id, full_page=full_page)
+        dur = int((time.perf_counter() - t0) * 1000)
+        if not res.get("ok"):
+            err = f"Screenshot failed: {res.get('error', 'unknown')}"
+            _log("browser.screenshot", "browser", str(full_page), err, dur, "error")
+            return err
+        out = (
+            f"Screenshot saved! Embed in your reply with: ![screenshot]({res['url']})\n"
+            f"Page: {res['title']} ({res['pageUrl']})\n"
+            f"Local path: {res['path']}"
+        )
+        _log("browser.screenshot", "browser", res["pageUrl"][:120], res["url"], dur)
+        return out
+
+    @tool
+    async def web_search(query: str, max_results: int = 6) -> str:
+        """Search the web using the configured search provider (DuckDuckGo / Tavily / Brave / Serper / SearXNG) and return top titles, URLs, and snippets."""
+        from app.services.web_search import run_web_search
+
+        t0 = time.perf_counter()
+        async with async_session_factory() as tool_db:
+            prof = await tool_db.get(UserProfileRow, 1)
+            provider = (prof.search_provider or "duckduckgo") if prof else "duckduckgo"
+            base_url = (prof.search_base_url or "") if prof else ""
+            api_key = ""
+            if prof and prof.search_api_key_enc:
+                try:
+                    api_key = vault_crypto.decrypt_text(prof.search_api_key_enc)
+                except Exception:
+                    api_key = ""
+        out = await run_web_search(
+            provider=provider,
+            query=query,
+            api_key=api_key,
+            base_url=base_url,
+            max_results=max_results,
+        )
+        dur = int((time.perf_counter() - t0) * 1000)
+        status = "error" if out.startswith("Web search") and "failed:" in out else "done"
+        _log("web.search", "browser", f"[{provider}] {query}", out[:500], dur, status)
+        return out
+
+    @tool
+    async def update_user_about(about_text: str) -> str:
+        """Update the user's global 'About me' profile bio (only works if the user enabled 'Allow agents to edit About me' in Settings)."""
+        t0 = time.perf_counter()
+        async with async_session_factory() as tool_db:
+            prof = await tool_db.get(UserProfileRow, 1)
+            if not prof:
+                return "User profile not found."
+            if not prof.allow_agents_to_edit_about:
+                out = "Permission denied: user disabled 'allowAgentsToEditAbout' in Settings."
+                _log("profile.update_about", "system", "", out, 0, "error")
+                return out
+            prof.about = about_text.strip()
+            await tool_db.commit()
+        out = f"Updated user 'About me' profile ({len(about_text.strip())} chars)."
+        _log("profile.update_about", "system", about_text[:120], out, int((time.perf_counter() - t0) * 1000))
+        return out
+
     tools_list: list[Any] = [
         list_my_files,
         read_my_file,
@@ -1071,7 +1135,10 @@ async def _build_tools(
         browser_scroll,
         browser_wait,
         browser_eval,
+        browser_screenshot,
         browser_close,
+        web_search,
+        update_user_about,
     ]
 
     # --- Group rooms can also delegate to specialist bots ---
@@ -1343,7 +1410,21 @@ async def _build_tools(
             _log("orchestrator.create_group", "system", name, out, int((time.perf_counter() - t0) * 1000))
             return out
 
-        tools_list.extend([list_bots, create_bot, update_bot, delete_bot, create_group_room])
+        @tool
+        async def update_global_rules(rules_text: str) -> str:
+            """Update the global RULES.md shared by all bots in vpbot (orchestrator only)."""
+            t0 = time.perf_counter()
+            async with async_session_factory() as tool_db:
+                prof = await tool_db.get(UserProfileRow, 1)
+                if not prof:
+                    return "User profile not found."
+                prof.global_rules = rules_text.strip()
+                await tool_db.commit()
+            out = f"Updated global RULES.md ({len(rules_text.strip())} chars)."
+            _log("orchestrator.update_global_rules", "system", rules_text[:120], out, int((time.perf_counter() - t0) * 1000))
+            return out
+
+        tools_list.extend([list_bots, create_bot, update_bot, delete_bot, create_group_room, update_global_rules])
 
     mcp_tools = await build_langchain_tools_for_mcps(attached_mcps, tool_log)
     return tools_list + mcp_tools

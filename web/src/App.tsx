@@ -119,6 +119,11 @@ export function App() {
   const [summarizerModel, setSummarizerModel] = useState('deepseek-chat');
   const [contextWindowTokens, setContextWindowTokens] = useState(500000);
   const [compactThresholdTokens, setCompactThresholdTokens] = useState(400000);
+  const [searchProvider, setSearchProvider] = useState<
+    'duckduckgo' | 'tavily' | 'brave' | 'serper' | 'searxng'
+  >('duckduckgo');
+  const [searchApiKeyMasked, setSearchApiKeyMasked] = useState('');
+  const [searchBaseUrl, setSearchBaseUrl] = useState('');
   const [logoutToast, setLogoutToast] = useState(false);
   const [backendOnline, setBackendOnline] = useState(false);
   const streamControllersRef = useRef<Record<string, AbortController>>({});
@@ -175,6 +180,15 @@ export function App() {
         }
         if (data.systemSettings.compactThresholdTokens) {
           setCompactThresholdTokens(data.systemSettings.compactThresholdTokens);
+        }
+        if (data.systemSettings.searchProvider) {
+          setSearchProvider(data.systemSettings.searchProvider);
+        }
+        if (data.systemSettings.searchApiKeyMasked !== undefined) {
+          setSearchApiKeyMasked(data.systemSettings.searchApiKeyMasked);
+        }
+        if (data.systemSettings.searchBaseUrl !== undefined) {
+          setSearchBaseUrl(data.systemSettings.searchBaseUrl);
         }
         if (data.providers.length > 0) setProviders(data.providers);
         if (data.bots.length > 0) {
@@ -1707,6 +1721,28 @@ export function App() {
           summarizerModel={summarizerModel}
           contextWindowTokens={contextWindowTokens}
           compactThresholdTokens={compactThresholdTokens}
+          searchProvider={searchProvider}
+          searchApiKeyMasked={searchApiKeyMasked}
+          searchBaseUrl={searchBaseUrl}
+          onChangeSearchProvider={(p) => {
+            setSearchProvider(p);
+            if (backendOnline) api.patchSystemSettings({ searchProvider: p }).catch(() => {});
+          }}
+          onSaveSearchConfig={(apiKey, baseUrl) => {
+            setSearchBaseUrl(baseUrl);
+            if (backendOnline) {
+              const patch: Record<string, string> = { searchBaseUrl: baseUrl };
+              if (apiKey !== undefined) patch.searchApiKey = apiKey;
+              api
+                .patchSystemSettings(patch)
+                .then((res) => {
+                  if (res.searchApiKeyMasked !== undefined) {
+                    setSearchApiKeyMasked(res.searchApiKeyMasked);
+                  }
+                })
+                .catch(() => {});
+            }
+          }}
           onChangeUserProfile={(nextProfile) => {
             setUserProfile(nextProfile);
             if (backendOnline) {

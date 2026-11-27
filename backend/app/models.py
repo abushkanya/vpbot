@@ -27,6 +27,10 @@ class UserProfileRow(Base):
     formula_copy_mode: Mapped[str] = mapped_column(String(32), default="dual")
     context_window_tokens: Mapped[int] = mapped_column(Integer, default=500000)
     compact_threshold_tokens: Mapped[int] = mapped_column(Integer, default=400000)
+    search_provider: Mapped[str] = mapped_column(String(32), default="duckduckgo")
+    search_api_key_enc: Mapped[str] = mapped_column(Text, default="")
+    search_api_key_masked: Mapped[str] = mapped_column(String(64), default="")
+    search_base_url: Mapped[str] = mapped_column(String(512), default="")
 
 
 class ProviderRow(Base):

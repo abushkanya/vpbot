@@ -20,6 +20,9 @@ class SystemSettingsPatch(BaseModel):
     formulaCopyMode: str | None = None
     contextWindowTokens: int | None = None
     compactThresholdTokens: int | None = None
+    searchProvider: Literal["duckduckgo", "tavily", "brave", "serper", "searxng"] | None = None
+    searchApiKey: str | None = None
+    searchBaseUrl: str | None = None
 
 
 class ProviderCreateIn(BaseModel):

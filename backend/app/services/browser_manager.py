@@ -1084,5 +1084,37 @@ class BrowserManager:
             "activeTabId": inst.active_tab_id,
         }
 
+    async def take_screenshot(self, bot_id: str, full_page: bool = False) -> dict[str, Any]:
+        """Capture a screenshot of the active browser tab and save it into the bot's uploads folder."""
+        import time as _time
+        from app.services.workspace import bot_workspace_dir
+
+        inst = self._instances.get(bot_id)
+        if not inst or not inst.active_page():
+            return {"ok": False, "error": "Browser is not open. Call browser_open first."}
+        page = inst.active_page()
+        assert page is not None
+        try:
+            raw = await page.screenshot(type="jpeg", quality=82, full_page=bool(full_page))
+            fname = f"{int(_time.time() * 1000)}_screenshot.jpg"
+            up_dir = bot_workspace_dir(bot_id) / "uploads"
+            up_dir.mkdir(parents=True, exist_ok=True)
+            dest = up_dir / fname
+            dest.write_bytes(raw)
+            title = ""
+            try:
+                title = (await page.title()) or page.url
+            except Exception:
+                title = page.url
+            return {
+                "ok": True,
+                "url": f"/api/bots/{bot_id}/uploads/{fname}",
+                "path": str(dest),
+                "pageUrl": page.url,
+                "title": title,
+            }
+        except Exception as exc:
+            return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+
 
 browser_manager = BrowserManager()

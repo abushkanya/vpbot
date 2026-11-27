@@ -160,6 +160,9 @@ async def bootstrap(db: AsyncSession = Depends(get_db)) -> dict:
             "formulaCopyMode": profile.formula_copy_mode if profile else "dual",
             "contextWindowTokens": profile.context_window_tokens if profile else 500000,
             "compactThresholdTokens": profile.compact_threshold_tokens if profile else 400000,
+            "searchProvider": (profile.search_provider or "duckduckgo") if profile else "duckduckgo",
+            "searchApiKeyMasked": (profile.search_api_key_masked or "") if profile else "",
+            "searchBaseUrl": (profile.search_base_url or "") if profile else "",
         },
         "providers": [
             {
@@ -290,8 +293,23 @@ async def patch_system_settings(
         profile.context_window_tokens = max(16000, body.contextWindowTokens)
     if body.compactThresholdTokens is not None:
         profile.compact_threshold_tokens = max(8000, body.compactThresholdTokens)
+    if body.searchProvider is not None:
+        profile.search_provider = body.searchProvider
+    if body.searchApiKey is not None:
+        key_val = body.searchApiKey.strip()
+        if key_val:
+            profile.search_api_key_enc = vault_crypto.encrypt_text(key_val)
+            profile.search_api_key_masked = mask_key(key_val)
+        else:
+            profile.search_api_key_enc = ""
+            profile.search_api_key_masked = ""
+    if body.searchBaseUrl is not None:
+        profile.search_base_url = body.searchBaseUrl.strip()
     await db.commit()
-    return {"ok": True}
+    return {
+        "ok": True,
+        "searchApiKeyMasked": profile.search_api_key_masked or "",
+    }
 
 
 @router.post("/providers")

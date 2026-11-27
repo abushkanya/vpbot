@@ -23,6 +23,9 @@ export interface BootstrapPayload {
     formulaCopyMode: 'dual' | 'latex-delimited' | 'latex-raw' | 'mathml';
     contextWindowTokens?: number;
     compactThresholdTokens?: number;
+    searchProvider?: 'duckduckgo' | 'tavily' | 'brave' | 'serper' | 'searxng';
+    searchApiKeyMasked?: string;
+    searchBaseUrl?: string;
   };
   providers: ProviderConfig[];
   bots: BotEntity[];
@@ -52,7 +55,10 @@ export const api = {
     req('/api/profile', { method: 'PUT', body: JSON.stringify(profile) }),
 
   patchSystemSettings: (patch: Record<string, string | number>) =>
-    req('/api/settings/system', { method: 'PATCH', body: JSON.stringify(patch) }),
+    req<{ ok: boolean; searchApiKeyMasked?: string }>('/api/settings/system', {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
 
   addProvider: (name: string, baseUrl: string, apiKey: string) =>
     req<ProviderConfig>('/api/providers', {
