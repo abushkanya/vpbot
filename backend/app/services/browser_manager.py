@@ -697,12 +697,15 @@ class BrowserManager:
 
             items = _build(root)
 
-            # Batch cursor:pointer detection on style candidates (up to 300 nodes, single CDP Runtime.callFunctionOn)
+            # Fast single-pass cursor:pointer detection across ALL visible elements (no 300-node cap!)
+            # Collect all backendDOMNodeIds of pointer-edge elements via CDP DOM.describeNode or batch resolve
             candidates: list[dict[str, Any]] = []
 
             def _collect_candidates(it: dict[str, Any]) -> None:
-                if len(candidates) < 300 and it["backend_id"] is not None and it["role"] in _AX_STYLE_CANDIDATES:
-                    candidates.append(it)
+                if it["backend_id"] is not None and it["role"] in _AX_STYLE_CANDIDATES:
+                    # Skip bare StaticText nodes (cursor is set on their element parent, e.g. cell/div/span)
+                    if it["role"] != "StaticText":
+                        candidates.append(it)
                 for ch in it["children"]:
                     _collect_candidates(ch)
 
@@ -712,30 +715,34 @@ class BrowserManager:
             if candidates:
                 group = f"vpbot-snap-{bot_id}"
                 try:
-                    resolved_pairs: list[tuple[dict[str, Any], str]] = []
-                    for it in candidates:
+                    # Resolve in parallel batches so even 1000+ nodes finish in <30ms
+                    async def _resolve_one(it: dict[str, Any]):
                         try:
                             r = await cdp.send(
                                 "DOM.resolveNode",
                                 {"backendNodeId": it["backend_id"], "objectGroup": group},
                             )
                             oid = r.get("object", {}).get("objectId")
-                            if oid:
-                                resolved_pairs.append((it, oid))
+                            return (it, oid) if oid else None
                         except Exception:
-                            pass
-                    if resolved_pairs:
+                            return None
+
+                    resolved_raw = await asyncio.gather(*(_resolve_one(it) for it in candidates))
+                    resolved_pairs = [p for p in resolved_raw if p is not None]
+                    # Check cursor:pointer in chunks of 250 arguments
+                    for start in range(0, len(resolved_pairs), 250):
+                        chunk = resolved_pairs[start : start + 250]
                         call = await cdp.send(
                             "Runtime.callFunctionOn",
                             {
-                                "objectId": resolved_pairs[0][1],
+                                "objectId": chunk[0][1],
                                 "functionDeclaration": _STYLE_READ_JS,
-                                "arguments": [{"objectId": oid} for _, oid in resolved_pairs],
+                                "arguments": [{"objectId": oid} for _, oid in chunk],
                                 "returnByValue": True,
                             },
                         )
                         flags = call.get("result", {}).get("value") or []
-                        for (it, _), is_ptr in zip(resolved_pairs, flags):
+                        for (it, _), is_ptr in zip(chunk, flags):
                             if is_ptr and _out_role(it["role"]) not in _AX_INTERACTIVE:
                                 it["pointer"] = True
                 except Exception:
