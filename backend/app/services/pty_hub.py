@@ -14,9 +14,11 @@ import struct
 import termios
 from typing import Any
 
+import asyncssh
 from fastapi import WebSocket
 
 from app.models import ServerHostRow
+from app.services.vault import vault_crypto
 
 _ANSI_RE = re.compile(r"\x1b(?:\[[0-9;?]*[a-zA-Z]|\][^\x07\x1b]*(?:\x07|\x1b\\))")
 
@@ -33,8 +35,9 @@ class PtySession:
     server_name: str
     host: str
     user: str
-    master_fd: int
-    proc: asyncio.subprocess.Process
+    master_fd: int | None
+    proc: Any
+    ssh_conn: Any = None
     started_at: str = field(default_factory=lambda: datetime.now().strftime("%H:%M"))
     status: str = "live"  # live | exited
     control: str = "agent"  # agent | user
@@ -43,6 +46,7 @@ class PtySession:
     subscribers: set[WebSocket] = field(default_factory=set)
     total_chars: int = 0
     _loop: asyncio.AbstractEventLoop | None = None
+    _read_task: asyncio.Task | None = None
 
     def to_ui_dict(self) -> dict[str, Any]:
         return {
@@ -81,40 +85,56 @@ class PtySession:
         if from_user:
             self.control = "user"
         try:
-            os.write(self.master_fd, text.encode("utf-8"))
-        except OSError:
+            if self.master_fd is not None:
+                os.write(self.master_fd, text.encode("utf-8"))
+            elif self.proc is not None and getattr(self.proc, "stdin", None) is not None:
+                self.proc.stdin.write(text.encode("utf-8"))
+        except Exception:
             self.status = "exited"
 
     def resize(self, cols: int, rows: int) -> None:
         if self.status != "live":
             return
         try:
-            fcntl.ioctl(
-                self.master_fd,
-                termios.TIOCSWINSZ,
-                struct.pack("HHHH", max(5, rows), max(20, cols), 0, 0),
-            )
-        except OSError:
+            if self.master_fd is not None:
+                fcntl.ioctl(
+                    self.master_fd,
+                    termios.TIOCSWINSZ,
+                    struct.pack("HHHH", max(5, rows), max(20, cols), 0, 0),
+                )
+            elif self.proc is not None and hasattr(self.proc, "change_terminal_size"):
+                self.proc.change_terminal_size(max(20, cols), max(5, rows))
+        except Exception:
             pass
 
     def close(self) -> None:
         self.status = "exited"
-        if self._loop is not None:
+        if self._read_task is not None:
+            self._read_task.cancel()
+        if self._loop is not None and self.master_fd is not None:
             try:
                 self._loop.remove_reader(self.master_fd)
             except Exception:
                 pass
-        try:
-            os.close(self.master_fd)
-        except OSError:
-            pass
-        try:
-            os.killpg(os.getpgid(self.proc.pid), signal.SIGTERM)
-        except Exception:
+        if self.master_fd is not None:
             try:
-                self.proc.terminate()
+                os.close(self.master_fd)
+            except OSError:
+                pass
+        if self.ssh_conn is not None:
+            try:
+                self.proc.close()
+                self.ssh_conn.close()
             except Exception:
                 pass
+        elif self.proc is not None:
+            try:
+                os.killpg(os.getpgid(self.proc.pid), signal.SIGTERM)
+            except Exception:
+                try:
+                    self.proc.terminate()
+                except Exception:
+                    pass
 
 
 class PtyHub:
@@ -206,6 +226,75 @@ class PtyHub:
         await asyncio.sleep(0.25)
         return sess
 
+    async def open_ssh_pty(
+        self,
+        bot_id: str,
+        server: ServerHostRow,
+        control: str = "agent",
+    ) -> PtySession:
+        existing = self.get(bot_id, server.id)
+        if existing:
+            return existing
+        if not server.private_key_enc:
+            raise RuntimeError(f"No SSH private key stored for host '{server.name}'.")
+
+        pem = vault_crypto.decrypt_text(server.private_key_enc)
+        key = asyncssh.import_private_key(pem)
+        conn = await asyncssh.connect(
+            server.host,
+            port=server.port or 22,
+            username=server.username,
+            client_keys=[key],
+            known_hosts=None,
+            connect_timeout=12,
+        )
+        proc = await conn.create_process(
+            term_type="xterm-256color",
+            term_size=(100, 30),
+            encoding=None,
+        )
+        sess = PtySession(
+            session_id=f"ssh-{bot_id}-{server.id}",
+            bot_id=bot_id,
+            server_id=server.id,
+            server_name=server.name,
+            host=server.host,
+            user=server.username or "root",
+            master_fd=None,
+            proc=proc,
+            ssh_conn=conn,
+            control=control,
+        )
+
+        async def _ssh_reader() -> None:
+            try:
+                while True:
+                    data = await proc.stdout.read(4096)
+                    if not data:
+                        sess.status = "exited"
+                        break
+                    sess._on_data(data)
+            except Exception:
+                sess.status = "exited"
+
+        sess._read_task = asyncio.create_task(_ssh_reader())
+        self._sessions[(bot_id, server.id)] = sess
+        await asyncio.sleep(0.35)
+        return sess
+
+    async def open_session(
+        self,
+        bot_id: str,
+        server: ServerHostRow,
+        cwd: str | None = None,
+        control: str = "agent",
+    ) -> PtySession:
+        if server.is_local:
+            return await self.open_local_bash(bot_id, server, cwd=cwd, control=control)
+        if server.connection_type == "ssh":
+            return await self.open_ssh_pty(bot_id, server, control=control)
+        raise RuntimeError(f"Unsupported host connection type: {server.connection_type}")
+
     async def send_command(
         self,
         bot_id: str,
@@ -214,7 +303,7 @@ class PtyHub:
         cwd: str | None = None,
         wait_seconds: float = 1.0,
     ) -> str:
-        sess = await self.open_local_bash(bot_id, server, cwd=cwd, control="agent")
+        sess = await self.open_session(bot_id, server, cwd=cwd, control="agent")
         before_idx = len(sess.raw_chunks)
         payload = command if command.endswith("\n") else (command + "\n")
         sess.write_raw(payload, from_user=False)

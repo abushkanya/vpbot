@@ -1,10 +1,12 @@
 """Main FastAPI application entry point for vpbot."""
 
+import base64
 from contextlib import asynccontextmanager
 from pathlib import Path
-from fastapi import FastAPI
+import secrets
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from app.config import settings
@@ -44,6 +46,29 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def owner_auth_middleware(request: Request, call_next):
+    """Protect vpbot with HTTP Basic Auth when VPBOT_AUTH_PASSWORD is set (for public VPS)."""
+    pwd = settings.vpbot_auth_password
+    if pwd and not request.url.path.startswith("/hooks/"):
+        auth = request.headers.get("authorization") or ""
+        ok = False
+        if auth.startswith("Basic "):
+            try:
+                decoded = base64.b64decode(auth[6:]).decode("utf-8")
+                u, p = decoded.split(":", 1)
+                ok = secrets.compare_digest(u, settings.vpbot_auth_user) and secrets.compare_digest(p, pwd)
+            except Exception:
+                ok = False
+        if not ok:
+            return Response(
+                content="Authentication required",
+                status_code=401,
+                headers={"WWW-Authenticate": 'Basic realm="vpbot"'},
+            )
+    return await call_next(request)
 
 app.include_router(workspace.router)
 app.include_router(bots.router)

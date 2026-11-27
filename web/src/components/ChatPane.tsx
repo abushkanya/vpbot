@@ -51,7 +51,12 @@ interface ChatPaneProps {
   onStopGeneration: (botId: string) => void;
   onApproveAction: (botId: string, messageId: string, editedCommand?: string) => void;
   onRejectAction: (botId: string, messageId: string) => void;
-  onSubmitSecret: (botId: string, messageId: string, saveToVault: boolean) => void;
+  onSubmitSecret: (
+    botId: string,
+    messageId: string,
+    saveToVault: boolean,
+    values?: Record<string, string>
+  ) => void;
   onCancelSecret: (botId: string, messageId: string) => void;
   onUpdateGoal: (botId: string, goal: BotGoal | undefined) => void;
   onOpenDocument: (doc: OpenedDocument) => void;
@@ -168,18 +173,19 @@ const InlineApproval: React.FC<{
 
 const InlineSecretPrompt: React.FC<{
   req: SecretRequest;
-  onSubmit: (saveToVault: boolean) => void;
+  onSubmit: (saveToVault: boolean, values: Record<string, string>) => void;
   onCancel: () => void;
 }> = ({ req, onSubmit, onCancel }) => {
   const [values, setValues] = useState<Record<string, string>>({});
-  const [saveToVault, setSaveToVault] = useState(false);
+  const [saveToVault, setSaveToVault] = useState(true);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const hasAll = req.fields.every((f) => (values[f.key] ?? '').trim().length > 0);
     if (!hasAll) return;
+    const submitted = { ...values };
     setValues({});
-    onSubmit(saveToVault);
+    onSubmit(saveToVault, submitted);
   };
 
   return (
@@ -239,7 +245,7 @@ const InlineSecretPrompt: React.FC<{
       ) : (
         <div className="text-[11px] text-zinc-500">
           {req.status === 'submitted'
-            ? 'Передано напрямую в браузер (скрыто от модели)'
+            ? 'Передано в защищённый Сейф (скрыто от модели)'
             : 'Отменено'}
         </div>
       )}
@@ -637,7 +643,12 @@ interface MessageRowProps {
   formulaCopyMode: FormulaCopyMode;
   onApproveAction: (botId: string, messageId: string, editedCommand?: string) => void;
   onRejectAction: (botId: string, messageId: string) => void;
-  onSubmitSecret: (botId: string, messageId: string, saveToVault: boolean) => void;
+  onSubmitSecret: (
+    botId: string,
+    messageId: string,
+    saveToVault: boolean,
+    values?: Record<string, string>
+  ) => void;
   onCancelSecret: (botId: string, messageId: string) => void;
   onOpenDocument: (doc: OpenedDocument) => void;
   onOpenBrowserInspector: () => void;
@@ -970,7 +981,7 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
           {msg.secretRequest && (
             <InlineSecretPrompt
               req={msg.secretRequest}
-              onSubmit={(save) => onSubmitSecret(bot.id, msg.id, save)}
+              onSubmit={(save, vals) => onSubmitSecret(bot.id, msg.id, save, vals)}
               onCancel={() => onCancelSecret(bot.id, msg.id)}
             />
           )}

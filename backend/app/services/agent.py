@@ -189,9 +189,12 @@ async def _build_tools(
     attached_mcps: list[McpServerRow],
     tool_log: list[dict[str, Any]],
     blocks_log: list[dict[str, Any]],
+    pending_ui: dict[str, Any] | None = None,
     message_id: str = "",
 ) -> list[Any]:
     guard_mode = profile.guard_mode if profile and profile.guard_mode else "auto"
+    if pending_ui is None:
+        pending_ui = {"approval": None, "secretRequest": None}
 
     # Collect sensitive strings (API key + Vault secret values) to redact before sending tool output to LLM
     _secret_values: list[str] = []
@@ -312,11 +315,20 @@ async def _build_tools(
             _log("guard.block", "ssh", command, err, int((time.perf_counter() - t0) * 1000), "error")
             return err
         if verdict["action"] == "approve":
+            pending_ui["approval"] = {
+                "id": f"apr-{int(time.time() * 1000)}",
+                "title": f"Выполнить команду на {host_name}",
+                "command": command,
+                "host": host_name,
+                "risk": verdict["risk"] if verdict["risk"] in ("medium", "high") else "medium",
+                "reason": verdict["reason"],
+                "status": "pending",
+            }
             msg = (
-                f"APPROVAL REQUIRED by Guard ({verdict['risk']}): {verdict['reason']}. "
-                f"Ask the user to explicitly confirm running: `{command}`"
+                f"APPROVAL CARD SHOWN TO USER (Guard {verdict['risk']}): {verdict['reason']}. "
+                f"Wait for the user to click Approve or Reject on the inline approval card for `{command}`."
             )
-            _log("guard.approve", "ssh", command, msg, int((time.perf_counter() - t0) * 1000), "error")
+            _log("guard.approve", "ssh", command, msg, int((time.perf_counter() - t0) * 1000), "done")
             return msg
 
         target = next(
@@ -715,8 +727,8 @@ async def _build_tools(
         if not target:
             return "No allowed hosts."
         try:
-            sess = await pty_hub.open_local_bash(bot.id, target, cwd=bot.workspace_dir, control="agent")
-            out = f"Opened shared interactive bash PTY session '{sess.session_id}' on {target.name} (cwd={bot.workspace_dir}). The user can watch or take over in the Console tab."
+            sess = await pty_hub.open_session(bot.id, target, cwd=bot.workspace_dir, control="agent")
+            out = f"Opened shared interactive PTY session '{sess.session_id}' on {target.name} (cwd={bot.workspace_dir}). The user can watch or take over in the Console tab."
             _log("console.open", "ssh", target.name, out, int((time.perf_counter() - t0) * 1000))
             return out
         except Exception as exc:
@@ -726,7 +738,7 @@ async def _build_tools(
 
     @tool
     async def console_write(command: str, server_name: str = "local", wait_seconds: float = 1.2) -> str:
-        """Type a command into the persistent shared interactive bash PTY (stateful: cd, export, env vars persist!) and return the new terminal output."""
+        """Type a command into the persistent shared interactive bash/SSH PTY (stateful: cd, export, env vars persist!) and return the new terminal output."""
         t0 = time.perf_counter()
         verdict = await evaluate_command_safety(
             db,
@@ -740,8 +752,17 @@ async def _build_tools(
             _log("guard.block", "ssh", command, err, int((time.perf_counter() - t0) * 1000), "error")
             return err
         if verdict["action"] == "approve":
-            msg = f"APPROVAL REQUIRED by Guard ({verdict['risk']}): {verdict['reason']}. Ask user to confirm `{command}`."
-            _log("guard.approve", "ssh", command, msg, int((time.perf_counter() - t0) * 1000), "error")
+            pending_ui["approval"] = {
+                "id": f"apr-{int(time.time() * 1000)}",
+                "title": f"Выполнить в консоли ({server_name})",
+                "command": command,
+                "host": server_name,
+                "risk": verdict["risk"] if verdict["risk"] in ("medium", "high") else "medium",
+                "reason": verdict["reason"],
+                "status": "pending",
+            }
+            msg = f"APPROVAL CARD SHOWN TO USER (Guard {verdict['risk']}): {verdict['reason']}. Wait for user approval on `{command}`."
+            _log("guard.approve", "ssh", command, msg, int((time.perf_counter() - t0) * 1000), "done")
             return msg
 
         target = next(
@@ -838,6 +859,40 @@ async def _build_tools(
             err = f"Vault fill failed: {type(exc).__name__}: {exc}"
             _log("vault.fill_browser", "browser", f"{secret_ref}.{field_name}", err, int((time.perf_counter() - t0) * 1000), "error")
             return err
+
+    @tool
+    def request_secret(
+        ref: str,
+        title: str,
+        description: str,
+        fields_csv: str = "password",
+        domain: str = "",
+    ) -> str:
+        """Ask the user to securely enter credentials/API keys via an inline Vault form (raw secrets are encrypted directly into Vault and never enter LLM context)."""
+        t0 = time.perf_counter()
+        clean_ref = ref.strip() if ref.strip().startswith("vault.") else f"vault.{ref.strip()}"
+        field_keys = [f.strip() for f in fields_csv.split(",") if f.strip()] or ["password"]
+        fields = [
+            {
+                "key": k,
+                "label": k.replace("_", " ").title(),
+                "isPassword": any(w in k.lower() for w in ("pass", "key", "token", "secret")),
+            }
+            for k in field_keys
+        ]
+        pending_ui["secretRequest"] = {
+            "id": f"sec-{int(time.time() * 1000)}",
+            "ref": clean_ref,
+            "title": title.strip(),
+            "description": description.strip(),
+            "targetDomain": domain.strip() or clean_ref,
+            "domain": domain.strip() or None,
+            "fields": fields,
+            "status": "pending",
+        }
+        out = f"Shown secure Vault input prompt for '{clean_ref}' ({field_keys}). Wait for user submission."
+        _log("vault.request", "system", clean_ref, out, int((time.perf_counter() - t0) * 1000))
+        return out
 
     @tool
     def show_action_card(
@@ -990,6 +1045,7 @@ async def _build_tools(
         console_close,
         list_vault_secrets,
         vault_fill_browser,
+        request_secret,
         show_action_card,
         show_ui_block,
         set_bot_goal,
@@ -1415,14 +1471,17 @@ async def stream_bot_turn(
     reply_id = f"b-{int(time.time() * 1000)}"
     tool_log: list[dict[str, Any]] = []
     blocks_log: list[dict[str, Any]] = []
+    pending_ui: dict[str, Any] = {"approval": None, "secretRequest": None}
     emitted_tools = 0
     emitted_blocks = 0
+    emitted_approval = False
+    emitted_secret = False
 
     profile, allowed_servers, attached_mcps, lc_messages, system_prompt = await _prepare_turn_context(
         db, bot, user_text, model_id
     )
     all_tools = await _build_tools(
-        db, bot, profile, user_text, allowed_servers, attached_mcps, tool_log, blocks_log, message_id=reply_id
+        db, bot, profile, user_text, allowed_servers, attached_mcps, tool_log, blocks_log, pending_ui=pending_ui, message_id=reply_id
     )
 
     # Eagerly insert the assistant MessageRow at turn start so every tool call can be durably persisted immediately
@@ -1463,6 +1522,10 @@ async def stream_bot_turn(
                 row.tool_calls_json = json.dumps(tool_log, ensure_ascii=False) if tool_log else None
                 row.segments_json = json.dumps(cleaned, ensure_ascii=False) if cleaned else None
                 row.blocks_json = json.dumps(blocks_log, ensure_ascii=False) if blocks_log else None
+                if pending_ui.get("approval"):
+                    row.approval_json = json.dumps(pending_ui["approval"], ensure_ascii=False)
+                if pending_ui.get("secretRequest"):
+                    row.secret_request_json = json.dumps(pending_ui["secretRequest"], ensure_ascii=False)
             if mark_idle:
                 b_row = await flush_db.get(BotRow, bot.id)
                 if b_row:
@@ -1502,6 +1565,14 @@ async def stream_bot_turn(
             while emitted_blocks < len(blocks_log):
                 yield {"type": "block", "block": blocks_log[emitted_blocks]}
                 emitted_blocks += 1
+                flushed = True
+            if pending_ui.get("approval") and not emitted_approval:
+                yield {"type": "approval", "approval": pending_ui["approval"]}
+                emitted_approval = True
+                flushed = True
+            if pending_ui.get("secretRequest") and not emitted_secret:
+                yield {"type": "secret_request", "secretRequest": pending_ui["secretRequest"]}
+                emitted_secret = True
                 flushed = True
             if flushed:
                 await _flush_turn_row()
@@ -1589,6 +1660,8 @@ async def stream_bot_turn(
                 "toolCalls": tool_log or None,
                 "segments": cleaned_segments or None,
                 "blocks": blocks_log or None,
+                "approval": pending_ui.get("approval"),
+                "secretRequest": pending_ui.get("secretRequest"),
             },
             "summaryStatus": bot.summary_status,
             "memoryFiles": list_bot_files(bot.id),

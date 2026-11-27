@@ -43,6 +43,7 @@ async def init_db() -> None:
         f"ALTER TABLE messages ADD COLUMN {if_not_exists}reasoning TEXT",
         f"ALTER TABLE messages ADD COLUMN {if_not_exists}tokens_per_sec DOUBLE PRECISION",
         f"ALTER TABLE messages ADD COLUMN {if_not_exists}duration_ms INTEGER",
+        f"ALTER TABLE messages ADD COLUMN {if_not_exists}secret_request_json TEXT",
     ]
     for stmt in stmts:
         try:

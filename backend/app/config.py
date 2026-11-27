@@ -25,6 +25,8 @@ class Settings(BaseSettings):
     data_dir: Path = DEFAULT_DATA_DIR
     database_url: str = ""
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+    vpbot_auth_user: str = "admin"
+    vpbot_auth_password: str = ""
 
     @property
     def resolved_database_url(self) -> str:

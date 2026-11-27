@@ -4,14 +4,18 @@ import json
 import time
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import async_session_factory, get_db
-from app.models import BotRow, MessageRow, ProviderRow
+from app.models import BotRow, MessageRow, ProviderRow, ServerHostRow, VaultSecretRow
 from app.routers.workspace import serialize_bot
 from app.schemas import BotCreateIn, BotPatchIn, ChatSendIn, MemoryFileSaveIn
-from app.services.agent import run_bot_turn, stream_bot_turn
+from app.services.agent import _append_audit_log, _run_local_command, run_bot_turn, stream_bot_turn
 from app.services.compaction import compact_bot_history
+from app.services.ssh_manager import run_ssh_command
+from app.services.vault import vault_crypto
 from app.services.workspace import (
     bot_workspace_dir,
     delete_bot_file,
@@ -294,3 +298,154 @@ async def send_message_stream(
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+class ApprovalDecisionIn(BaseModel):
+    decision: str  # approved | rejected
+    editedCommand: str | None = None
+
+
+class SecretSubmitIn(BaseModel):
+    values: dict[str, str] = {}
+    saveToVault: bool = True
+    cancelled: bool = False
+
+
+@router.post("/{bot_id}/messages/{message_id}/approval")
+async def resolve_approval(
+    bot_id: str,
+    message_id: str,
+    body: ApprovalDecisionIn,
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Execute or reject a Guard HITL approval card directly from the chat UI."""
+    bot = await db.get(BotRow, bot_id)
+    msg = await db.get(MessageRow, message_id)
+    if not bot or not msg or msg.bot_id != bot_id or not msg.approval_json:
+        raise HTTPException(404, "Approval message not found")
+
+    apr = json.loads(msg.approval_json)
+    cmd = (body.editedCommand or apr.get("command") or "").strip()
+    apr["command"] = cmd
+    apr["status"] = "approved" if body.decision == "approved" else "rejected"
+    msg.approval_json = json.dumps(apr, ensure_ascii=False)
+    bot.status = "idle"
+
+    result_msg_dict = None
+    if apr["status"] == "approved" and cmd:
+        host_name = str(apr.get("host") or "local")
+        allowed_ids = set(json.loads(bot.server_ids_json or "[]"))
+        all_servers = (await db.execute(select(ServerHostRow))).scalars().all()
+        target = next(
+            (
+                s for s in all_servers
+                if s.id in allowed_ids and (
+                    (s.is_local and host_name in ("local", "vpbot-host", s.name))
+                    or host_name.lower() in s.name.lower()
+                    or host_name == s.host
+                )
+            ),
+            next((s for s in all_servers if s.id in allowed_ids and s.is_local), None),
+        )
+        t0 = time.perf_counter()
+        if not target or target.is_local:
+            code, output = await _run_local_command(cmd, cwd=bot.workspace_dir)
+        else:
+            code, output = await run_ssh_command(target, cmd)
+        dur = int((time.perf_counter() - t0) * 1000)
+        res_text = f"Одобренная команда выполнена (`exit {code}`):\n```\n$ {cmd}\n{output or '(no output)'}\n```"
+        _append_audit_log(
+            bot,
+            message_id,
+            {
+                "id": f"apr-exec-{int(time.time() * 1000)}",
+                "tool": "hitl.approved_run",
+                "category": "ssh",
+                "input": cmd[:400],
+                "output": (output or "")[:800],
+                "durationMs": dur,
+                "status": "done" if code == 0 else "error",
+            },
+        )
+        out_row = MessageRow(
+            id=f"b-{int(time.time() * 1000)}",
+            bot_id=bot.id,
+            sender_role="bot",
+            sender_name=bot.name,
+            sender_badge=bot.model,
+            content=res_text,
+        )
+        db.add(out_row)
+        await db.commit()
+        result_msg_dict = {
+            "id": out_row.id,
+            "senderRole": "bot",
+            "senderName": out_row.sender_name,
+            "senderBadge": out_row.sender_badge,
+            "timestamp": out_row.created_at.strftime("%H:%M") if out_row.created_at else "",
+            "content": out_row.content,
+        }
+    else:
+        await db.commit()
+
+    return {"approval": apr, "resultMessage": result_msg_dict}
+
+
+@router.post("/{bot_id}/messages/{message_id}/secret")
+async def submit_secret_prompt(
+    bot_id: str,
+    message_id: str,
+    body: SecretSubmitIn,
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Encrypt user-entered credentials from an inline chat prompt straight into Vault (never exposed to LLM)."""
+    bot = await db.get(BotRow, bot_id)
+    msg = await db.get(MessageRow, message_id)
+    if not bot or not msg or msg.bot_id != bot_id or not msg.secret_request_json:
+        raise HTTPException(404, "Secret request message not found")
+
+    sec_req = json.loads(msg.secret_request_json)
+    if body.cancelled:
+        sec_req["status"] = "cancelled"
+        msg.secret_request_json = json.dumps(sec_req, ensure_ascii=False)
+        bot.status = "idle"
+        await db.commit()
+        return {"secretRequest": sec_req, "saved": False}
+
+    ref = str(sec_req.get("ref") or f"vault.secret_{int(time.time())}").strip()
+    domain_val = sec_req.get("targetDomain") or sec_req.get("domain")
+    domains = [domain_val] if domain_val else []
+    fields = list(body.values.keys())
+    vault_row = (
+        await db.execute(select(VaultSecretRow).where(VaultSecretRow.ref == ref))
+    ).scalar_one_or_none()
+
+    if body.saveToVault and body.values:
+        if vault_row:
+            vault_row.payload_enc = vault_crypto.encrypt_dict(body.values)
+            vault_row.fields_json = json.dumps(fields)
+            if domains:
+                vault_row.domains_json = json.dumps(domains)
+        else:
+            vault_row = VaultSecretRow(
+                id=f"sec-{int(time.time() * 1000)}",
+                ref=ref,
+                kind="login" if len(fields) > 1 else "api_key",
+                domains_json=json.dumps(domains),
+                fields_json=json.dumps(fields),
+                payload_enc=vault_crypto.encrypt_dict(body.values),
+            )
+            db.add(vault_row)
+            await db.flush()
+
+        # Automatically grant this bot access to the secret it requested
+        cur_v = json.loads(bot.vault_ids_json or "[]")
+        if vault_row.id not in cur_v:
+            cur_v.append(vault_row.id)
+            bot.vault_ids_json = json.dumps(cur_v)
+
+    sec_req["status"] = "submitted"
+    msg.secret_request_json = json.dumps(sec_req, ensure_ascii=False)
+    bot.status = "idle"
+    await db.commit()
+    return {"secretRequest": sec_req, "saved": True, "ref": ref}

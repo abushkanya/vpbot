@@ -86,6 +86,7 @@ class MessageRow(Base):
     tool_calls_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     segments_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     approval_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    secret_request_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     blocks_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     completed_plan_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_voice: Mapped[bool] = mapped_column(Boolean, default=False)

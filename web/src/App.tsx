@@ -400,6 +400,35 @@ export function App() {
             )
           );
         },
+        onApproval: (approval) => {
+          setBots((prev) =>
+            prev.map((b) =>
+              b.id === botId
+                ? {
+                    ...b,
+                    status: 'waiting_approval',
+                    messages: b.messages.map((m) =>
+                      m.id === streamMsgId ? { ...m, approval } : m
+                    ),
+                  }
+                : b
+            )
+          );
+        },
+        onSecretRequest: (secretRequest) => {
+          setBots((prev) =>
+            prev.map((b) =>
+              b.id === botId
+                ? {
+                    ...b,
+                    messages: b.messages.map((m) =>
+                      m.id === streamMsgId ? { ...m, secretRequest } : m
+                    ),
+                  }
+                : b
+            )
+          );
+        },
         onAbort: () => {
           delete streamControllersRef.current[botId];
         },
@@ -410,7 +439,10 @@ export function App() {
               b.id === botId
                 ? {
                     ...b,
-                    status: 'idle',
+                    status:
+                      res.assistantMessage.approval?.status === 'pending'
+                        ? 'waiting_approval'
+                        : 'idle',
                     summaryStatus: res.summaryStatus,
                     memoryFiles: res.memoryFiles,
                     messages: b.messages.map((m) =>
@@ -515,6 +547,68 @@ export function App() {
     messageId: string,
     editedCommand?: string
   ) => {
+    if (backendOnline) {
+      setBots((prev) =>
+        prev.map((b) =>
+          b.id === botId
+            ? {
+                ...b,
+                status: 'working',
+                messages: b.messages.map((m) =>
+                  m.id === messageId && m.approval
+                    ? {
+                        ...m,
+                        approval: {
+                          ...m.approval,
+                          command: editedCommand ?? m.approval.command,
+                          status: 'approved' as const,
+                        },
+                      }
+                    : m
+                ),
+              }
+            : b
+        )
+      );
+      api
+        .resolveApproval(botId, messageId, 'approved', editedCommand)
+        .then((res) => {
+          setBots((prev) =>
+            prev.map((b) => {
+              if (b.id !== botId) return b;
+              const updatedMsgs = b.messages.map((m) =>
+                m.id === messageId && m.approval
+                  ? {
+                      ...m,
+                      approval: res.approval ?? {
+                        ...m.approval,
+                        command: editedCommand ?? m.approval.command,
+                        status: 'approved' as const,
+                      },
+                    }
+                  : m
+              );
+              const stillPending = updatedMsgs.some(
+                (m) => m.approval && m.approval.status === 'pending'
+              );
+              return {
+                ...b,
+                status: stillPending ? 'waiting_approval' : 'idle',
+                messages: res.resultMessage
+                  ? [...updatedMsgs, res.resultMessage]
+                  : updatedMsgs,
+              };
+            })
+          );
+        })
+        .catch(() => {
+          setBots((prev) =>
+            prev.map((b) => (b.id === botId ? { ...b, status: 'idle' } : b))
+          );
+        });
+      return;
+    }
+
     setBots((prev) =>
       prev.map((b) => {
         if (b.id !== botId) return b;
@@ -587,6 +681,9 @@ export function App() {
         };
       })
     );
+    if (backendOnline) {
+      api.resolveApproval(botId, messageId, 'rejected').catch(() => {});
+    }
   };
 
   const handleChangeBrowserEngine = (
@@ -947,8 +1044,76 @@ export function App() {
   const handleSubmitSecret = (
     botId: string,
     messageId: string,
-    saveToVault: boolean
+    saveToVault: boolean,
+    values?: Record<string, string>
   ) => {
+    if (backendOnline) {
+      setBots((prev) =>
+        prev.map((b) =>
+          b.id === botId
+            ? {
+                ...b,
+                messages: b.messages.map((m) =>
+                  m.id === messageId && m.secretRequest
+                    ? {
+                        ...m,
+                        secretRequest: {
+                          ...m.secretRequest,
+                          status: 'submitted' as const,
+                        },
+                      }
+                    : m
+                ),
+              }
+            : b
+        )
+      );
+      api
+        .submitSecret(botId, messageId, values ?? {}, saveToVault, false)
+        .then((res) => {
+          setBots((prev) =>
+            prev.map((b) => {
+              if (b.id !== botId) return b;
+              const updatedMsgs = b.messages.map((m) =>
+                m.id === messageId && m.secretRequest
+                  ? {
+                      ...m,
+                      secretRequest: res.secretRequest ?? {
+                        ...m.secretRequest,
+                        status: 'submitted' as const,
+                      },
+                    }
+                  : m
+              );
+              const note = res.saved
+                ? `Секрет сохранён в Сейфе (\`${res.ref ?? 'vault'}\`, доступ выдан боту; исходное значение скрыто от модели).`
+                : 'Данные приняты (не сохранялись в Сейф).';
+              return {
+                ...b,
+                messages: [
+                  ...updatedMsgs,
+                  {
+                    id: `sec-done-${Date.now()}`,
+                    senderRole: 'system' as const,
+                    senderName: 'Vault',
+                    timestamp: nowTime(),
+                    content: note,
+                  },
+                ],
+              };
+            })
+          );
+          api
+            .bootstrap()
+            .then((fresh) => {
+              setVault(fresh.vault);
+            })
+            .catch(() => {});
+        })
+        .catch(() => {});
+      return;
+    }
+
     setBots((prev) =>
       prev.map((b) => {
         if (b.id !== botId) return b;
@@ -998,6 +1163,9 @@ export function App() {
           : b
       )
     );
+    if (backendOnline) {
+      api.submitSecret(botId, messageId, {}, false, true).catch(() => {});
+    }
   };
 
   const startDragResize = (side: 'left' | 'doc' | 'right', e: React.MouseEvent) => {

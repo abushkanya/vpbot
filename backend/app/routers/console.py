@@ -55,12 +55,10 @@ async def console_ws(
         await ws.close()
         return
 
-    if server.is_local and not platform.system().lower().startswith("win"):
+    if (server.is_local and not platform.system().lower().startswith("win")) or server.connection_type == "ssh":
         await _attach_shared_pty(ws, server, bot_id=bot_id, cwd=bot.workspace_dir if bot else None)
     elif server.is_local:
         await _bridge_local_shell(ws, server)
-    elif server.connection_type == "ssh":
-        await _bridge_ssh_pty(ws, server)
     else:
         await ws.send_text(
             f"\r\n\x1b[33m[vpbot] Host '{server.name}' uses reverse-connect; waiting for remote agent.\x1b[0m\r\n"
@@ -74,8 +72,13 @@ async def _attach_shared_pty(
     bot_id: str,
     cwd: str | None = None,
 ) -> None:
-    """Attach xterm.js directly to the shared persistent bash PTY in pty_hub."""
-    sess = await pty_hub.open_local_bash(bot_id, server, cwd=cwd, control="user")
+    """Attach xterm.js directly to the shared persistent bash or SSH PTY in pty_hub."""
+    try:
+        sess = await pty_hub.open_session(bot_id, server, cwd=cwd, control="user")
+    except Exception as exc:
+        await ws.send_text(f"\r\n\x1b[31m[pty error] {exc}\x1b[0m\r\n")
+        await ws.close()
+        return
     # Replay recent scrollback so user immediately sees commands already run by the bot
     if sess.raw_chunks:
         await ws.send_text("".join(sess.raw_chunks))

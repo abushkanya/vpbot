@@ -151,6 +151,8 @@ export const api = {
       onReasoning?: (delta: string) => void;
       onToolCall: (tc: NonNullable<BotEntity['messages'][number]['toolCalls']>[number]) => void;
       onBlock?: (block: NonNullable<BotEntity['messages'][number]['blocks']>[number]) => void;
+      onApproval?: (approval: NonNullable<BotEntity['messages'][number]['approval']>) => void;
+      onSecretRequest?: (req: NonNullable<BotEntity['messages'][number]['secretRequest']>) => void;
       onDone: (payload: {
         assistantMessage: BotEntity['messages'][number];
         summaryStatus: string;
@@ -207,6 +209,10 @@ export const api = {
               opts.onToolCall(ev.toolCall);
             } else if (ev.type === 'block' && ev.block) {
               opts.onBlock?.(ev.block);
+            } else if (ev.type === 'approval' && ev.approval) {
+              opts.onApproval?.(ev.approval);
+            } else if (ev.type === 'secret_request' && ev.secretRequest) {
+              opts.onSecretRequest?.(ev.secretRequest);
             } else if (ev.type === 'done') {
               opts.onDone(ev);
             } else if (ev.type === 'error') {
@@ -324,5 +330,35 @@ export const api = {
     req<BotEntity['browser']>(`/api/bots/${botId}/browser/type`, {
       method: 'POST',
       body: JSON.stringify({ text, pressEnter }),
+    }),
+
+  resolveApproval: (
+    botId: string,
+    messageId: string,
+    decision: 'approved' | 'rejected',
+    editedCommand?: string
+  ) =>
+    req<{
+      approval: NonNullable<BotEntity['messages'][number]['approval']>;
+      resultMessage?: BotEntity['messages'][number] | null;
+    }>(`/api/bots/${botId}/messages/${encodeURIComponent(messageId)}/approval`, {
+      method: 'POST',
+      body: JSON.stringify({ decision, editedCommand }),
+    }),
+
+  submitSecret: (
+    botId: string,
+    messageId: string,
+    values: Record<string, string>,
+    saveToVault = true,
+    cancelled = false
+  ) =>
+    req<{
+      secretRequest: NonNullable<BotEntity['messages'][number]['secretRequest']>;
+      saved: boolean;
+      ref?: string;
+    }>(`/api/bots/${botId}/messages/${encodeURIComponent(messageId)}/secret`, {
+      method: 'POST',
+      body: JSON.stringify({ values, saveToVault, cancelled }),
     }),
 };
