@@ -1019,7 +1019,11 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
+  const voiceBaseInputRef = useRef('');
+  const voiceInFlightRef = useRef(false);
+  const voiceStoppingRef = useRef(false);
   const [fullWidth, setFullWidth] = useState(false);
   const [reasoningEffort, setReasoningEffort] = useState<
     'off' | 'low' | 'medium' | 'high' | 'max'
@@ -1233,6 +1237,29 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
     setInput('');
   };
 
+  const transcribeChunks = async (mime: string, isFinal: boolean) => {
+    if (!isFinal && voiceInFlightRef.current) return;
+    if (audioChunksRef.current.length === 0) return;
+    const blob = new Blob(audioChunksRef.current, { type: mime || 'audio/webm' });
+    if (blob.size < 400) return;
+
+    voiceInFlightRef.current = true;
+    if (isFinal) setIsTranscribing(true);
+    try {
+      const ext = blob.type.includes('mp4') ? 'm4a' : blob.type.includes('ogg') ? 'ogg' : 'webm';
+      const res = await api.transcribeAudio(blob, `voice.${ext}`);
+      if (res.text) {
+        const base = voiceBaseInputRef.current.trim();
+        setInput(base ? `${base} ${res.text}` : res.text);
+      }
+    } catch (err) {
+      setVoiceError(err instanceof Error ? err.message : 'Ошибка расшифровки ASR');
+    } finally {
+      voiceInFlightRef.current = false;
+      if (isFinal) setIsTranscribing(false);
+    }
+  };
+
   const handleVoiceToggle = async () => {
     setVoiceError(null);
     if (!isRecording) {
@@ -1242,48 +1269,75 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
       }
       try {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        mediaStreamRef.current = stream;
         const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
           ? 'audio/webm;codecs=opus'
           : MediaRecorder.isTypeSupported('audio/webm')
           ? 'audio/webm'
           : '';
-        const recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+        voiceBaseInputRef.current = input;
+        voiceStoppingRef.current = false;
         audioChunksRef.current = [];
-        recorder.ondataavailable = (ev) => {
-          if (ev.data && ev.data.size > 0) audioChunksRef.current.push(ev.data);
-        };
-        recorder.onstop = async () => {
-          stream.getTracks().forEach((t) => t.stop());
-          const blob = new Blob(audioChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
-          audioChunksRef.current = [];
-          if (blob.size < 100) return;
-          setIsTranscribing(true);
-          try {
-            const ext = blob.type.includes('mp4') ? 'm4a' : blob.type.includes('ogg') ? 'ogg' : 'webm';
-            const res = await api.transcribeAudio(blob, `voice.${ext}`);
-            if (res.text) {
-              setInput((prev) => (prev.trim() ? `${prev.trim()} ${res.text}` : res.text));
+
+        const startSegment = () => {
+          const recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+          const segMime = recorder.mimeType || 'audio/webm';
+          let chunkTicks = 0;
+
+          recorder.ondataavailable = (ev) => {
+            if (ev.data && ev.data.size > 0) {
+              audioChunksRef.current.push(ev.data);
+              chunkTicks += 1;
+              if (!voiceStoppingRef.current) {
+                // Stream partial transcription every ~2.5s while speaking
+                void transcribeChunks(segMime, false);
+                // Roll over every ~25s (10 ticks) so long dictations stay fast & light
+                if (chunkTicks >= 10 && recorder.state === 'recording') {
+                  recorder.stop();
+                }
+              }
             }
-          } catch (err) {
-            setVoiceError(err instanceof Error ? err.message : 'Ошибка расшифровки ASR');
-          } finally {
-            setIsTranscribing(false);
-          }
+          };
+
+          recorder.onstop = async () => {
+            await transcribeChunks(segMime, true);
+            audioChunksRef.current = [];
+            if (!voiceStoppingRef.current && mediaStreamRef.current) {
+              // Commit transcribed segment into base and immediately start next slice
+              setInput((cur) => {
+                voiceBaseInputRef.current = cur;
+                return cur;
+              });
+              startSegment();
+            } else {
+              mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
+              mediaStreamRef.current = null;
+              mediaRecorderRef.current = null;
+            }
+          };
+
+          mediaRecorderRef.current = recorder;
+          recorder.start(2500);
         };
-        mediaRecorderRef.current = recorder;
-        recorder.start();
+
+        startSegment();
         setIsRecording(true);
       } catch {
         setVoiceError('Нет доступа к микрофону.');
       }
     } else {
+      voiceStoppingRef.current = true;
       setIsRecording(false);
       try {
-        mediaRecorderRef.current?.stop();
+        if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+          mediaRecorderRef.current.stop();
+        } else {
+          mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
+          mediaStreamRef.current = null;
+        }
       } catch {
         // ignore
       }
-      mediaRecorderRef.current = null;
     }
   };
 
