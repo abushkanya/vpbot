@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useState } from 'react';
 import { Check, Copy, ExternalLink, Plus, RefreshCw, Terminal, X } from 'lucide-react';
 import type {
   BotEntity,
@@ -7,6 +7,7 @@ import type {
   McpServer,
   ServerNode,
 } from '../types';
+import { TerminalView } from './TerminalView';
 
 interface InspectorPaneProps {
   bot: BotEntity;
@@ -20,7 +21,7 @@ interface InspectorPaneProps {
   onOpenConsoleSession: (botId: string, serverId: string) => string | undefined;
   onCloseConsoleSession: (botId: string, sessionId: string) => void;
   onToggleConsoleControl: (botId: string, sessionId: string, control: 'agent' | 'user') => void;
-  onSendConsoleInput: (botId: string, sessionId: string, input: string) => void;
+  onExitConsoleSession: (botId: string, sessionId: string) => void;
   onClose: () => void;
 }
 
@@ -36,7 +37,7 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
   onOpenConsoleSession,
   onCloseConsoleSession,
   onToggleConsoleControl,
-  onSendConsoleInput,
+  onExitConsoleSession,
   onClose,
 }) => {
   const [selectedMemIdx, setSelectedMemIdx] = useState(0);
@@ -48,10 +49,7 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
   const [connectServerId, setConnectServerId] = useState(allServers[0]?.id ?? 'srv-local');
   const [showNewSessionPicker, setShowNewSessionPicker] = useState(false);
-  const [consoleInput, setConsoleInput] = useState('');
-  const [cmdHistory, setCmdHistory] = useState<string[]>([]);
-  const [historyIdx, setHistoryIdx] = useState(-1);
-  const termScrollRef = useRef<HTMLDivElement>(null);
+  const [sigintSignal, setSigintSignal] = useState(0);
 
   const activeSession =
     bot.consoleSessions.find((s) => s.id === selectedSessionId) ??
@@ -59,12 +57,6 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
     null;
 
   const hasLiveConsole = bot.consoleSessions.some((s) => s.status === 'live');
-
-  useEffect(() => {
-    if (termScrollRef.current) {
-      termScrollRef.current.scrollTop = termScrollRef.current.scrollHeight;
-    }
-  }, [activeSession?.id, activeSession?.lines.length]);
 
   const currentMem = bot.memoryFiles[selectedMemIdx] ?? bot.memoryFiles[0];
   const displayMem = draftContent !== null ? draftContent : currentMem?.content ?? '';
@@ -88,16 +80,6 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
     const newId = onOpenConsoleSession(bot.id, serverId);
     if (newId) setSelectedSessionId(newId);
     setShowNewSessionPicker(false);
-  };
-
-  const handleRunCommand = (e: React.FormEvent) => {
-    e.preventDefault();
-    const cmd = consoleInput.trim();
-    if (!cmd || !activeSession) return;
-    onSendConsoleInput(bot.id, activeSession.id, cmd);
-    setCmdHistory((prev) => [cmd, ...prev]);
-    setHistoryIdx(-1);
-    setConsoleInput('');
   };
 
   return (
@@ -271,9 +253,7 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
                         <>
                           <button
                             type="button"
-                            onClick={() =>
-                              onSendConsoleInput(bot.id, activeSession.id, '^C')
-                            }
+                            onClick={() => setSigintSignal((n) => n + 1)}
                             title="Отправить SIGINT (Ctrl+C)"
                             className="px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-amber-300 font-mono text-[10.5px] transition-colors cursor-pointer"
                           >
@@ -301,34 +281,16 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
                     </div>
                   </div>
 
-                  {/* Output stream */}
-                  <div
-                    ref={termScrollRef}
-                    className="flex-1 overflow-y-auto p-3 font-mono text-[11.5px] leading-relaxed space-y-1 whitespace-pre-wrap break-words"
-                  >
-                    {activeSession.lines.map((line) => (
-                      <div
-                        key={line.id}
-                        className={
-                          line.type === 'cmd'
-                            ? 'text-sky-300 font-medium'
-                            : line.type === 'ok'
-                            ? 'text-emerald-400'
-                            : line.type === 'err'
-                            ? 'text-amber-400'
-                            : line.type === 'sys'
-                            ? 'text-zinc-500'
-                            : 'text-zinc-300'
-                        }
-                      >
-                        {line.text}
-                      </div>
-                    ))}
-                  </div>
+                  {/* Real xterm.js PTY canvas */}
+                  <TerminalView
+                    session={activeSession}
+                    sigintSignal={sigintSignal}
+                    onExitSession={() => onExitConsoleSession(bot.id, activeSession.id)}
+                  />
 
-                  {/* Input / Watch footer */}
+                  {/* Subtle footer only when watching or exited */}
                   {activeSession.status === 'exited' ? (
-                    <div className="px-3 py-2 border-t border-zinc-800 flex items-center justify-between text-[11px] text-zinc-500 shrink-0">
+                    <div className="px-3 py-1.5 border-t border-zinc-800 flex items-center justify-between text-[11px] text-zinc-500 shrink-0">
                       <span>Сессия завершена</span>
                       <button
                         type="button"
@@ -344,48 +306,11 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
                       onClick={() =>
                         onToggleConsoleControl(bot.id, activeSession.id, 'user')
                       }
-                      className="px-3 py-2 border-t border-zinc-800 text-left text-[11px] text-zinc-500 hover:text-zinc-300 hover:bg-zinc-900/70 transition-colors cursor-pointer shrink-0"
+                      className="px-3 py-1.5 border-t border-zinc-800 text-left text-[11px] text-zinc-500 hover:text-zinc-300 hover:bg-zinc-900/70 transition-colors cursor-pointer shrink-0"
                     >
                       Режим наблюдения · кликни, чтобы перехватить ввод
                     </button>
-                  ) : (
-                    <form
-                      onSubmit={handleRunCommand}
-                      className="px-3 py-2 border-t border-zinc-800 flex items-center gap-2 font-mono text-xs shrink-0"
-                    >
-                      <span className="text-emerald-400 select-none">$</span>
-                      <input
-                        autoFocus
-                        value={consoleInput}
-                        onChange={(e) => setConsoleInput(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.ctrlKey && e.key.toLowerCase() === 'c') {
-                            e.preventDefault();
-                            onSendConsoleInput(bot.id, activeSession.id, '^C');
-                            return;
-                          }
-                          if (e.key === 'ArrowUp' && cmdHistory.length > 0) {
-                            e.preventDefault();
-                            const next = Math.min(historyIdx + 1, cmdHistory.length - 1);
-                            setHistoryIdx(next);
-                            setConsoleInput(cmdHistory[next]);
-                          } else if (e.key === 'ArrowDown') {
-                            e.preventDefault();
-                            if (historyIdx <= 0) {
-                              setHistoryIdx(-1);
-                              setConsoleInput('');
-                            } else {
-                              const next = historyIdx - 1;
-                              setHistoryIdx(next);
-                              setConsoleInput(cmdHistory[next]);
-                            }
-                          }
-                        }}
-                        placeholder="ввести команду… (exit — закрыть)"
-                        className="flex-1 bg-transparent text-zinc-100 placeholder:text-zinc-600 focus:outline-none"
-                      />
-                    </form>
-                  )}
+                  ) : null}
                 </div>
               </>
             )}

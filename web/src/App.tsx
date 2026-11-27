@@ -542,23 +542,7 @@ export function App() {
           ? {
               ...b,
               consoleSessions: b.consoleSessions.map((s) =>
-                s.id === sessionId
-                  ? {
-                      ...s,
-                      control,
-                      lines: [
-                        ...s.lines,
-                        {
-                          id: `ctl-${Date.now()}`,
-                          text:
-                            control === 'user'
-                              ? '[vpbot] управление перехвачено пользователем (агент на паузе)'
-                              : '[vpbot] управление возвращено агенту',
-                          type: 'sys',
-                        },
-                      ],
-                    }
-                  : s
+                s.id === sessionId ? { ...s, control } : s
               ),
             }
           : b
@@ -566,56 +550,18 @@ export function App() {
     );
   };
 
-  const handleSendConsoleInput = (botId: string, sessionId: string, input: string) => {
+  const handleMarkConsoleExited = (botId: string, sessionId: string) => {
     setBots((prev) =>
-      prev.map((b) => {
-        if (b.id !== botId) return b;
-        return {
-          ...b,
-          consoleSessions: b.consoleSessions.map((s) => {
-            if (s.id !== sessionId) return s;
-            if (input === 'clear') {
-              return { ...s, lines: [] };
+      prev.map((b) =>
+        b.id === botId
+          ? {
+              ...b,
+              consoleSessions: b.consoleSessions.map((s) =>
+                s.id === sessionId ? { ...s, status: 'exited' } : s
+              ),
             }
-            if (input === '^C') {
-              return {
-                ...s,
-                lines: [
-                  ...s.lines,
-                  { id: `sig-${Date.now()}`, text: '^C (SIGINT sent)', type: 'err' },
-                ],
-              };
-            }
-            if (input === 'exit') {
-              return {
-                ...s,
-                status: 'exited',
-                lines: [
-                  ...s.lines,
-                  { id: `c-${Date.now()}`, text: '$ exit', type: 'cmd' },
-                  { id: `e-${Date.now() + 1}`, text: '[disconnect] PTY session closed (exit 0)', type: 'sys' },
-                ],
-              };
-            }
-            const out = input.includes('df')
-              ? 'Filesystem      Size  Used Avail Use% Mounted on\n/dev/vda1       200G   56G  144G  28% /'
-              : input.includes('uptime')
-              ? '01:28:14 up 18 days,  4:12,  1 user,  load average: 0.24, 0.31, 0.28'
-              : input.includes('nginx -t')
-              ? 'nginx: configuration file /etc/nginx/nginx.conf test is successful'
-              : `executed "${input}" on ${s.host} (exit 0)`;
-
-            return {
-              ...s,
-              lines: [
-                ...s.lines,
-                { id: `c-${Date.now()}`, text: `$ ${input}`, type: 'cmd' },
-                { id: `o-${Date.now() + 1}`, text: out, type: 'ok' },
-              ],
-            };
-          }),
-        };
-      })
+          : b
+      )
     );
   };
 
@@ -795,7 +741,7 @@ export function App() {
                     onOpenConsoleSession={handleOpenConsoleSession}
                     onCloseConsoleSession={handleCloseConsoleSession}
                     onToggleConsoleControl={handleToggleConsoleControl}
-                    onSendConsoleInput={handleSendConsoleInput}
+                    onExitConsoleSession={handleMarkConsoleExited}
                     onClose={() => setInspectorOpen(false)}
                   />
                 </div>
