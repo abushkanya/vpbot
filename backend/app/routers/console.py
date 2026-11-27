@@ -37,6 +37,12 @@ def get_console_recent(server_id: str, max_lines: int = 50) -> str:
     return "\n".join(list(buf)[-max_lines:])
 
 
+@router.get("/api/bots/{bot_id}/console/sessions")
+async def list_bot_console_sessions(bot_id: str) -> list[dict]:
+    """Return all live shared PTY sessions currently open for this bot."""
+    return pty_hub.list_for_bot(bot_id)
+
+
 @router.websocket("/ws/console/{server_id}")
 async def console_ws(
     ws: WebSocket,

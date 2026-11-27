@@ -383,6 +383,19 @@ export function App() {
               })
               .catch(() => {});
           }
+          // Live-update Console pane immediately whenever agent opens/writes/closes a shared PTY
+          if (tc.tool.startsWith('console.')) {
+            api
+              .getConsoleSessions(botId)
+              .then((sessions) => {
+                setBots((prev) =>
+                  prev.map((b) =>
+                    b.id === botId ? { ...b, consoleSessions: sessions } : b
+                  )
+                );
+              })
+              .catch(() => {});
+          }
         },
         onBlock: (blk) => {
           setBots((prev) =>

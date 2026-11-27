@@ -274,6 +274,10 @@ export const api = {
 
   deleteApp: (id: string) => req(`/api/apps/${id}`, { method: 'DELETE' }),
 
+  // Live shared PTY Console sessions
+  getConsoleSessions: (botId: string) =>
+    req<BotEntity['consoleSessions']>(`/api/bots/${botId}/console/sessions`),
+
   // Live Playwright Browser endpoints
   getBrowser: (botId: string) => req<BotEntity['browser']>(`/api/bots/${botId}/browser`),
 
