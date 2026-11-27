@@ -26,6 +26,10 @@ export interface BootstrapPayload {
     searchProvider?: 'duckduckgo' | 'tavily' | 'brave' | 'serper' | 'searxng';
     searchApiKeyMasked?: string;
     searchBaseUrl?: string;
+    asrProvider?: 'groq' | 'openai' | 'custom' | 'off';
+    asrModel?: string;
+    asrApiKeyMasked?: string;
+    asrBaseUrl?: string;
   };
   providers: ProviderConfig[];
   bots: BotEntity[];
@@ -55,10 +59,30 @@ export const api = {
     req('/api/profile', { method: 'PUT', body: JSON.stringify(profile) }),
 
   patchSystemSettings: (patch: Record<string, string | number>) =>
-    req<{ ok: boolean; searchApiKeyMasked?: string }>('/api/settings/system', {
-      method: 'PATCH',
-      body: JSON.stringify(patch),
-    }),
+    req<{ ok: boolean; searchApiKeyMasked?: string; asrApiKeyMasked?: string }>(
+      '/api/settings/system',
+      {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+      }
+    ),
+
+  transcribeAudio: async (blob: Blob, filename = 'recording.webm') => {
+    const dataBase64 = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(reader.error || new Error('Failed to read audio'));
+      reader.readAsDataURL(blob);
+    });
+    return req<{ text: string; provider: string; model: string }>('/api/audio/transcribe', {
+      method: 'POST',
+      body: JSON.stringify({
+        dataBase64,
+        mimeType: blob.type || 'audio/webm',
+        filename,
+      }),
+    });
+  },
 
   addProvider: (name: string, baseUrl: string, apiKey: string) =>
     req<ProviderConfig>('/api/providers', {

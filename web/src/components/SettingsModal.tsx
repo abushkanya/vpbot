@@ -31,6 +31,13 @@ interface SettingsModalProps {
   searchBaseUrl: string;
   onChangeSearchProvider: (p: 'duckduckgo' | 'tavily' | 'brave' | 'serper' | 'searxng') => void;
   onSaveSearchConfig: (apiKey: string | undefined, baseUrl: string) => void;
+  asrProvider: 'groq' | 'openai' | 'custom' | 'off';
+  asrModel: string;
+  asrApiKeyMasked: string;
+  asrBaseUrl: string;
+  onChangeAsrProvider: (p: 'groq' | 'openai' | 'custom' | 'off') => void;
+  onChangeAsrModel: (m: string) => void;
+  onSaveAsrConfig: (apiKey: string | undefined, baseUrl: string, model: string) => void;
   onChangeUserProfile: (profile: UserProfile) => void;
   onChangeFormulaCopyMode: (mode: FormulaCopyMode) => void;
   onChangeGuardModel: (m: string) => void;
@@ -69,6 +76,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   searchBaseUrl,
   onChangeSearchProvider,
   onSaveSearchConfig,
+  asrProvider,
+  asrModel,
+  asrApiKeyMasked,
+  asrBaseUrl,
+  onChangeAsrProvider,
+  onChangeAsrModel,
+  onSaveAsrConfig,
   onChangeUserProfile,
   onChangeFormulaCopyMode,
   onChangeGuardModel,
@@ -103,6 +117,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [searchKeyDraft, setSearchKeyDraft] = useState('');
   const [searchUrlDraft, setSearchUrlDraft] = useState(searchBaseUrl);
   const [searchSavedToast, setSearchSavedToast] = useState(false);
+  const [asrKeyDraft, setAsrKeyDraft] = useState('');
+  const [asrUrlDraft, setAsrUrlDraft] = useState(asrBaseUrl);
+  const [asrModelDraft, setAsrModelDraft] = useState(asrModel);
+  const [asrSavedToast, setAsrSavedToast] = useState(false);
   const [provName, setProvName] = useState('');
   const [provUrl, setProvUrl] = useState('');
   const [provKey, setProvKey] = useState('');
@@ -500,6 +518,142 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         Сохранить ключ поиска
                       </button>
                       {searchSavedToast && (
+                        <span className="text-[11px] text-emerald-700">Сохранено ✓</span>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Voice Input (Whisper ASR) */}
+                <div className="pt-4 border-t border-zinc-200/70 space-y-3">
+                  <div>
+                    <label className="font-medium text-zinc-900 block">
+                      Голосовой ввод (Whisper ASR)
+                    </label>
+                    <p className="text-[11px] text-zinc-500">
+                      Расшифровка речи с кнопки микрофона через Groq Whisper, OpenAI Transcribe или свой OpenAI-compatible сервер.
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <label className="text-zinc-500 block">Провайдер ASR</label>
+                      <Select
+                        value={asrProvider}
+                        options={[
+                          { value: 'groq', label: 'Groq (Whisper Large v3 Turbo)' },
+                          { value: 'openai', label: 'OpenAI (GPT-4o / Whisper-1)' },
+                          { value: 'custom', label: 'Свой OpenAI-compatible URL' },
+                          { value: 'off', label: 'Выкл' },
+                        ]}
+                        onChange={(v) => {
+                          const p = v as 'groq' | 'openai' | 'custom' | 'off';
+                          onChangeAsrProvider(p);
+                          if (p === 'groq') setAsrModelDraft('whisper-large-v3-turbo');
+                          else if (p === 'openai') setAsrModelDraft('gpt-4o-mini-transcribe');
+                        }}
+                        className="w-full"
+                      />
+                    </div>
+                    {asrProvider !== 'off' && (
+                      <div className="space-y-1">
+                        <label className="text-zinc-500 block">Модель ASR</label>
+                        {asrProvider === 'groq' ? (
+                          <Select
+                            value={asrModel}
+                            options={[
+                              { value: 'whisper-large-v3-turbo', label: 'whisper-large-v3-turbo' },
+                              { value: 'whisper-large-v3', label: 'whisper-large-v3' },
+                            ]}
+                            onChange={(m) => {
+                              setAsrModelDraft(m);
+                              onChangeAsrModel(m);
+                            }}
+                            mono
+                            className="w-full"
+                          />
+                        ) : asrProvider === 'openai' ? (
+                          <Select
+                            value={asrModel}
+                            options={[
+                              { value: 'gpt-4o-mini-transcribe', label: 'gpt-4o-mini-transcribe' },
+                              { value: 'gpt-4o-transcribe', label: 'gpt-4o-transcribe' },
+                              { value: 'whisper-1', label: 'whisper-1' },
+                            ]}
+                            onChange={(m) => {
+                              setAsrModelDraft(m);
+                              onChangeAsrModel(m);
+                            }}
+                            mono
+                            className="w-full"
+                          />
+                        ) : (
+                          <input
+                            value={asrModelDraft}
+                            onChange={(e) => setAsrModelDraft(e.target.value)}
+                            placeholder="whisper-1"
+                            className="w-full px-3 py-2 rounded-lg border border-zinc-200 font-mono focus:outline-none focus:border-zinc-400"
+                          />
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  {asrProvider !== 'off' && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1">
+                        <label className="text-zinc-500 flex items-center justify-between">
+                          <span>API Key ({asrProvider})</span>
+                          {asrApiKeyMasked && (
+                            <span className="font-mono text-[10px] text-emerald-700">
+                              сохранён: {asrApiKeyMasked}
+                            </span>
+                          )}
+                        </label>
+                        <input
+                          type="password"
+                          value={asrKeyDraft}
+                          onChange={(e) => setAsrKeyDraft(e.target.value)}
+                          placeholder={
+                            asrApiKeyMasked
+                              ? 'Оставь пустым или введи новый ключ'
+                              : asrProvider === 'groq'
+                              ? 'gsk_...'
+                              : 'sk-...'
+                          }
+                          className="w-full px-3 py-2 rounded-lg border border-zinc-200 font-mono focus:outline-none focus:border-zinc-400"
+                        />
+                      </div>
+                      {asrProvider === 'custom' && (
+                        <div className="space-y-1">
+                          <label className="text-zinc-500 block">Base URL</label>
+                          <input
+                            value={asrUrlDraft}
+                            onChange={(e) => setAsrUrlDraft(e.target.value)}
+                            placeholder="http://localhost:8001/v1"
+                            className="w-full px-3 py-2 rounded-lg border border-zinc-200 font-mono focus:outline-none focus:border-zinc-400"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  {asrProvider !== 'off' && (
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSaveAsrConfig(
+                            asrKeyDraft.trim() ? asrKeyDraft.trim() : undefined,
+                            asrUrlDraft.trim(),
+                            asrModelDraft.trim() || asrModel
+                          );
+                          setAsrKeyDraft('');
+                          setAsrSavedToast(true);
+                          setTimeout(() => setAsrSavedToast(false), 1800);
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-medium cursor-pointer"
+                      >
+                        Сохранить настройки ASR
+                      </button>
+                      {asrSavedToast && (
                         <span className="text-[11px] text-emerald-700">Сохранено ✓</span>
                       )}
                     </div>

@@ -31,6 +31,11 @@ class UserProfileRow(Base):
     search_api_key_enc: Mapped[str] = mapped_column(Text, default="")
     search_api_key_masked: Mapped[str] = mapped_column(String(64), default="")
     search_base_url: Mapped[str] = mapped_column(String(512), default="")
+    asr_provider: Mapped[str] = mapped_column(String(32), default="groq")
+    asr_model: Mapped[str] = mapped_column(String(120), default="whisper-large-v3-turbo")
+    asr_api_key_enc: Mapped[str] = mapped_column(Text, default="")
+    asr_api_key_masked: Mapped[str] = mapped_column(String(64), default="")
+    asr_base_url: Mapped[str] = mapped_column(String(512), default="")
 
 
 class ProviderRow(Base):

@@ -124,6 +124,10 @@ export function App() {
   >('duckduckgo');
   const [searchApiKeyMasked, setSearchApiKeyMasked] = useState('');
   const [searchBaseUrl, setSearchBaseUrl] = useState('');
+  const [asrProvider, setAsrProvider] = useState<'groq' | 'openai' | 'custom' | 'off'>('groq');
+  const [asrModel, setAsrModel] = useState('whisper-large-v3-turbo');
+  const [asrApiKeyMasked, setAsrApiKeyMasked] = useState('');
+  const [asrBaseUrl, setAsrBaseUrl] = useState('');
   const [logoutToast, setLogoutToast] = useState(false);
   const [backendOnline, setBackendOnline] = useState(false);
   const streamControllersRef = useRef<Record<string, AbortController>>({});
@@ -189,6 +193,18 @@ export function App() {
         }
         if (data.systemSettings.searchBaseUrl !== undefined) {
           setSearchBaseUrl(data.systemSettings.searchBaseUrl);
+        }
+        if (data.systemSettings.asrProvider) {
+          setAsrProvider(data.systemSettings.asrProvider);
+        }
+        if (data.systemSettings.asrModel) {
+          setAsrModel(data.systemSettings.asrModel);
+        }
+        if (data.systemSettings.asrApiKeyMasked !== undefined) {
+          setAsrApiKeyMasked(data.systemSettings.asrApiKeyMasked);
+        }
+        if (data.systemSettings.asrBaseUrl !== undefined) {
+          setAsrBaseUrl(data.systemSettings.asrBaseUrl);
         }
         if (data.providers.length > 0) setProviders(data.providers);
         if (data.bots.length > 0) {
@@ -1738,6 +1754,46 @@ export function App() {
                 .then((res) => {
                   if (res.searchApiKeyMasked !== undefined) {
                     setSearchApiKeyMasked(res.searchApiKeyMasked);
+                  }
+                })
+                .catch(() => {});
+            }
+          }}
+          asrProvider={asrProvider}
+          asrModel={asrModel}
+          asrApiKeyMasked={asrApiKeyMasked}
+          asrBaseUrl={asrBaseUrl}
+          onChangeAsrProvider={(p) => {
+            setAsrProvider(p);
+            const nextModel =
+              p === 'openai'
+                ? 'gpt-4o-mini-transcribe'
+                : p === 'groq'
+                ? 'whisper-large-v3-turbo'
+                : asrModel;
+            setAsrModel(nextModel);
+            if (backendOnline) {
+              api.patchSystemSettings({ asrProvider: p, asrModel: nextModel }).catch(() => {});
+            }
+          }}
+          onChangeAsrModel={(m) => {
+            setAsrModel(m);
+            if (backendOnline) api.patchSystemSettings({ asrModel: m }).catch(() => {});
+          }}
+          onSaveAsrConfig={(apiKey, baseUrl, model) => {
+            setAsrBaseUrl(baseUrl);
+            setAsrModel(model);
+            if (backendOnline) {
+              const patch: Record<string, string> = {
+                asrBaseUrl: baseUrl,
+                asrModel: model,
+              };
+              if (apiKey !== undefined) patch.asrApiKey = apiKey;
+              api
+                .patchSystemSettings(patch)
+                .then((res) => {
+                  if (res.asrApiKeyMasked !== undefined) {
+                    setAsrApiKeyMasked(res.asrApiKeyMasked);
                   }
                 })
                 .catch(() => {});

@@ -1016,6 +1016,10 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
 }) => {
   const [input, setInput] = useState('');
   const [isRecording, setIsRecording] = useState(false);
+  const [isTranscribing, setIsTranscribing] = useState(false);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
   const [fullWidth, setFullWidth] = useState(false);
   const [reasoningEffort, setReasoningEffort] = useState<
     'off' | 'low' | 'medium' | 'high' | 'max'
@@ -1229,16 +1233,57 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
     setInput('');
   };
 
-  const handleVoiceToggle = () => {
+  const handleVoiceToggle = async () => {
+    setVoiceError(null);
     if (!isRecording) {
-      setIsRecording(true);
+      if (!navigator.mediaDevices?.getUserMedia) {
+        setVoiceError('Микрофон недоступен в этом браузере (нужен localhost или HTTPS).');
+        return;
+      }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+          ? 'audio/webm;codecs=opus'
+          : MediaRecorder.isTypeSupported('audio/webm')
+          ? 'audio/webm'
+          : '';
+        const recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+        audioChunksRef.current = [];
+        recorder.ondataavailable = (ev) => {
+          if (ev.data && ev.data.size > 0) audioChunksRef.current.push(ev.data);
+        };
+        recorder.onstop = async () => {
+          stream.getTracks().forEach((t) => t.stop());
+          const blob = new Blob(audioChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
+          audioChunksRef.current = [];
+          if (blob.size < 100) return;
+          setIsTranscribing(true);
+          try {
+            const ext = blob.type.includes('mp4') ? 'm4a' : blob.type.includes('ogg') ? 'ogg' : 'webm';
+            const res = await api.transcribeAudio(blob, `voice.${ext}`);
+            if (res.text) {
+              setInput((prev) => (prev.trim() ? `${prev.trim()} ${res.text}` : res.text));
+            }
+          } catch (err) {
+            setVoiceError(err instanceof Error ? err.message : 'Ошибка расшифровки ASR');
+          } finally {
+            setIsTranscribing(false);
+          }
+        };
+        mediaRecorderRef.current = recorder;
+        recorder.start();
+        setIsRecording(true);
+      } catch {
+        setVoiceError('Нет доступа к микрофону.');
+      }
     } else {
       setIsRecording(false);
-      onSendMessage(
-        bot.id,
-        'Чел, проверь нагрузку на prod-eu-1 и скинь мне последние 20 строк error.log из nginx.',
-        true
-      );
+      try {
+        mediaRecorderRef.current?.stop();
+      } catch {
+        // ignore
+      }
+      mediaRecorderRef.current = null;
     }
   };
 
@@ -1480,6 +1525,19 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
               : 'border-zinc-200/90 bg-[#FAFAFA] focus-within:bg-white focus-within:border-zinc-300'
           }`}
         >
+          {voiceError && (
+            <div className="px-3.5 pt-2 text-[11px] text-red-600 flex items-center justify-between gap-2">
+              <span className="truncate">{voiceError}</span>
+              <button
+                type="button"
+                onClick={() => setVoiceError(null)}
+                className="text-red-400 hover:text-red-700 cursor-pointer shrink-0"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </div>
+          )}
+
           {pendingFiles.length > 0 && (
             <div className="px-3 pt-2.5 flex flex-wrap gap-2">
               {pendingFiles.map((pf) => (
@@ -1538,7 +1596,9 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
             rows={2}
             placeholder={
               isRecording
-                ? 'Запись голоса… нажми микрофон, чтобы отправить'
+                ? 'Запись голоса… нажми микрофон ещё раз, чтобы расшифровать'
+                : isTranscribing
+                ? 'Расшифровка речи (Whisper ASR)…'
                 : `Сообщение для «${bot.name}»`
             }
             className="w-full bg-transparent text-[13.5px] leading-snug text-zinc-900 placeholder:text-zinc-400 resize-none focus:outline-none px-3.5 pt-2.5 pb-1 max-h-36 block"

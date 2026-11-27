@@ -23,6 +23,17 @@ class SystemSettingsPatch(BaseModel):
     searchProvider: Literal["duckduckgo", "tavily", "brave", "serper", "searxng"] | None = None
     searchApiKey: str | None = None
     searchBaseUrl: str | None = None
+    asrProvider: Literal["groq", "openai", "custom", "off"] | None = None
+    asrModel: str | None = None
+    asrApiKey: str | None = None
+    asrBaseUrl: str | None = None
+
+
+class AudioTranscribeIn(BaseModel):
+    dataBase64: str
+    mimeType: str = "audio/webm"
+    filename: str = "recording.webm"
+    language: str = ""
 
 
 class ProviderCreateIn(BaseModel):

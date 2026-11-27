@@ -21,6 +21,7 @@ from app.models import (
     VaultSecretRow,
 )
 from app.schemas import (
+    AudioTranscribeIn,
     ProviderCreateIn,
     ProviderModelIn,
     SystemSettingsPatch,
@@ -163,6 +164,10 @@ async def bootstrap(db: AsyncSession = Depends(get_db)) -> dict:
             "searchProvider": (profile.search_provider or "duckduckgo") if profile else "duckduckgo",
             "searchApiKeyMasked": (profile.search_api_key_masked or "") if profile else "",
             "searchBaseUrl": (profile.search_base_url or "") if profile else "",
+            "asrProvider": (profile.asr_provider or "groq") if profile else "groq",
+            "asrModel": (profile.asr_model or "whisper-large-v3-turbo") if profile else "whisper-large-v3-turbo",
+            "asrApiKeyMasked": (profile.asr_api_key_masked or "") if profile else "",
+            "asrBaseUrl": (profile.asr_base_url or "") if profile else "",
         },
         "providers": [
             {
@@ -305,10 +310,25 @@ async def patch_system_settings(
             profile.search_api_key_masked = ""
     if body.searchBaseUrl is not None:
         profile.search_base_url = body.searchBaseUrl.strip()
+    if body.asrProvider is not None:
+        profile.asr_provider = body.asrProvider
+    if body.asrModel is not None:
+        profile.asr_model = body.asrModel.strip()
+    if body.asrApiKey is not None:
+        asr_key = body.asrApiKey.strip()
+        if asr_key:
+            profile.asr_api_key_enc = vault_crypto.encrypt_text(asr_key)
+            profile.asr_api_key_masked = mask_key(asr_key)
+        else:
+            profile.asr_api_key_enc = ""
+            profile.asr_api_key_masked = ""
+    if body.asrBaseUrl is not None:
+        profile.asr_base_url = body.asrBaseUrl.strip()
     await db.commit()
     return {
         "ok": True,
         "searchApiKeyMasked": profile.search_api_key_masked or "",
+        "asrApiKeyMasked": profile.asr_api_key_masked or "",
     }
 
 
@@ -590,3 +610,48 @@ async def get_usage_stats(db: AsyncSession = Depends(get_db)) -> dict:
         for m in sorted(model_acc.values(), key=lambda x: x["tokens"], reverse=True)
     ]
     return {"days": list(daily_map.values()), "agents": agents, "models": models}
+
+
+@router.post("/audio/transcribe")
+async def transcribe_voice(body: AudioTranscribeIn, db: AsyncSession = Depends(get_db)) -> dict:
+    """Transcribe recorded voice audio using configured Whisper ASR provider (Groq / OpenAI / Custom)."""
+    import base64
+    from app.services.asr import transcribe_audio
+
+    raw_b64 = body.dataBase64
+    if "," in raw_b64 and raw_b64.startswith("data:"):
+        raw_b64 = raw_b64.split(",", 1)[1]
+    try:
+        audio_bytes = base64.b64decode(raw_b64)
+    except Exception:
+        raise HTTPException(400, "Invalid base64 audio payload")
+    if len(audio_bytes) < 64:
+        raise HTTPException(400, "Audio clip is empty")
+    if len(audio_bytes) > 25 * 1024 * 1024:
+        raise HTTPException(413, "Audio clip exceeds 25MB limit")
+
+    profile = await db.get(UserProfileRow, 1)
+    provider = (profile.asr_provider or "groq") if profile else "groq"
+    model = (profile.asr_model or "whisper-large-v3-turbo") if profile else "whisper-large-v3-turbo"
+    base_url = (profile.asr_base_url or "") if profile else ""
+    api_key = ""
+    if profile and profile.asr_api_key_enc:
+        try:
+            api_key = vault_crypto.decrypt_text(profile.asr_api_key_enc)
+        except Exception:
+            api_key = ""
+
+    try:
+        text = await transcribe_audio(
+            provider=provider,
+            model=model,
+            api_key=api_key,
+            base_url=base_url,
+            audio_bytes=audio_bytes,
+            filename=body.filename or "recording.webm",
+            mime_type=body.mimeType or "audio/webm",
+            language=body.language or "",
+        )
+        return {"text": text, "provider": provider, "model": model}
+    except Exception as exc:
+        raise HTTPException(400, str(exc))
