@@ -28,6 +28,7 @@ from app.schemas import (
     VaultSecretCreateIn,
 )
 from app.seed import mask_key
+from app.services.browser_manager import browser_manager
 from app.services.vault import vault_crypto
 from app.services.workspace import list_bot_files
 
@@ -38,6 +39,7 @@ def serialize_bot(
     b: BotRow,
     messages: list[MessageRow],
     provider_name: str,
+    browser_state: dict | None = None,
 ) -> dict:
     return {
         "id": b.id,
@@ -81,13 +83,14 @@ def serialize_bot(
         "plan": [],
         "subagents": [],
         "memoryFiles": list_bot_files(b.id),
-        "browser": {
+        "browser": browser_state
+        or {
             "active": False,
             "control": "agent",
             "engine": b.browser_engine,
             "url": "about:blank",
             "title": "Браузер не запущен",
-            "resolution": "1920×1080",
+            "resolution": "1280×800",
             "lastUpdated": "—",
             "mockPageType": "idle",
         },
@@ -122,6 +125,17 @@ async def bootstrap(db: AsyncSession = Depends(get_db)) -> dict:
     apps = (await db.execute(select(PublishedAppRow))).scalars().all()
 
     bot_name_map = {b.id: b.name for b in bots}
+    serialized_bots = []
+    for b in bots:
+        br_state = await browser_manager.get_state(b.id)
+        serialized_bots.append(
+            serialize_bot(
+                b,
+                msgs_by_bot.get(b.id, []),
+                provider_map.get(b.provider_id, "OpenAI-compatible"),
+                browser_state=br_state,
+            )
+        )
 
     return {
         "userProfile": {
@@ -152,10 +166,7 @@ async def bootstrap(db: AsyncSession = Depends(get_db)) -> dict:
             }
             for p in providers
         ],
-        "bots": [
-            serialize_bot(b, msgs_by_bot.get(b.id, []), provider_map.get(b.provider_id, "OpenAI-compatible"))
-            for b in bots
-        ],
+        "bots": serialized_bots,
         "servers": [
             {
                 "id": s.id,
