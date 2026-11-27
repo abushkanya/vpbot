@@ -271,17 +271,18 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
     if (prevControlRef.current === session.control) return;
     prevControlRef.current = session.control;
 
-    const prompt = formatPrompt(session.user, session.host);
     term.options.cursorBlink = session.control === 'user' && session.status === 'live';
     term.options.cursorStyle = session.control === 'user' ? 'block' : 'underline';
 
     if (session.control === 'user' && session.status === 'live') {
       bufferRef.current = '';
-      term.write(`\r\n${ANSI_DIM}[vpbot] управление перехвачено (агент на паузе)${ANSI_RESET}\r\n${prompt}`);
+      term.write(
+        `\r\n${ANSI_DIM}[vpbot] ввод передан вам · процесс продолжает работу (Ctrl+C — прервать)${ANSI_RESET}\r\n`
+      );
       term.focus();
     } else if (session.control === 'agent' && session.status === 'live') {
       bufferRef.current = '';
-      term.write(`\r\n${ANSI_DIM}[vpbot] управление возвращено агенту${ANSI_RESET}\r\n`);
+      term.write(`\r\n${ANSI_DIM}[vpbot] ввод возвращён агенту${ANSI_RESET}\r\n`);
     }
   }, [session.control, session.status, session.user, session.host]);
 
