@@ -1059,6 +1059,54 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   onOpenBrowserInspector,
 }) => {
   const [input, setInput] = useState('');
+  const [slashIdx, setSlashIdx] = useState(0);
+  const [slashDismissed, setSlashDismissed] = useState(false);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  const SLASH_COMMANDS = useMemo(
+    () => [
+      {
+        cmd: '/goal',
+        hint: '/goal <описание цели>',
+        desc: 'Поставить цель боту с критериями и проверкой (Judge)',
+        immediate: false,
+      },
+      {
+        cmd: '/compact',
+        hint: '/compact',
+        desc: 'Сжать историю диалога в компактный чекпоинт',
+        immediate: true,
+      },
+    ],
+    []
+  );
+
+  const slashQuery =
+    !slashDismissed && input.startsWith('/') && !input.includes('\n') && !input.includes(' ')
+      ? input.toLowerCase()
+      : null;
+
+  const matchedSlashCommands = useMemo(() => {
+    if (slashQuery === null) return [];
+    return SLASH_COMMANDS.filter((c) => c.cmd.startsWith(slashQuery));
+  }, [SLASH_COMMANDS, slashQuery]);
+
+  useEffect(() => {
+    setSlashIdx(0);
+    if (!input.startsWith('/')) setSlashDismissed(false);
+  }, [input]);
+
+  const applySlashCommand = (item: (typeof SLASH_COMMANDS)[number]) => {
+    if (item.immediate) {
+      setInput('');
+      setSlashDismissed(false);
+      onSendMessage(bot.id, item.cmd, false, reasoningEffort);
+    } else {
+      setInput(`${item.cmd} `);
+      setSlashDismissed(false);
+      requestAnimationFrame(() => textareaRef.current?.focus());
+    }
+  };
   const [isRecording, setIsRecording] = useState(false);
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
@@ -1627,12 +1675,46 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
               addFiles(e.dataTransfer.files);
             }
           }}
-          className={`${containerClass} rounded-2xl border transition-all ${
+          className={`${containerClass} relative rounded-2xl border transition-all ${
             isDragging
               ? 'border-zinc-900 bg-zinc-50 ring-2 ring-zinc-900/10'
               : 'border-zinc-200/90 bg-[#FAFAFA] focus-within:bg-white focus-within:border-zinc-300'
           }`}
         >
+          {matchedSlashCommands.length > 0 && (
+            <div className="absolute bottom-full left-0 right-0 mb-1.5 rounded-xl bg-white border border-zinc-200 shadow-xl z-30 overflow-hidden py-1">
+              <div className="px-3 py-1 text-[10.5px] font-medium text-zinc-400">
+                Команды
+              </div>
+              {matchedSlashCommands.map((item, i) => {
+                const active = i === slashIdx;
+                return (
+                  <button
+                    key={item.cmd}
+                    type="button"
+                    onMouseEnter={() => setSlashIdx(i)}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      applySlashCommand(item);
+                    }}
+                    className={`w-full px-3 py-2 text-left flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+                      active ? 'bg-zinc-100 text-zinc-900' : 'text-zinc-700 hover:bg-zinc-50'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="font-mono text-xs font-semibold text-zinc-900">
+                        {item.cmd}
+                      </div>
+                      <div className="text-[11px] text-zinc-500 truncate">{item.desc}</div>
+                    </div>
+                    <span className="font-mono text-[10.5px] text-zinc-400 shrink-0">
+                      {item.hint}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
           {voiceError && (
             <div className="px-3.5 pt-2 text-[11px] text-red-600 flex items-center justify-between gap-2">
               <span className="truncate">{voiceError}</span>
@@ -1692,10 +1774,36 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
           />
 
           <textarea
+            ref={textareaRef}
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onPaste={handlePaste}
             onKeyDown={(e) => {
+              if (matchedSlashCommands.length > 0) {
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  setSlashIdx((i) => (i + 1) % matchedSlashCommands.length);
+                  return;
+                }
+                if (e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  setSlashIdx(
+                    (i) => (i - 1 + matchedSlashCommands.length) % matchedSlashCommands.length
+                  );
+                  return;
+                }
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setSlashDismissed(true);
+                  return;
+                }
+                if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') {
+                  e.preventDefault();
+                  const chosen = matchedSlashCommands[slashIdx] ?? matchedSlashCommands[0];
+                  if (chosen) applySlashCommand(chosen);
+                  return;
+                }
+              }
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
                 handleSend();

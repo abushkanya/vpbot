@@ -284,10 +284,20 @@ async def send_message_stream(
                 yield f"data: {json.dumps({'type': 'error', 'message': 'Bot not found'}, ensure_ascii=False)}\n\n"
                 return
             try:
+                effective_text = body.content
+                if effective_text.strip().lower().startswith("/goal"):
+                    goal_desc = effective_text.strip()[5:].strip()
+                    if goal_desc:
+                        effective_text = (
+                            f"[SLASH COMMAND /goal] The user is setting a formal Goal for you: \"{goal_desc}\".\n"
+                            "1. Immediately call `set_bot_goal` with a clear title and concrete comma-separated acceptance criteria.\n"
+                            "2. Begin executing the goal thoroughly until all criteria are genuinely satisfied.\n"
+                            "3. Call `evaluate_goal_with_judge` with your verified evidence before concluding."
+                        )
                 async for payload in stream_bot_turn(
                     stream_db,
                     stream_bot,
-                    user_text=body.content,
+                    user_text=effective_text,
                     model_override=body.model,
                     reasoning_effort=body.reasoningEffort,
                 ):
