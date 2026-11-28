@@ -80,9 +80,36 @@ export function App() {
   const [activeSection, setActiveSection] = useState<NavSection>(initialRoute.section);
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('console');
-  const [sidebarWidth, setSidebarWidth] = useState(235);
-  const [docPaneWidth, setDocPaneWidth] = useState(480);
-  const [inspectorWidth, setInspectorWidth] = useState(380);
+  const [sidebarWidth, setSidebarWidth] = useState(() => {
+    const saved = Number(localStorage.getItem('vpbot_sidebar_w'));
+    return Number.isFinite(saved) && saved >= 185 && saved <= 500 ? saved : 235;
+  });
+  const [docPaneWidth, setDocPaneWidth] = useState(() => {
+    const saved = Number(localStorage.getItem('vpbot_doc_w'));
+    return Number.isFinite(saved) && saved >= 280 ? saved : 480;
+  });
+  const [inspectorWidth, setInspectorWidth] = useState(() => {
+    const savedSide = Number(localStorage.getItem('vpbot_sidebar_w'));
+    const sideW = Number.isFinite(savedSide) && savedSide >= 185 && savedSide <= 500 ? savedSide : 235;
+    const saved = Number(localStorage.getItem('vpbot_inspector_w'));
+    const avail = Math.max(600, window.innerWidth - sideW);
+    if (Number.isFinite(saved) && saved >= 260) {
+      return Math.min(saved, Math.max(360, avail - 300));
+    }
+    return Math.max(360, Math.round(avail / 2));
+  });
+
+  useEffect(() => {
+    localStorage.setItem('vpbot_sidebar_w', String(sidebarWidth));
+  }, [sidebarWidth]);
+
+  useEffect(() => {
+    localStorage.setItem('vpbot_doc_w', String(docPaneWidth));
+  }, [docPaneWidth]);
+
+  useEffect(() => {
+    localStorage.setItem('vpbot_inspector_w', String(inspectorWidth));
+  }, [inspectorWidth]);
   const [openedDoc, setOpenedDoc] = useState<OpenedDocument | null>(null);
   const [annotations, setAnnotations] = useState<DocumentAnnotation[]>([]);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
