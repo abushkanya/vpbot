@@ -66,6 +66,14 @@ const JuicyCrown: React.FC = () => (
   </svg>
 );
 
+const cleanSummary = (s: string) =>
+  s
+    .replace(/!\[[^\]]*\]\([^)]+\)/g, '[фото]')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/[*_`#>~]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
 export const Sidebar: React.FC<SidebarProps> = ({
   bots,
   activeBotId,
@@ -167,7 +175,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <div className="text-[11.5px] text-zinc-500 truncate mt-0.5">
                     {mainBot.status === 'working'
                       ? 'Думает над задачей…'
-                      : mainBot.summaryStatus}
+                      : cleanSummary(mainBot.summaryStatus)}
                   </div>
                 </div>
               </div>
@@ -212,7 +220,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         )}
                       </div>
                       <div className="text-[11px] text-zinc-500 truncate mt-0.5">
-                        {bot.status === 'working' ? 'Выполняет…' : bot.summaryStatus}
+                        {bot.status === 'working' ? 'Выполняет…' : cleanSummary(bot.summaryStatus)}
                       </div>
                     </div>
                   </button>
@@ -253,7 +261,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       />
                     </div>
                     <div className="text-[11px] text-zinc-500 truncate">
-                      {grp.status === 'working' ? 'Обсуждают задачу…' : grp.summaryStatus}
+                      {grp.status === 'working' ? 'Обсуждают задачу…' : cleanSummary(grp.summaryStatus)}
                     </div>
                   </button>
                 );

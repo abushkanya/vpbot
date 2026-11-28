@@ -188,6 +188,7 @@ export const api = {
     opts: {
       isVoice?: boolean;
       model?: string;
+      reasoningEffort?: string;
       signal?: AbortSignal;
       onToken: (delta: string) => void;
       onReasoning?: (delta: string) => void;
@@ -214,6 +215,7 @@ export const api = {
           content,
           isVoice: Boolean(opts.isVoice),
           model: opts.model,
+          reasoningEffort: opts.reasoningEffort,
         }),
       });
     } catch (err) {

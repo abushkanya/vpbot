@@ -48,7 +48,12 @@ interface ChatPaneProps {
   onRemoveAnnotation: (id: string) => void;
   onToggleInspector: () => void;
   onChangeModel: (botId: string, model: string) => void;
-  onSendMessage: (botId: string, text: string, isVoice?: boolean) => void;
+  onSendMessage: (
+    botId: string,
+    text: string,
+    isVoice?: boolean,
+    reasoningEffort?: 'off' | 'low' | 'medium' | 'high' | 'max'
+  ) => void;
   onStopGeneration: (botId: string) => void;
   onApproveAction: (botId: string, messageId: string, editedCommand?: string) => void;
   onRejectAction: (botId: string, messageId: string) => void;
@@ -1269,7 +1274,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
     const payload = parts.join('\n\n');
     if (!payload) return;
 
-    onSendMessage(bot.id, payload, false);
+    onSendMessage(bot.id, payload, false, reasoningEffort);
     setInput('');
   };
 

@@ -58,15 +58,56 @@ async def resolve_provider_for_model(
     )
 
 
+def _build_reasoning_extra_body(
+    base_url: str,
+    model_id: str,
+    reasoning_effort: str | None,
+) -> dict[str, Any] | None:
+    """Map UI reasoningEffort ('off'|'low'|'medium'|'high'|'max') to provider-native parameters."""
+    eff = (reasoning_effort or "").strip().lower()
+    if eff not in ("off", "low", "medium", "high", "max"):
+        return None
+    u = (base_url or "").lower()
+    m = (model_id or "").lower()
+
+    # DeepSeek hybrid thinking models (deepseek-flash, deepseek-v4-*, deepseek-reasoner)
+    if "deepseek" in u or m.startswith("deepseek"):
+        if eff == "off":
+            return {"thinking": {"type": "disabled"}}
+        return {"thinking": {"type": "enabled"}}
+
+    # OpenRouter unified reasoning object
+    if "openrouter" in u:
+        mapped = "none" if eff == "off" else ("high" if eff == "max" else eff)
+        return {"reasoning": {"effort": mapped}}
+
+    # OpenAI o1/o3/o4/gpt-5 & Gemini OpenAI-compatible endpoints
+    if any(k in m for k in ("o1", "o3", "o4", "gpt-5", "gemini", "grok", "qwen")):
+        if eff == "off":
+            # o1/o3/o4 do not accept 'none'; fall back to 'low'
+            mapped = "low" if any(m.startswith(p) for p in ("o1", "o3", "o4")) else "none"
+        else:
+            mapped = "high" if eff == "max" else eff
+        return {"reasoning_effort": mapped}
+
+    return None
+
+
 async def build_chat_model(
     db: AsyncSession,
     model_id: str,
     temperature: float = 0.2,
+    reasoning_effort: str | None = None,
 ) -> ChatOpenAI:
     """Create a configured ChatOpenAI instance pointing to the resolved OpenAI-compatible endpoint."""
     base_url, api_key, _ = await resolve_provider_for_model(db, model_id)
     if not api_key:
         raise ValueError("No API key configured for the selected provider.")
+
+    extra_body = _build_reasoning_extra_body(base_url, model_id, reasoning_effort)
+    kwargs: dict[str, Any] = {}
+    if extra_body:
+        kwargs["extra_body"] = extra_body
 
     return ReasoningChatOpenAI(
         model=model_id,
@@ -76,6 +117,7 @@ async def build_chat_model(
         timeout=90,
         max_retries=2,
         stream_usage=True,
+        **kwargs,
     )
 
 

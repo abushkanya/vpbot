@@ -320,7 +320,12 @@ export function App() {
     }
   };
 
-  const handleSendMessage = async (botId: string, text: string, isVoice = false) => {
+  const handleSendMessage = async (
+    botId: string,
+    text: string,
+    isVoice = false,
+    reasoningEffort?: string
+  ) => {
     const optimisticId = `u-${Date.now()}`;
     const targetBot = bots.find((b) => b.id === botId);
     setBots((prev) =>
@@ -378,6 +383,7 @@ export function App() {
       await api.streamMessage(botId, text, {
         isVoice,
         model: targetBot?.model,
+        reasoningEffort,
         signal: controller.signal,
         onReasoning: (delta) => {
           setBots((prev) =>

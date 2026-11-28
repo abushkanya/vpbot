@@ -1630,11 +1630,21 @@ async def _prepare_turn_context(
     return profile, allowed_servers, attached_mcps, lc_messages, system_prompt
 
 
+def _clean_summary(text: str, limit: int = 60) -> str:
+    """Strip markdown markers from reply text for a clean single-line sidebar status."""
+    s = re.sub(r"!\[[^\]]*\]\([^)]+\)", "[image]", text or "")
+    s = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", s)
+    s = re.sub(r"[*_`#>~]+", "", s)
+    s = " ".join(s.split()).strip()
+    return s[:limit]
+
+
 async def run_bot_turn(
     db: AsyncSession,
     bot: BotRow,
     user_text: str,
     model_override: str | None = None,
+    reasoning_effort: str | None = None,
 ) -> dict[str, Any]:
     """Run one full LangGraph agent turn, persist assistant message and usage."""
     model_id = model_override or bot.model
@@ -1653,7 +1663,7 @@ async def run_bot_turn(
         conversation_context=recent_ctx,
     )
 
-    llm = await build_chat_model(db, model_id=model_id)
+    llm = await build_chat_model(db, model_id=model_id, reasoning_effort=reasoning_effort)
     agent = create_agent(
         model=llm,
         tools=all_tools,
@@ -1696,7 +1706,7 @@ async def run_bot_turn(
     )
     db.add(reply_row)
     bot.status = "idle"
-    bot.summary_status = reply_text.replace("\n", " ").strip()[:60]
+    bot.summary_status = _clean_summary(reply_text)
     await db.commit()
 
     return {
@@ -1722,6 +1732,7 @@ async def stream_bot_turn(
     bot: BotRow,
     user_text: str,
     model_override: str | None = None,
+    reasoning_effort: str | None = None,
 ):
     """Stream token deltas, reasoning deltas, tool-call updates, and UI blocks as SSE JSON payloads."""
     model_id = model_override or bot.model
@@ -1796,7 +1807,7 @@ async def stream_bot_turn(
                         b_row.summary_status = content_val.replace("\n", " ").strip()[:60]
             await flush_db.commit()
 
-    llm = await build_chat_model(db, model_id=model_id)
+    llm = await build_chat_model(db, model_id=model_id, reasoning_effort=reasoning_effort)
     agent = create_agent(
         model=llm,
         tools=all_tools,
@@ -1904,7 +1915,7 @@ async def stream_bot_turn(
             dur_val=duration_ms,
         )
         bot.status = "idle"
-        bot.summary_status = reply_text.replace("\n", " ").strip()[:60]
+        bot.summary_status = _clean_summary(reply_text)
         saved = True
 
         yield {

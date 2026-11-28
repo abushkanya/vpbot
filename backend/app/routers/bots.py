@@ -289,6 +289,7 @@ async def send_message_stream(
                     stream_bot,
                     user_text=body.content,
                     model_override=body.model,
+                    reasoning_effort=body.reasoningEffort,
                 ):
                     yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
             except Exception as exc:
