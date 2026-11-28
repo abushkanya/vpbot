@@ -70,11 +70,11 @@ def _build_reasoning_extra_body(
     u = (base_url or "").lower()
     m = (model_id or "").lower()
 
-    # DeepSeek hybrid thinking models (deepseek-flash, deepseek-v4-*, deepseek-reasoner)
+    # DeepSeek V4 / deepseek-flash native thinking + reasoning_effort (none | low | medium | high | max)
     if "deepseek" in u or m.startswith("deepseek"):
         if eff == "off":
-            return {"thinking": {"type": "disabled"}}
-        return {"thinking": {"type": "enabled"}}
+            return {"thinking": {"type": "disabled"}, "reasoning_effort": "none"}
+        return {"thinking": {"type": "enabled"}, "reasoning_effort": eff}
 
     # OpenRouter unified reasoning object
     if "openrouter" in u:
