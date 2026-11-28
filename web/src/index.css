@@ -137,14 +137,14 @@ html.dark .hover\:text-zinc-800:hover { color: #ffffff !important; }
 html.dark .hover\:text-zinc-700:hover { color: #e4e4e7 !important; }
 html.dark .placeholder\:text-zinc-400::placeholder { color: #646978 !important; }
 
-/* Borders */
+/* Borders & Dividers */
 html.dark .border-zinc-100,
 html.dark .border-zinc-200,
 html.dark .border-zinc-200\/90,
 html.dark .border-zinc-200\/80,
 html.dark .border-zinc-200\/70,
 html.dark .border-zinc-200\/60,
-html.dark .divide-zinc-200\/60 > :not([hidden]) ~ :not([hidden]) {
+html.dark [class*="divide-zinc-"] > :not(:first-child) {
   border-color: #262933 !important;
 }
 html.dark .border-zinc-300,
