@@ -33,63 +33,85 @@ class ReasoningChatOpenAI(ChatOpenAI):
         return gen_chunk
 
 
+ALL_REASONING_LEVELS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+
+
+def default_reasoning_config(base_url: str = "") -> dict[str, Any]:
+    """Sensible initial reasoning mapper config for a provider (fully editable in Settings)."""
+    u = (base_url or "").lower()
+    if "deepseek" in u:
+        return {"mode": "thinking_and_effort", "levels": ["none", "low", "medium", "high", "max"]}
+    if "openrouter" in u:
+        return {"mode": "reasoning_object", "levels": ["none", "minimal", "low", "medium", "high", "xhigh", "max"]}
+    return {"mode": "reasoning_effort", "levels": ["none", "low", "medium", "high"]}
+
+
+def parse_reasoning_config(raw: str | None, base_url: str = "") -> dict[str, Any]:
+    if raw:
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict) and parsed.get("mode") in (
+                "reasoning_effort",
+                "thinking_and_effort",
+                "reasoning_object",
+                "disabled",
+            ):
+                levels = [lv for lv in (parsed.get("levels") or []) if lv in ALL_REASONING_LEVELS]
+                return {"mode": parsed["mode"], "levels": levels}
+        except Exception:
+            pass
+    return default_reasoning_config(base_url)
+
+
 async def resolve_provider_for_model(
     db: AsyncSession,
     model_id: str,
-) -> tuple[str, str, str]:
-    """Return (base_url, api_key, provider_name) for a given model id."""
+) -> tuple[str, str, str, dict[str, Any]]:
+    """Return (base_url, api_key, provider_name, reasoning_config) for a given model id."""
     providers = (await db.execute(select(ProviderRow).where(ProviderRow.active.is_(True)))).scalars().all()
     for p in providers:
         models = json.loads(p.models_json or "[]")
         if any(m.get("id") == model_id for m in models):
             api_key = vault_crypto.decrypt_text(p.api_key_enc) if p.api_key_enc else settings.openai_compatible_key
-            return p.base_url, api_key, p.name
+            return p.base_url, api_key, p.name, parse_reasoning_config(p.reasoning_config_json, p.base_url)
 
     # Fallback to first active provider or .env
     if providers:
         p = providers[0]
         api_key = vault_crypto.decrypt_text(p.api_key_enc) if p.api_key_enc else settings.openai_compatible_key
-        return p.base_url, api_key, p.name
+        return p.base_url, api_key, p.name, parse_reasoning_config(p.reasoning_config_json, p.base_url)
 
+    base_url = settings.openai_compatible_endpoint.rstrip("/")
     return (
-        settings.openai_compatible_endpoint.rstrip("/"),
+        base_url,
         settings.openai_compatible_key,
         "Default (.env)",
+        default_reasoning_config(base_url),
     )
 
 
 def _build_reasoning_extra_body(
-    base_url: str,
-    model_id: str,
+    reasoning_config: dict[str, Any],
     reasoning_effort: str | None,
 ) -> dict[str, Any] | None:
-    """Map UI reasoningEffort ('off'|'low'|'medium'|'high'|'max') to provider-native parameters."""
+    """Build provider request payload strictly from the user-configured per-provider reasoning mapper."""
     eff = (reasoning_effort or "").strip().lower()
-    if eff not in ("off", "low", "medium", "high", "max"):
+    if eff == "off":
+        eff = "none"
+    mode = str(reasoning_config.get("mode") or "disabled")
+    levels = reasoning_config.get("levels") or []
+    if mode == "disabled" or not eff or eff not in levels:
         return None
-    u = (base_url or "").lower()
-    m = (model_id or "").lower()
 
-    # DeepSeek V4 / deepseek-flash native thinking + reasoning_effort (none | low | medium | high | max)
-    if "deepseek" in u or m.startswith("deepseek"):
-        if eff == "off":
-            return {"thinking": {"type": "disabled"}, "reasoning_effort": "none"}
-        return {"thinking": {"type": "enabled"}, "reasoning_effort": eff}
-
-    # OpenRouter unified reasoning object
-    if "openrouter" in u:
-        mapped = "none" if eff == "off" else ("high" if eff == "max" else eff)
-        return {"reasoning": {"effort": mapped}}
-
-    # OpenAI o1/o3/o4/gpt-5 & Gemini OpenAI-compatible endpoints
-    if any(k in m for k in ("o1", "o3", "o4", "gpt-5", "gemini", "grok", "qwen")):
-        if eff == "off":
-            # o1/o3/o4 do not accept 'none'; fall back to 'low'
-            mapped = "low" if any(m.startswith(p) for p in ("o1", "o3", "o4")) else "none"
-        else:
-            mapped = "high" if eff == "max" else eff
-        return {"reasoning_effort": mapped}
-
+    if mode == "thinking_and_effort":
+        return {
+            "thinking": {"type": "disabled" if eff == "none" else "enabled"},
+            "reasoning_effort": eff,
+        }
+    if mode == "reasoning_object":
+        return {"reasoning": {"effort": eff}}
+    if mode == "reasoning_effort":
+        return {"reasoning_effort": eff}
     return None
 
 
@@ -100,11 +122,11 @@ async def build_chat_model(
     reasoning_effort: str | None = None,
 ) -> ChatOpenAI:
     """Create a configured ChatOpenAI instance pointing to the resolved OpenAI-compatible endpoint."""
-    base_url, api_key, _ = await resolve_provider_for_model(db, model_id)
+    base_url, api_key, _, reasoning_config = await resolve_provider_for_model(db, model_id)
     if not api_key:
         raise ValueError("No API key configured for the selected provider.")
 
-    extra_body = _build_reasoning_extra_body(base_url, model_id, reasoning_effort)
+    extra_body = _build_reasoning_extra_body(reasoning_config, reasoning_effort)
     kwargs: dict[str, Any] = {}
     if extra_body:
         kwargs["extra_body"] = extra_body

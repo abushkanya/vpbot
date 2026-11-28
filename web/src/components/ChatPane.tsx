@@ -30,6 +30,7 @@ import type {
   FormulaCopyMode,
   OpenedDocument,
   PlanStep,
+  ReasoningLevel,
   SecretRequest,
   ToolCall,
 } from '../types';
@@ -41,6 +42,7 @@ import { api } from '../lib/api';
 interface ChatPaneProps {
   bot: BotEntity;
   availableModels: string[];
+  reasoningLevels: ReasoningLevel[];
   inspectorOpen: boolean;
   formulaCopyMode: FormulaCopyMode;
   annotations: DocumentAnnotation[];
@@ -52,7 +54,7 @@ interface ChatPaneProps {
     botId: string,
     text: string,
     isVoice?: boolean,
-    reasoningEffort?: 'off' | 'low' | 'medium' | 'high' | 'max'
+    reasoningEffort?: string
   ) => void;
   onStopGeneration: (botId: string) => void;
   onApproveAction: (botId: string, messageId: string, editedCommand?: string) => void;
@@ -1038,6 +1040,7 @@ const WINDOW_SIZE = 2000;
 export const ChatPane: React.FC<ChatPaneProps> = ({
   bot,
   availableModels,
+  reasoningLevels,
   inspectorOpen,
   formulaCopyMode,
   annotations,
@@ -1066,9 +1069,15 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   const voiceInFlightRef = useRef(false);
   const voiceStoppingRef = useRef(false);
   const [fullWidth, setFullWidth] = useState(false);
-  const [reasoningEffort, setReasoningEffort] = useState<
-    'off' | 'low' | 'medium' | 'high' | 'max'
-  >('medium');
+  const [reasoningEffort, setReasoningEffort] = useState<ReasoningLevel>('high');
+
+  useEffect(() => {
+    if (reasoningLevels.length > 0 && !reasoningLevels.includes(reasoningEffort)) {
+      const preferred: ReasoningLevel[] = ['high', 'medium', 'low', 'none'];
+      const fallback = preferred.find((p) => reasoningLevels.includes(p)) ?? reasoningLevels[0];
+      setReasoningEffort(fallback);
+    }
+  }, [reasoningLevels, reasoningEffort]);
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
   const [pendingFiles, setPendingFiles] = useState<
@@ -1098,19 +1107,23 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
     };
   }, [modelPickerOpen]);
 
-  const reasoningLabel: Record<'off' | 'low' | 'medium' | 'high' | 'max', string> = {
-    off: 'Off',
+  const reasoningLabel: Record<ReasoningLevel, string> = {
+    none: 'Off',
+    minimal: 'Min',
     low: 'Low',
     medium: 'Medium',
     high: 'High',
+    xhigh: 'XHigh',
     max: 'Max',
   };
 
-  const reasoningShort: Record<'off' | 'low' | 'medium' | 'high' | 'max', string> = {
-    off: 'Off',
+  const reasoningShort: Record<ReasoningLevel, string> = {
+    none: 'Off',
+    minimal: 'Min',
     low: 'Low',
     medium: 'Med',
     high: 'High',
+    xhigh: 'XH',
     max: 'Max',
   };
 
@@ -1725,9 +1738,11 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                     <span className="font-semibold text-zinc-800 truncate">
                       {bot.model}
                     </span>
-                    <span className="text-zinc-400 font-normal shrink-0">
-                      {reasoningLabel[reasoningEffort]}
-                    </span>
+                    {reasoningLevels.length > 0 && (
+                      <span className="text-zinc-400 font-normal shrink-0">
+                        {reasoningLabel[reasoningEffort]}
+                      </span>
+                    )}
                     <ChevronDown className="w-3 h-3 text-zinc-400 shrink-0" />
                   </button>
 
@@ -1760,28 +1775,30 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                         })}
                       </div>
 
-                      {/* Reasoning effort segmented control */}
-                      <div className="p-2 border-t border-zinc-100 bg-[#FAFAFA] space-y-1.5">
-                        <div className="px-0.5 text-[10.5px] font-medium text-zinc-400">
-                          Рассуждения
+                      {/* Reasoning effort segmented control (driven by provider mapper) */}
+                      {reasoningLevels.length > 0 && (
+                        <div className="p-2 border-t border-zinc-100 bg-[#FAFAFA] space-y-1.5">
+                          <div className="px-0.5 text-[10.5px] font-medium text-zinc-400">
+                            Рассуждения
+                          </div>
+                          <div className="flex flex-wrap gap-0.5 bg-zinc-200/60 p-0.5 rounded-lg text-[11px]">
+                            {reasoningLevels.map((lvl) => (
+                              <button
+                                key={lvl}
+                                type="button"
+                                onClick={() => setReasoningEffort(lvl)}
+                                className={`flex-1 min-w-[36px] py-1 px-1 rounded-md transition-colors cursor-pointer ${
+                                  reasoningEffort === lvl
+                                    ? 'bg-white text-zinc-900 font-medium shadow-2xs'
+                                    : 'text-zinc-500 hover:text-zinc-800'
+                                }`}
+                              >
+                                {reasoningShort[lvl]}
+                              </button>
+                            ))}
+                          </div>
                         </div>
-                        <div className="grid grid-cols-5 gap-0.5 bg-zinc-200/60 p-0.5 rounded-lg text-[11px]">
-                          {(['off', 'low', 'medium', 'high', 'max'] as const).map((lvl) => (
-                            <button
-                              key={lvl}
-                              type="button"
-                              onClick={() => setReasoningEffort(lvl)}
-                              className={`py-1 rounded-md transition-colors cursor-pointer ${
-                                reasoningEffort === lvl
-                                  ? 'bg-white text-zinc-900 font-medium shadow-2xs'
-                                  : 'text-zinc-500 hover:text-zinc-800'
-                              }`}
-                            >
-                              {reasoningShort[lvl]}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
+                      )}
                     </div>
                   )}
                 </div>

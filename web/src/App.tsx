@@ -1212,6 +1212,18 @@ export function App() {
       .catch(() => {});
   };
 
+  const handleUpdateProviderReasoning = (
+    providerId: string,
+    reasoningConfig: NonNullable<ProviderConfig['reasoningConfig']>
+  ) => {
+    setProviders((prev) =>
+      prev.map((p) => (p.id === providerId ? { ...p, reasoningConfig } : p))
+    );
+    if (backendOnline) {
+      api.updateProviderReasoning(providerId, reasoningConfig).catch(() => {});
+    }
+  };
+
   const handleSubmitSecret = (
     botId: string,
     messageId: string,
@@ -1576,6 +1588,17 @@ export function App() {
               <ChatPane
                 bot={activeBot}
                 availableModels={enabledModels}
+                reasoningLevels={(() => {
+                  const prov = providers.find((p) =>
+                    p.models.some((m) => m.id === activeBot.model)
+                  );
+                  if (!prov?.reasoningConfig) {
+                    return ['none', 'low', 'medium', 'high'];
+                  }
+                  return prov.reasoningConfig.mode === 'disabled'
+                    ? []
+                    : prov.reasoningConfig.levels;
+                })()}
                 inspectorOpen={inspectorOpen}
                 formulaCopyMode={formulaCopyMode}
                 annotations={annotations}
@@ -1924,6 +1947,7 @@ export function App() {
           onAddProviderModel={handleAddProviderModel}
           onRemoveProviderModel={handleRemoveProviderModel}
           onRefreshProviderModels={handleRefreshProviderModels}
+          onUpdateProviderReasoning={handleUpdateProviderReasoning}
           onAddVaultSecret={(sec) =>
             setVault((prev) => [
               { ...sec, id: `sec-${Date.now()}`, updatedAt: 'Сейчас' },

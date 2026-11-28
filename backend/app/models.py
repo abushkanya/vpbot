@@ -47,6 +47,7 @@ class ProviderRow(Base):
     api_key_enc: Mapped[str] = mapped_column(Text, default="")
     api_key_masked: Mapped[str] = mapped_column(String(64), default="no-key")
     models_json: Mapped[str] = mapped_column(Text, default="[]")
+    reasoning_config_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     latency_ms: Mapped[int] = mapped_column(Integer, default=250)
 

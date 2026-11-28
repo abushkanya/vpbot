@@ -381,12 +381,27 @@ export interface TriggerRule {
   lastStatus: 'ok' | 'alert' | 'running';
 }
 
+export type ReasoningLevel =
+  | 'none'
+  | 'minimal'
+  | 'low'
+  | 'medium'
+  | 'high'
+  | 'xhigh'
+  | 'max';
+
+export interface ProviderReasoningConfig {
+  mode: 'reasoning_effort' | 'thinking_and_effort' | 'reasoning_object' | 'disabled';
+  levels: ReasoningLevel[];
+}
+
 export interface ProviderConfig {
   id: string;
   name: string;
   baseUrl: string;
   apiKeyMasked: string;
   models: ProviderModel[];
+  reasoningConfig?: ProviderReasoningConfig;
   active: boolean;
   latencyMs: number;
 }

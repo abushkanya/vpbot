@@ -31,6 +31,7 @@ from app.schemas import (
 )
 from app.seed import mask_key
 from app.services.browser_manager import browser_manager
+from app.services.llm import ALL_REASONING_LEVELS, default_reasoning_config, parse_reasoning_config
 from app.services.pty_hub import pty_hub
 from app.services.vault import vault_crypto
 from app.services.workspace import list_bot_files
@@ -176,6 +177,7 @@ async def bootstrap(db: AsyncSession = Depends(get_db)) -> dict:
                 "baseUrl": p.base_url,
                 "apiKeyMasked": p.api_key_masked,
                 "models": json.loads(p.models_json or "[]"),
+                "reasoningConfig": parse_reasoning_config(p.reasoning_config_json, p.base_url),
                 "active": p.active,
                 "latencyMs": p.latency_ms,
             }
@@ -357,6 +359,7 @@ async def add_provider(body: ProviderCreateIn, db: AsyncSession = Depends(get_db
     models = [{"id": m, "enabled": True} for m in fetched_ids] or [
         {"id": f"{body.name.lower().replace(' ', '-')}-default", "enabled": True}
     ]
+    rc = default_reasoning_config(base_url)
     row = ProviderRow(
         id=pid,
         name=body.name.strip(),
@@ -364,6 +367,7 @@ async def add_provider(body: ProviderCreateIn, db: AsyncSession = Depends(get_db
         api_key_enc=vault_crypto.encrypt_text(body.apiKey) if body.apiKey else "",
         api_key_masked=mask_key(body.apiKey),
         models_json=json.dumps(models),
+        reasoning_config_json=json.dumps(rc),
         active=True,
         latency_ms=250,
     )
@@ -375,9 +379,31 @@ async def add_provider(body: ProviderCreateIn, db: AsyncSession = Depends(get_db
         "baseUrl": row.base_url,
         "apiKeyMasked": row.api_key_masked,
         "models": models,
+        "reasoningConfig": rc,
         "active": row.active,
         "latencyMs": row.latency_ms,
     }
+
+
+@router.patch("/providers/{provider_id}/reasoning")
+async def update_provider_reasoning(
+    provider_id: str,
+    body: dict,
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Update per-provider reasoning effort mapper (mode + enabled levels from the 7 standard tiers)."""
+    row = await db.get(ProviderRow, provider_id)
+    if not row:
+        raise HTTPException(404, "Provider not found")
+    mode = str(body.get("mode") or "reasoning_effort")
+    if mode not in ("reasoning_effort", "thinking_and_effort", "reasoning_object", "disabled"):
+        raise HTTPException(400, f"Invalid reasoning mode: {mode}")
+    raw_levels = body.get("levels") or []
+    levels = [lv for lv in ALL_REASONING_LEVELS if lv in raw_levels]
+    rc = {"mode": mode, "levels": levels}
+    row.reasoning_config_json = json.dumps(rc)
+    await db.commit()
+    return {"reasoningConfig": rc}
 
 
 @router.post("/providers/{provider_id}/models/refresh")

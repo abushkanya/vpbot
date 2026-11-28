@@ -3,6 +3,8 @@ import { Camera, Lock, Pencil, Plus, RefreshCw, Sparkles, Trash2, X } from 'luci
 import type {
   FormulaCopyMode,
   ProviderConfig,
+  ProviderReasoningConfig,
+  ReasoningLevel,
   ServerNode,
   UserProfile,
   VaultSecret,
@@ -54,6 +56,10 @@ interface SettingsModalProps {
   onAddProviderModel: (providerId: string, modelId: string) => void;
   onRemoveProviderModel: (providerId: string, modelId: string) => void;
   onRefreshProviderModels: (providerId: string) => void;
+  onUpdateProviderReasoning: (
+    providerId: string,
+    config: ProviderReasoningConfig
+  ) => void;
   onAddVaultSecret: (secret: Omit<VaultSecret, 'id' | 'updatedAt'>) => void;
   onRemoveVaultSecret: (id: string) => void;
   onAddServer: (srv: Omit<ServerNode, 'id' | 'status' | 'cpu' | 'ram' | 'disk'>) => void;
@@ -102,6 +108,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onAddProviderModel,
   onRemoveProviderModel,
   onRefreshProviderModels,
+  onUpdateProviderReasoning,
   onAddVaultSecret,
   onRemoveVaultSecret,
   onAddServer,
@@ -937,31 +944,111 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         </div>
 
                         {isEditing && (
-                          <div className="flex gap-2 pt-1">
-                            <input
-                              value={newModelInput}
-                              onChange={(e) => setNewModelInput(e.target.value)}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter' && newModelInput.trim()) {
-                                  e.preventDefault();
+                          <div className="space-y-3 pt-2 border-t border-zinc-100">
+                            <div className="flex gap-2">
+                              <input
+                                value={newModelInput}
+                                onChange={(e) => setNewModelInput(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' && newModelInput.trim()) {
+                                    e.preventDefault();
+                                    onAddProviderModel(p.id, newModelInput.trim());
+                                    setNewModelInput('');
+                                  }
+                                }}
+                                placeholder="Добавить model id вручную (например: qwen2.5-72b)"
+                                className="flex-1 px-2.5 py-1.5 rounded-lg border border-zinc-200 font-mono text-[11.5px]"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (!newModelInput.trim()) return;
                                   onAddProviderModel(p.id, newModelInput.trim());
                                   setNewModelInput('');
-                                }
-                              }}
-                              placeholder="Добавить model id вручную (например: qwen2.5-72b)"
-                              className="flex-1 px-2.5 py-1.5 rounded-lg border border-zinc-200 font-mono text-[11.5px]"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (!newModelInput.trim()) return;
-                                onAddProviderModel(p.id, newModelInput.trim());
-                                setNewModelInput('');
-                              }}
-                              className="px-3 py-1.5 rounded-lg bg-zinc-900 text-white text-[11.5px] font-medium cursor-pointer"
-                            >
-                              Добавить
-                            </button>
+                                }}
+                                className="px-3 py-1.5 rounded-lg bg-zinc-900 text-white text-[11.5px] font-medium cursor-pointer"
+                              >
+                                Добавить
+                              </button>
+                            </div>
+
+                            {/* Per-provider Reasoning Effort Mapper (7 standard tiers) */}
+                            {(() => {
+                              const rc: ProviderReasoningConfig = p.reasoningConfig ?? {
+                                mode: 'reasoning_effort',
+                                levels: ['none', 'low', 'medium', 'high'],
+                              };
+                              const ALL_TIERS: ReasoningLevel[] = [
+                                'none',
+                                'minimal',
+                                'low',
+                                'medium',
+                                'high',
+                                'xhigh',
+                                'max',
+                              ];
+                              return (
+                                <div className="p-2.5 rounded-xl bg-[#FAFAFA] border border-zinc-200/70 space-y-2">
+                                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                    <div>
+                                      <div className="text-[11px] font-medium text-zinc-800">
+                                        Маппер рассуждений (7 уровней)
+                                      </div>
+                                      <div className="text-[10.5px] text-zinc-400">
+                                        Отметь уровни, которые поддерживает этот провайдер — именно они появятся в чате.
+                                      </div>
+                                    </div>
+                                    <Select
+                                      value={rc.mode}
+                                      options={[
+                                        { value: 'reasoning_effort', label: 'reasoning_effort (OpenAI/Gemini)' },
+                                        { value: 'thinking_and_effort', label: 'thinking + reasoning_effort (DeepSeek)' },
+                                        { value: 'reasoning_object', label: 'reasoning.effort (OpenRouter)' },
+                                        { value: 'disabled', label: 'Не передавать' },
+                                      ]}
+                                      onChange={(m) =>
+                                        onUpdateProviderReasoning(p.id, {
+                                          ...rc,
+                                          mode: m as ProviderReasoningConfig['mode'],
+                                        })
+                                      }
+                                      className="sm:w-64"
+                                    />
+                                  </div>
+                                  {rc.mode !== 'disabled' && (
+                                    <div className="flex flex-wrap gap-1.5 pt-0.5">
+                                      {ALL_TIERS.map((tier) => {
+                                        const active = rc.levels.includes(tier);
+                                        return (
+                                          <button
+                                            key={tier}
+                                            type="button"
+                                            onClick={() => {
+                                              const next = active
+                                                ? rc.levels.filter((x) => x !== tier)
+                                                : ALL_TIERS.filter(
+                                                    (x) => rc.levels.includes(x) || x === tier
+                                                  );
+                                              onUpdateProviderReasoning(p.id, {
+                                                ...rc,
+                                                levels: next,
+                                              });
+                                            }}
+                                            className={`px-2.5 py-1 rounded-lg font-mono text-[11px] border transition-colors cursor-pointer ${
+                                              active
+                                                ? 'bg-zinc-900 text-white border-zinc-900 font-medium'
+                                                : 'bg-white text-zinc-500 border-zinc-200 hover:text-zinc-900'
+                                            }`}
+                                          >
+                                            {tier}
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })()}
                           </div>
                         )}
                       </div>

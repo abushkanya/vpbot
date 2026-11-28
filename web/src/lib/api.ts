@@ -112,6 +112,15 @@ export const api = {
       { method: 'POST' }
     ),
 
+  updateProviderReasoning: (
+    providerId: string,
+    reasoningConfig: NonNullable<ProviderConfig['reasoningConfig']>
+  ) =>
+    req<{ reasoningConfig: NonNullable<ProviderConfig['reasoningConfig']> }>(
+      `/api/providers/${providerId}/reasoning`,
+      { method: 'PATCH', body: JSON.stringify(reasoningConfig) }
+    ),
+
   fetchAsrModels: (body?: { provider?: string; apiKey?: string; baseUrl?: string }) =>
     req<{ models: string[]; live: boolean; error: string | null }>('/api/audio/models', {
       method: 'POST',
