@@ -62,6 +62,9 @@ class BotCreateIn(BaseModel):
     model: str = "deepseek-chat"
     avatarShape: str = "ghost"
     avatarColor: str = "#60A5FA"
+    memberIds: list[str] | None = None
+    roomBulletin: str | None = None
+    defaultResponder: dict[str, Any] | None = None
 
 
 class BotPatchIn(BaseModel):
@@ -77,6 +80,9 @@ class BotPatchIn(BaseModel):
     status: str | None = None
     goal: dict[str, Any] | None = None
     browserEngine: str | None = None
+    memberIds: list[str] | None = None
+    roomBulletin: str | None = None
+    defaultResponder: dict[str, Any] | None = None
 
 
 class MemoryFileSaveIn(BaseModel):

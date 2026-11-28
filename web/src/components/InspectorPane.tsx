@@ -16,6 +16,7 @@ import { Select } from './Select';
 
 interface InspectorPaneProps {
   bot: BotEntity;
+  allBots?: BotEntity[];
   activeTab: InspectorTab;
   availableModels: string[];
   allMcps: McpServer[];
@@ -48,6 +49,7 @@ interface InspectorPaneProps {
 
 export const InspectorPane: React.FC<InspectorPaneProps> = ({
   bot,
+  allBots = [],
   activeTab,
   availableModels,
   allMcps,
@@ -353,6 +355,7 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
         {activeTab === 'bot' && (
           <BotProfilePane
             bot={bot}
+            allBots={allBots}
             availableModels={availableModels}
             allServers={allServers}
             allMcps={allMcps}

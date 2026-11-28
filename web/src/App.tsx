@@ -351,30 +351,35 @@ export function App() {
     );
 
     if (backendOnline) {
-      const streamMsgId = `b-stream-${Date.now()}`;
-      setBots((prev) =>
-        prev.map((b) =>
-          b.id === botId
-            ? {
-                ...b,
-                messages: [
-                  ...b.messages,
-                  {
-                    id: streamMsgId,
-                    senderRole: 'bot',
-                    senderName: b.name,
-                    senderBadge: targetBot?.model ?? b.model,
-                    timestamp: nowTime(),
-                    content: '',
-                    reasoning: '',
-                    isStreaming: true,
-                    toolCalls: [],
-                  },
-                ],
-              }
-            : b
-        )
-      );
+      const isGroup = targetBot?.kind === 'group';
+      const initialStreamId = `b-stream-${Date.now()}`;
+      let activeStreamId = isGroup ? '' : initialStreamId;
+
+      if (!isGroup) {
+        setBots((prev) =>
+          prev.map((b) =>
+            b.id === botId
+              ? {
+                  ...b,
+                  messages: [
+                    ...b.messages,
+                    {
+                      id: initialStreamId,
+                      senderRole: 'bot',
+                      senderName: b.name,
+                      senderBadge: targetBot?.model ?? b.model,
+                      timestamp: nowTime(),
+                      content: '',
+                      reasoning: '',
+                      isStreaming: true,
+                      toolCalls: [],
+                    },
+                  ],
+                }
+              : b
+          )
+        );
+      }
 
       const controller = new AbortController();
       streamControllersRef.current[botId]?.abort();
@@ -382,17 +387,72 @@ export function App() {
 
       await api.streamMessage(botId, text, {
         isVoice,
-        model: targetBot?.model,
+        model: isGroup ? undefined : targetBot?.model,
         reasoningEffort,
         signal: controller.signal,
+        onTurnStart: (ev) => {
+          activeStreamId = ev.messageId;
+          setBots((prev) =>
+            prev.map((b) =>
+              b.id === botId
+                ? {
+                    ...b,
+                    summaryStatus: `${ev.senderName} отвечает…`,
+                    messages: [
+                      ...b.messages,
+                      {
+                        id: ev.messageId,
+                        senderRole: 'bot',
+                        senderName: ev.senderName,
+                        senderBadge: ev.senderBadge,
+                        senderColor: ev.senderColor,
+                        timestamp: ev.timestamp || nowTime(),
+                        content: '',
+                        reasoning: '',
+                        isStreaming: true,
+                        toolCalls: [],
+                      },
+                    ],
+                  }
+                : b
+            )
+          );
+        },
+        onTurnPass: (msgId) => {
+          setBots((prev) =>
+            prev.map((b) =>
+              b.id === botId
+                ? { ...b, messages: b.messages.filter((m) => m.id !== msgId) }
+                : b
+            )
+          );
+        },
+        onTurnDone: (ev) => {
+          const targetId = activeStreamId;
+          setBots((prev) =>
+            prev.map((b) =>
+              b.id === botId
+                ? {
+                    ...b,
+                    summaryStatus: ev.summaryStatus,
+                    messages: b.messages.map((m) =>
+                      m.id === targetId ? ev.assistantMessage : m
+                    ),
+                  }
+                : b
+            )
+          );
+        },
         onReasoning: (delta) => {
+          const targetId = activeStreamId;
+          if (!targetId) return;
           setBots((prev) =>
             prev.map((b) =>
               b.id === botId
                 ? {
                     ...b,
                     messages: b.messages.map((m) => {
-                      if (m.id !== streamMsgId) return m;
+                      if (m.id !== targetId) return m;
                       const prevSegs = m.segments ?? [];
                       const last = prevSegs[prevSegs.length - 1];
                       const nextSegs =
@@ -411,13 +471,15 @@ export function App() {
           );
         },
         onToken: (delta) => {
+          const targetId = activeStreamId;
+          if (!targetId) return;
           setBots((prev) =>
             prev.map((b) =>
               b.id === botId
                 ? {
                     ...b,
                     messages: b.messages.map((m) => {
-                      if (m.id !== streamMsgId) return m;
+                      if (m.id !== targetId) return m;
                       const prevSegs = m.segments ?? [];
                       const last = prevSegs[prevSegs.length - 1];
                       const nextSegs =
@@ -432,13 +494,15 @@ export function App() {
           );
         },
         onToolCall: (tc) => {
+          const targetId = activeStreamId;
+          if (!targetId) return;
           setBots((prev) =>
             prev.map((b) =>
               b.id === botId
                 ? {
                     ...b,
                     messages: b.messages.map((m) =>
-                      m.id === streamMsgId
+                      m.id === targetId
                         ? {
                             ...m,
                             toolCalls: [...(m.toolCalls ?? []), tc],
@@ -478,13 +542,15 @@ export function App() {
           }
         },
         onBlock: (blk) => {
+          const targetId = activeStreamId;
+          if (!targetId) return;
           setBots((prev) =>
             prev.map((b) =>
               b.id === botId
                 ? {
                     ...b,
                     messages: b.messages.map((m) =>
-                      m.id === streamMsgId
+                      m.id === targetId
                         ? { ...m, blocks: [...(m.blocks ?? []), blk] }
                         : m
                     ),
@@ -494,6 +560,8 @@ export function App() {
           );
         },
         onApproval: (approval) => {
+          const targetId = activeStreamId;
+          if (!targetId) return;
           setBots((prev) =>
             prev.map((b) =>
               b.id === botId
@@ -501,7 +569,7 @@ export function App() {
                     ...b,
                     status: 'waiting_approval',
                     messages: b.messages.map((m) =>
-                      m.id === streamMsgId ? { ...m, approval } : m
+                      m.id === targetId ? { ...m, approval } : m
                     ),
                   }
                 : b
@@ -509,13 +577,15 @@ export function App() {
           );
         },
         onSecretRequest: (secretRequest) => {
+          const targetId = activeStreamId;
+          if (!targetId) return;
           setBots((prev) =>
             prev.map((b) =>
               b.id === botId
                 ? {
                     ...b,
                     messages: b.messages.map((m) =>
-                      m.id === streamMsgId ? { ...m, secretRequest } : m
+                      m.id === targetId ? { ...m, secretRequest } : m
                     ),
                   }
                 : b
@@ -528,22 +598,32 @@ export function App() {
         onDone: (res) => {
           delete streamControllersRef.current[botId];
           setBots((prev) =>
-            prev.map((b) =>
-              b.id === botId
-                ? {
-                    ...b,
-                    status:
-                      res.assistantMessage.approval?.status === 'pending'
-                        ? 'waiting_approval'
-                        : 'idle',
-                    summaryStatus: res.summaryStatus,
-                    memoryFiles: res.memoryFiles,
-                    messages: b.messages.map((m) =>
-                      m.id === streamMsgId ? res.assistantMessage : m
-                    ),
-                  }
-                : b
-            )
+            prev.map((b) => {
+              if (b.id !== botId) return b;
+              let nextMessages = b.messages;
+              if (!isGroup && res.assistantMessage) {
+                nextMessages = b.messages.map((m) =>
+                  m.id === initialStreamId ? res.assistantMessage! : m
+                );
+              } else if (
+                isGroup &&
+                res.assistantMessage &&
+                res.assistantMessage.senderRole === 'system' &&
+                !b.messages.some((m) => m.id === res.assistantMessage!.id)
+              ) {
+                nextMessages = [...b.messages, res.assistantMessage];
+              }
+              return {
+                ...b,
+                status:
+                  res.assistantMessage?.approval?.status === 'pending'
+                    ? 'waiting_approval'
+                    : 'idle',
+                summaryStatus: res.summaryStatus,
+                memoryFiles: res.memoryFiles,
+                messages: nextMessages,
+              };
+            })
           );
           api
             .getBrowser(botId)
@@ -585,14 +665,17 @@ export function App() {
             .catch(() => {});
         },
         onError: (errMsg) => {
+          const targetId = activeStreamId;
           setBots((prev) =>
-            prev.map((b) =>
-              b.id === botId
-                ? {
-                    ...b,
-                    status: 'error',
-                    messages: b.messages.map((m) =>
-                      m.id === streamMsgId
+            prev.map((b) => {
+              if (b.id !== botId) return b;
+              const hasTarget = targetId && b.messages.some((m) => m.id === targetId);
+              return {
+                ...b,
+                status: 'error',
+                messages: hasTarget
+                  ? b.messages.map((m) =>
+                      m.id === targetId
                         ? {
                             ...m,
                             isStreaming: false,
@@ -600,10 +683,20 @@ export function App() {
                             content: errMsg,
                           }
                         : m
-                    ),
-                  }
-                : b
-            )
+                    )
+                  : [
+                      ...b.messages,
+                      {
+                        id: `err-${Date.now()}`,
+                        senderRole: 'bot',
+                        senderName: b.name,
+                        timestamp: nowTime(),
+                        content: errMsg,
+                        isError: true,
+                      },
+                    ],
+              };
+            })
           );
         },
       });
@@ -905,7 +998,14 @@ export function App() {
   const handleUpdateBot = (botId: string, patch: Partial<BotEntity>) => {
     setBots((prev) => prev.map((b) => (b.id === botId ? { ...b, ...patch } : b)));
     if (backendOnline) {
-      api.patchBot(botId, patch as Record<string, unknown>).catch(() => {});
+      const apiPatch: Record<string, unknown> = { ...(patch as Record<string, unknown>) };
+      if (Array.isArray(patch.members)) {
+        apiPatch.memberIds = patch.members
+          .map((m) => m.id)
+          .filter((id): id is string => Boolean(id));
+        delete apiPatch.members;
+      }
+      api.patchBot(botId, apiPatch).catch(() => {});
     }
   };
 
@@ -1673,6 +1773,7 @@ export function App() {
                 >
                   <InspectorPane
                     bot={activeBot}
+                    allBots={bots}
                     activeTab={inspectorTab}
                     availableModels={enabledModels}
                     allMcps={mcps}
@@ -1803,8 +1904,9 @@ export function App() {
       {showNewBotModal && (
         <NewBotModal
           availableModels={enabledModels}
+          existingBots={bots}
           onClose={() => setShowNewBotModal(false)}
-          onCreate={(newBot) => {
+          onCreate={(newBot, extra) => {
             if (backendOnline) {
               api
                 .createBot({
@@ -1814,6 +1916,9 @@ export function App() {
                   model: newBot.model,
                   avatarShape: newBot.avatarShape,
                   avatarColor: newBot.avatarColor,
+                  memberIds: extra?.memberIds,
+                  roomBulletin: newBot.roomBulletin,
+                  defaultResponder: newBot.defaultResponder,
                 })
                 .then((created) => {
                   setBots((prev) => [...prev, created]);

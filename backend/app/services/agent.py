@@ -1473,32 +1473,54 @@ async def _build_tools(
 
             colors = ["#60A5FA", "#34D399", "#F472B6", "#FBBF24", "#A78BFA"]
             shapes = ["brain", "rocket", "shield", "cat", "star"]
-            members = []
-            for idx, raw_m in enumerate([x.strip() for x in member_names.split(",") if x.strip()]):
-                members.append(
-                    {
-                        "name": raw_m,
-                        "role": role.strip(),
-                        "model": bot.model,
-                        "color": "text-zinc-800",
-                        "avatarShape": shapes[idx % len(shapes)],
-                        "avatarColor": colors[idx % len(colors)],
-                    }
-                )
-
             async with async_session_factory() as tool_db:
+                all_single = (await tool_db.execute(select(BotRow).where(BotRow.kind == "single"))).scalars().all()
+                by_name = {b.name.strip().lower(): b for b in all_single}
+                by_id = {b.id: b for b in all_single}
+                members = []
+                for idx, raw_m in enumerate([x.strip() for x in member_names.split(",") if x.strip()]):
+                    matched = by_id.get(raw_m) or by_name.get(raw_m.lower())
+                    if matched:
+                        members.append(
+                            {
+                                "id": matched.id,
+                                "name": matched.name,
+                                "role": matched.role,
+                                "model": matched.model,
+                                "color": "text-zinc-800",
+                                "avatarShape": matched.avatar_shape,
+                                "avatarColor": matched.avatar_color,
+                            }
+                        )
+                    else:
+                        members.append(
+                            {
+                                "name": raw_m,
+                                "role": role.strip(),
+                                "model": bot.model,
+                                "color": "text-zinc-800",
+                                "avatarShape": shapes[idx % len(shapes)],
+                                "avatarColor": colors[idx % len(colors)],
+                            }
+                        )
+                first_id = next((m.get("id") for m in members if m.get("id")), None)
                 grp = BotRow(
                     id=gid,
                     name=name.strip(),
                     kind="group",
                     avatar_text="GR",
                     role=role.strip(),
-                    summary_status=f"Комната · {len(members)} агента",
+                    summary_status=f"Комната · {len(members)} участн.",
                     model=bot.model,
                     provider_id=bot.provider_id,
                     status="idle",
                     workspace_dir=str(ws),
                     members_json=json.dumps(members, ensure_ascii=False),
+                    room_bulletin=f"Миссия комнаты: {role.strip()}",
+                    room_responder_json=json.dumps(
+                        {"kind": "member", "botId": first_id} if first_id else {"kind": "everyone"},
+                        ensure_ascii=False,
+                    ),
                     server_ids_json=json.dumps(["srv-local"]),
                     mcp_ids_json="[]",
                     vault_ids_json="[]",
@@ -1563,15 +1585,18 @@ async def _prepare_turn_context(
     bot: BotRow,
     user_text: str,
     model_id: str,
+    room: BotRow | None = None,
+    room_system_extra: str = "",
 ):
     profile = await db.get(UserProfileRow, 1)
-    checkpoint_text, active_rows, est_tokens = await load_active_context_messages(db, bot.id)
+    history_bot_id = room.id if room is not None else bot.id
+    checkpoint_text, active_rows, est_tokens = await load_active_context_messages(db, history_bot_id)
 
     # Automatic Codex/Gemini-style compaction when active context exceeds threshold
     threshold = profile.compact_threshold_tokens if profile and profile.compact_threshold_tokens else 400000
     if est_tokens >= threshold:
-        await compact_bot_history(db, bot, model_override=model_id)
-        checkpoint_text, active_rows, _ = await load_active_context_messages(db, bot.id)
+        await compact_bot_history(db, room or bot, model_override=model_id)
+        checkpoint_text, active_rows, _ = await load_active_context_messages(db, history_bot_id)
 
     allowed_server_ids = set(json.loads(bot.server_ids_json or "[]"))
     attached_mcp_ids = set(json.loads(bot.mcp_ids_json or "[]"))
@@ -1617,16 +1642,24 @@ async def _prepare_turn_context(
         return HumanMessage(content=raw_text)
 
     lc_messages: list[Any] = []
+    user_label = profile.name if profile else "User"
     for idx, row in enumerate(active_rows):
         is_latest = idx == len(active_rows) - 1
         if row.sender_role == "user":
-            lc_messages.append(_build_human_msg(row.content, allow_vision=is_latest))
+            raw_u = f"[{user_label}]: {row.content}" if room is not None else row.content
+            lc_messages.append(_build_human_msg(raw_u, allow_vision=is_latest))
         elif row.sender_role == "bot":
-            lc_messages.append(AIMessage(content=row.content))
-    if not lc_messages or not isinstance(lc_messages[-1], HumanMessage):
-        lc_messages.append(_build_human_msg(user_text, allow_vision=True))
+            if room is not None and row.sender_name != bot.name:
+                lc_messages.append(HumanMessage(content=f"[{row.sender_name}]: {row.content}"))
+            else:
+                lc_messages.append(AIMessage(content=row.content))
+    if not lc_messages or (room is None and not isinstance(lc_messages[-1], HumanMessage)):
+        raw_u = f"[{user_label}]: {user_text}" if room is not None else user_text
+        lc_messages.append(_build_human_msg(raw_u, allow_vision=True))
 
     system_prompt = _build_system_prompt(bot, profile, allowed_servers, attached_mcps, checkpoint_text)
+    if room_system_extra:
+        system_prompt = f"{system_prompt}\n{room_system_extra}"
     return profile, allowed_servers, attached_mcps, lc_messages, system_prompt
 
 
@@ -1733,9 +1766,12 @@ async def stream_bot_turn(
     user_text: str,
     model_override: str | None = None,
     reasoning_effort: str | None = None,
+    room: BotRow | None = None,
+    room_system_extra: str = "",
 ):
     """Stream token deltas, reasoning deltas, tool-call updates, and UI blocks as SSE JSON payloads."""
     model_id = model_override or bot.model
+    target_chat_id = room.id if room is not None else bot.id
     reply_id = f"b-{int(time.time() * 1000)}"
     tool_log: list[dict[str, Any]] = []
     blocks_log: list[dict[str, Any]] = []
@@ -1746,7 +1782,7 @@ async def stream_bot_turn(
     emitted_secret = False
 
     profile, allowed_servers, attached_mcps, lc_messages, system_prompt = await _prepare_turn_context(
-        db, bot, user_text, model_id
+        db, bot, user_text, model_id, room=room, room_system_extra=room_system_extra
     )
     recent_ctx = "\n".join(
         f"{'User' if isinstance(m, HumanMessage) else 'Assistant'}: {str(m.content)[:400]}"
@@ -1760,14 +1796,27 @@ async def stream_bot_turn(
     # Eagerly insert the assistant MessageRow at turn start so every tool call can be durably persisted immediately
     reply_row = MessageRow(
         id=reply_id,
-        bot_id=bot.id,
+        bot_id=target_chat_id,
         sender_role="bot",
         sender_name=bot.name,
         sender_badge=model_id,
+        sender_color=bot.avatar_color,
         content="",
     )
     db.add(reply_row)
     await db.commit()
+
+    if room is not None:
+        yield {
+            "type": "turn_start",
+            "messageId": reply_id,
+            "senderBotId": bot.id,
+            "senderName": bot.name,
+            "senderBadge": model_id,
+            "senderColor": bot.avatar_color,
+            "avatarShape": bot.avatar_shape,
+            "timestamp": reply_row.created_at.strftime("%H:%M") if reply_row.created_at else "",
+        }
 
     async def _flush_turn_row(
         final_text: str | None = None,
@@ -1800,11 +1849,16 @@ async def stream_bot_turn(
                 if pending_ui.get("secretRequest"):
                     row.secret_request_json = json.dumps(pending_ui["secretRequest"], ensure_ascii=False)
             if mark_idle:
-                b_row = await flush_db.get(BotRow, bot.id)
+                b_row = await flush_db.get(BotRow, target_chat_id)
                 if b_row:
-                    b_row.status = "idle"
+                    if room is None:
+                        b_row.status = "idle"
                     if content_val:
-                        b_row.summary_status = content_val.replace("\n", " ").strip()[:60]
+                        b_row.summary_status = (
+                            f"{bot.name}: {_clean_summary(content_val, 45)}"
+                            if room is not None
+                            else _clean_summary(content_val)
+                        )
             await flush_db.commit()
 
     llm = await build_chat_model(db, model_id=model_id, reasoning_effort=reasoning_effort)
@@ -1925,6 +1979,7 @@ async def stream_bot_turn(
                 "senderRole": "bot",
                 "senderName": bot.name,
                 "senderBadge": model_id,
+                "senderColor": bot.avatar_color,
                 "timestamp": reply_row.created_at.strftime("%H:%M") if reply_row.created_at else "",
                 "content": reply_text,
                 "reasoning": reasoning_text,
@@ -1937,7 +1992,7 @@ async def stream_bot_turn(
                 "secretRequest": pending_ui.get("secretRequest"),
             },
             "summaryStatus": bot.summary_status,
-            "memoryFiles": list_bot_files(bot.id),
+            "memoryFiles": list_bot_files(target_chat_id),
         }
     finally:
         # Update the already-created MessageRow cleanly on Stop/abort (or remove it if truly empty)

@@ -1107,6 +1107,73 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
       requestAnimationFrame(() => textareaRef.current?.focus());
     }
   };
+
+  // @mention autocomplete popover for group rooms
+  const [mentionIdx, setMentionIdx] = useState(0);
+  const [mentionDismissed, setMentionDismissed] = useState(false);
+
+  const mentionMatch = useMemo(() => {
+    if (bot.kind !== 'group' || mentionDismissed || matchedSlashCommands.length > 0) return null;
+    const m = input.match(/(?:^|\s)@([^\s@]*)$/);
+    if (!m) return null;
+    const query = m[1].toLowerCase();
+    const start = input.length - m[1].length - 1;
+    return { query, start };
+  }, [bot.kind, input, mentionDismissed, matchedSlashCommands.length]);
+
+  const matchedMentions = useMemo(() => {
+    if (!mentionMatch) return [];
+    const q = mentionMatch.query;
+    const items: {
+      key: string;
+      insert: string;
+      label: string;
+      sub: string;
+      avatarShape?: BotEntity['avatarShape'];
+      avatarColor?: string;
+    }[] = [
+      ...(bot.members ?? []).map((m) => ({
+        key: m.id ?? m.name,
+        insert: `@${m.name} `,
+        label: `@${m.name}`,
+        sub: m.model,
+        avatarShape: m.avatarShape,
+        avatarColor: m.avatarColor,
+      })),
+      {
+        key: 'everyone',
+        insert: '@everyone ',
+        label: '@everyone',
+        sub: 'Ответят все участники по очереди',
+      },
+    ];
+    return items.filter((it) => it.label.slice(1).toLowerCase().includes(q));
+  }, [mentionMatch, bot.members]);
+
+  useEffect(() => {
+    setMentionIdx(0);
+    if (!/(?:^|\s)@[^\s@]*$/.test(input)) setMentionDismissed(false);
+  }, [input]);
+
+  const applyMention = (item: (typeof matchedMentions)[number]) => {
+    if (!mentionMatch) return;
+    const next = input.slice(0, mentionMatch.start) + item.insert;
+    setInput(next);
+    setMentionDismissed(false);
+    requestAnimationFrame(() => textareaRef.current?.focus());
+  };
+
+  const roomResponderHint = useMemo(() => {
+    if (bot.kind !== 'group') return null;
+    const dr = bot.defaultResponder;
+    if (dr?.kind === 'everyone') return 'Все по очереди · @имя';
+    if (dr?.kind === 'mentions') return 'Только по @упоминанию';
+    const lead =
+      (dr?.kind === 'member'
+        ? bot.members?.find((m) => m.id === dr.botId)
+        : bot.members?.[0]) ?? bot.members?.[0];
+    return lead ? `Отвечает ${lead.name} · @имя или @everyone` : 'Добавь участников в профиле';
+  }, [bot.kind, bot.defaultResponder, bot.members]);
   const [isRecording, setIsRecording] = useState(false);
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
@@ -1715,6 +1782,51 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
               })}
             </div>
           )}
+          {matchedMentions.length > 0 && (
+            <div className="absolute bottom-full left-0 right-0 mb-1.5 rounded-xl bg-white border border-zinc-200 shadow-xl z-30 overflow-hidden py-1 max-h-56 overflow-y-auto">
+              <div className="px-3 py-1 text-[10.5px] font-medium text-zinc-400">
+                Упомянуть участника
+              </div>
+              {matchedMentions.map((item, i) => {
+                const active = i === mentionIdx;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onMouseEnter={() => setMentionIdx(i)}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      applyMention(item);
+                    }}
+                    className={`w-full px-3 py-1.5 text-left flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+                      active ? 'bg-zinc-100 text-zinc-900' : 'text-zinc-700 hover:bg-zinc-50'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      {item.avatarShape ? (
+                        <BotAvatar
+                          shape={item.avatarShape}
+                          color={item.avatarColor}
+                          size={20}
+                          still={true}
+                        />
+                      ) : (
+                        <span className="w-5 h-5 rounded-full bg-zinc-200 text-zinc-700 text-[10px] font-bold flex items-center justify-center shrink-0">
+                          @
+                        </span>
+                      )}
+                      <span className="font-mono text-xs font-semibold text-zinc-900 truncate">
+                        {item.label}
+                      </span>
+                    </div>
+                    <span className="font-mono text-[10.5px] text-zinc-400 truncate max-w-[180px]">
+                      {item.sub}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
           {voiceError && (
             <div className="px-3.5 pt-2 text-[11px] text-red-600 flex items-center justify-between gap-2">
               <span className="truncate">{voiceError}</span>
@@ -1804,6 +1916,31 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                   return;
                 }
               }
+              if (matchedMentions.length > 0) {
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  setMentionIdx((i) => (i + 1) % matchedMentions.length);
+                  return;
+                }
+                if (e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  setMentionIdx(
+                    (i) => (i - 1 + matchedMentions.length) % matchedMentions.length
+                  );
+                  return;
+                }
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setMentionDismissed(true);
+                  return;
+                }
+                if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') {
+                  e.preventDefault();
+                  const chosen = matchedMentions[mentionIdx] ?? matchedMentions[0];
+                  if (chosen) applyMention(chosen);
+                  return;
+                }
+              }
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
                 handleSend();
@@ -1831,6 +1968,12 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
               >
                 <Plus className="w-4 h-4" />
               </button>
+
+              {bot.kind === 'group' && roomResponderHint && (
+                <span className="text-[11px] text-zinc-400 truncate px-1.5 select-none">
+                  {roomResponderHint}
+                </span>
+              )}
 
               {bot.kind === 'single' && (
                 <div ref={modelPickerRef} className="relative min-w-0">

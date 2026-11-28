@@ -18,6 +18,7 @@ from app.routers.workspace import serialize_bot
 from app.schemas import BotCreateIn, BotPatchIn, ChatSendIn, MemoryFileSaveIn
 from app.services.agent import _append_audit_log, _run_local_command, run_bot_turn, stream_bot_turn
 from app.services.compaction import compact_bot_history
+from app.services.room import serialize_room_members, stream_room_turn
 from app.services.ssh_manager import run_ssh_command
 from app.services.vault import vault_crypto
 from app.services.workspace import (
@@ -39,6 +40,33 @@ async def create_bot(body: BotCreateIn, db: AsyncSession = Depends(get_db)) -> d
     write_bot_file(bid, "RULES.md", "# Bot Rules\n\n- Follow global RULES.md.\n")
     write_bot_file(bid, "MEMORY.md", "# Long-Term Memory\n\n")
 
+    members_json: str | None = None
+    room_responder_json: str | None = None
+    effective_model = body.model
+    bot_map: dict[str, BotRow] | None = None
+    summary_status = "Готов к задачам"
+    welcome_text = f"Бот «{body.name.strip()}» создан ({body.model})."
+
+    if body.kind == "group":
+        all_single = (await db.execute(select(BotRow).where(BotRow.kind == "single"))).scalars().all()
+        bot_map = {b.id: b for b in all_single}
+        wanted_ids = body.memberIds or []
+        selected_members = [bot_map[mid] for mid in wanted_ids if mid in bot_map]
+        if not selected_members and all_single:
+            selected_members = [all_single[0]]
+        members_json = json.dumps(serialize_room_members(selected_members), ensure_ascii=False)
+        if body.defaultResponder:
+            room_responder_json = json.dumps(body.defaultResponder, ensure_ascii=False)
+        elif selected_members:
+            room_responder_json = json.dumps({"kind": "member", "botId": selected_members[0].id}, ensure_ascii=False)
+        else:
+            room_responder_json = json.dumps({"kind": "everyone"}, ensure_ascii=False)
+        if not effective_model or effective_model == "multi-model":
+            effective_model = selected_members[0].model if selected_members else "deepseek-chat"
+        names_str = ", ".join(m.name for m in selected_members) if selected_members else "нет участников"
+        summary_status = f"Комната · {len(selected_members)} участн."
+        welcome_text = f"Комната «{body.name.strip()}» создана. Участники: {names_str}."
+
     row = BotRow(
         id=bid,
         name=body.name.strip(),
@@ -46,12 +74,15 @@ async def create_bot(body: BotCreateIn, db: AsyncSession = Depends(get_db)) -> d
         avatar_text=initials,
         avatar_shape=body.avatarShape,
         avatar_color=body.avatarColor,
-        role=body.role.strip() or "Personal AI Agent",
-        summary_status="Готов к задачам",
-        model=body.model,
+        role=body.role.strip() or ("Мультиагентная комната" if body.kind == "group" else "Personal AI Agent"),
+        summary_status=summary_status,
+        model=effective_model,
         provider_id="prov-env-default",
         status="idle",
         workspace_dir=str(ws_dir),
+        members_json=members_json,
+        room_bulletin=(body.roomBulletin or "").strip(),
+        room_responder_json=room_responder_json,
         server_ids_json=json.dumps(["srv-local"]),
         mcp_ids_json="[]",
         vault_ids_json="[]",
@@ -62,13 +93,13 @@ async def create_bot(body: BotCreateIn, db: AsyncSession = Depends(get_db)) -> d
         bot_id=bid,
         sender_role="system",
         sender_name="vpbot",
-        content=f"Бот «{row.name}» создан ({row.model}).",
+        content=welcome_text,
     )
     db.add(welcome)
     await db.commit()
 
     prov = await db.get(ProviderRow, row.provider_id)
-    return serialize_bot(row, [welcome], prov.name if prov else "Default")
+    return serialize_bot(row, [welcome], prov.name if prov else "Default", bot_map=bot_map)
 
 
 @router.patch("/{bot_id}")
@@ -105,6 +136,17 @@ async def patch_bot(
         row.goal_json = json.dumps(body.goal, ensure_ascii=False)
     if body.browserEngine is not None:
         row.browser_engine = body.browserEngine
+    if body.roomBulletin is not None:
+        row.room_bulletin = body.roomBulletin
+    if body.defaultResponder is not None:
+        row.room_responder_json = json.dumps(body.defaultResponder, ensure_ascii=False)
+    if body.memberIds is not None and row.kind == "group":
+        all_single = (await db.execute(select(BotRow).where(BotRow.kind == "single"))).scalars().all()
+        by_id = {b.id: b for b in all_single}
+        selected = [by_id[mid] for mid in body.memberIds if mid in by_id]
+        row.members_json = json.dumps(serialize_room_members(selected), ensure_ascii=False)
+        if selected and (not row.model or row.model == "multi-model"):
+            row.model = selected[0].model
 
     await db.commit()
     return {"ok": True}
@@ -284,24 +326,33 @@ async def send_message_stream(
                 yield f"data: {json.dumps({'type': 'error', 'message': 'Bot not found'}, ensure_ascii=False)}\n\n"
                 return
             try:
-                effective_text = body.content
-                if effective_text.strip().lower().startswith("/goal"):
-                    goal_desc = effective_text.strip()[5:].strip()
-                    if goal_desc:
-                        effective_text = (
-                            f"[SLASH COMMAND /goal] The user is setting a formal Goal for you: \"{goal_desc}\".\n"
-                            "1. Immediately call `set_bot_goal` with a clear title and concrete comma-separated acceptance criteria.\n"
-                            "2. Begin executing the goal thoroughly until all criteria are genuinely satisfied.\n"
-                            "3. Call `evaluate_goal_with_judge` with your verified evidence before concluding."
-                        )
-                async for payload in stream_bot_turn(
-                    stream_db,
-                    stream_bot,
-                    user_text=effective_text,
-                    model_override=body.model,
-                    reasoning_effort=body.reasoningEffort,
-                ):
-                    yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+                if stream_bot.kind == "group":
+                    async for payload in stream_room_turn(
+                        stream_db,
+                        stream_bot,
+                        user_text=body.content,
+                        reasoning_effort=body.reasoningEffort,
+                    ):
+                        yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+                else:
+                    effective_text = body.content
+                    if effective_text.strip().lower().startswith("/goal"):
+                        goal_desc = effective_text.strip()[5:].strip()
+                        if goal_desc:
+                            effective_text = (
+                                f"[SLASH COMMAND /goal] The user is setting a formal Goal for you: \"{goal_desc}\".\n"
+                                "1. Immediately call `set_bot_goal` with a clear title and concrete comma-separated acceptance criteria.\n"
+                                "2. Begin executing the goal thoroughly until all criteria are genuinely satisfied.\n"
+                                "3. Call `evaluate_goal_with_judge` with your verified evidence before concluding."
+                            )
+                    async for payload in stream_bot_turn(
+                        stream_db,
+                        stream_bot,
+                        user_text=effective_text,
+                        model_override=body.model,
+                        reasoning_effort=body.reasoningEffort,
+                    ):
+                        yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
             except Exception as exc:
                 stream_bot.status = "error"
                 await stream_db.commit()

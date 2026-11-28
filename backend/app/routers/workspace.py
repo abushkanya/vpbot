@@ -44,7 +44,43 @@ def serialize_bot(
     messages: list[MessageRow],
     provider_name: str,
     browser_state: dict | None = None,
+    bot_map: dict[str, BotRow] | None = None,
 ) -> dict:
+    raw_members = json.loads(b.members_json) if b.members_json else None
+    hydrated_members = None
+    if isinstance(raw_members, list):
+        hydrated_members = []
+        for m in raw_members:
+            if not isinstance(m, dict):
+                continue
+            mid = m.get("id")
+            live = bot_map.get(mid) if (bot_map and mid) else None
+            if live:
+                hydrated_members.append(
+                    {
+                        "id": live.id,
+                        "name": live.name,
+                        "role": live.role,
+                        "model": live.model,
+                        "color": m.get("color") or "text-zinc-800",
+                        "avatarShape": live.avatar_shape,
+                        "avatarColor": live.avatar_color,
+                    }
+                )
+            else:
+                hydrated_members.append(m)
+
+    default_responder = None
+    if b.kind == "group":
+        if b.room_responder_json:
+            try:
+                default_responder = json.loads(b.room_responder_json)
+            except Exception:
+                default_responder = None
+        if not default_responder:
+            first_id = next((m.get("id") for m in (hydrated_members or []) if m.get("id")), None)
+            default_responder = {"kind": "member", "botId": first_id} if first_id else {"kind": "everyone"}
+
     return {
         "id": b.id,
         "name": b.name,
@@ -63,7 +99,9 @@ def serialize_bot(
         "workspaceDir": b.workspace_dir,
         "memoryLimitKb": b.memory_limit_kb,
         "goal": json.loads(b.goal_json) if b.goal_json else None,
-        "members": json.loads(b.members_json) if b.members_json else None,
+        "members": hydrated_members,
+        "roomBulletin": b.room_bulletin or "",
+        "defaultResponder": default_responder,
         "mcpIds": json.loads(b.mcp_ids_json or "[]"),
         "serverIds": json.loads(b.server_ids_json or "[]"),
         "vaultIds": json.loads(b.vault_ids_json or "[]"),
@@ -133,6 +171,7 @@ async def bootstrap(db: AsyncSession = Depends(get_db)) -> dict:
     triggers = (await db.execute(select(TriggerRuleRow))).scalars().all()
     apps = (await db.execute(select(PublishedAppRow))).scalars().all()
 
+    bot_map = {b.id: b for b in bots}
     bot_name_map = {b.id: b.name for b in bots}
     serialized_bots = []
     for b in bots:
@@ -143,6 +182,7 @@ async def bootstrap(db: AsyncSession = Depends(get_db)) -> dict:
                 msgs_by_bot.get(b.id, []),
                 provider_map.get(b.provider_id, "OpenAI-compatible"),
                 browser_state=br_state,
+                bot_map=bot_map,
             )
         )
 

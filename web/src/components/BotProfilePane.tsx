@@ -25,6 +25,7 @@ import { api } from '../lib/api';
 
 interface BotProfilePaneProps {
   bot: BotEntity;
+  allBots?: BotEntity[];
   availableModels: string[];
   allServers: ServerNode[];
   allMcps: McpServer[];
@@ -83,6 +84,7 @@ function fmtTokens(n: number) {
 
 export const BotProfilePane: React.FC<BotProfilePaneProps> = ({
   bot,
+  allBots = [],
   availableModels,
   allServers,
   allMcps,
@@ -117,6 +119,47 @@ export const BotProfilePane: React.FC<BotProfilePaneProps> = ({
 
   // Usage hover
   const [hoverDayIdx, setHoverDayIdx] = useState<number | null>(null);
+
+  // Group room bulletin draft
+  const [bulletinDraft, setBulletinDraft] = useState(bot.roomBulletin ?? '');
+  const [bulletinSaved, setBulletinSaved] = useState(false);
+  useEffect(() => {
+    setBulletinDraft(bot.roomBulletin ?? '');
+  }, [bot.id, bot.roomBulletin]);
+
+  const singleBots = allBots.filter((b) => b.kind === 'single');
+  const currentMemberIds = (bot.members ?? [])
+    .map((m) => m.id)
+    .filter((id): id is string => Boolean(id));
+
+  const handleToggleRoomMember = (target: BotEntity) => {
+    const exists = currentMemberIds.includes(target.id);
+    const nextIds = exists
+      ? currentMemberIds.filter((id) => id !== target.id)
+      : [...currentMemberIds, target.id];
+    const nextMembers = nextIds
+      .map((id) => singleBots.find((b) => b.id === id))
+      .filter((b): b is BotEntity => Boolean(b))
+      .map((b) => ({
+        id: b.id,
+        name: b.name,
+        role: b.role,
+        model: b.model,
+        color: 'text-zinc-800',
+        avatarShape: b.avatarShape,
+        avatarColor: b.avatarColor,
+      }));
+    const nextResponder =
+      bot.defaultResponder?.kind === 'member' && !nextIds.includes(bot.defaultResponder.botId)
+        ? nextIds[0]
+          ? { kind: 'member' as const, botId: nextIds[0] }
+          : { kind: 'everyone' as const }
+        : bot.defaultResponder;
+    onUpdateBot({
+      members: nextMembers,
+      ...(nextResponder ? { defaultResponder: nextResponder } : {}),
+    });
+  };
 
   const isOrchestrator = bot.isOrchestrator ?? Boolean(bot.pinned && bot.kind === 'single');
   const workspaceDir = bot.workspaceDir ?? `~/.vpbot/bots/${bot.id.replace(/^bot-/, '')}`;
@@ -336,6 +379,125 @@ export const BotProfilePane: React.FC<BotProfilePaneProps> = ({
           </label>
         )}
       </section>
+
+      {/* 1.5 GROUP ROOM SETTINGS */}
+      {bot.kind === 'group' && (
+        <section className="p-4 space-y-3.5">
+          <div className="text-[11px] font-medium text-zinc-400 uppercase tracking-wide">
+            Настройки комнаты
+          </div>
+
+          {/* Room members */}
+          <div className="space-y-1.5">
+            <div className="text-zinc-600 font-medium">
+              Участники ({currentMemberIds.length})
+            </div>
+            <div className="space-y-1 max-h-48 overflow-y-auto">
+              {singleBots.map((sb) => {
+                const active = currentMemberIds.includes(sb.id);
+                return (
+                  <button
+                    key={sb.id}
+                    type="button"
+                    onClick={() => handleToggleRoomMember(sb)}
+                    className={`w-full px-2.5 py-1.5 rounded-lg border flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ${
+                      active
+                        ? 'border-zinc-900 bg-zinc-50'
+                        : 'border-zinc-200 hover:bg-zinc-50/60'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <BotAvatar
+                        shape={sb.avatarShape}
+                        color={sb.avatarColor}
+                        size={22}
+                        still={true}
+                      />
+                      <div className="min-w-0">
+                        <div className="text-xs font-medium text-zinc-900 truncate">
+                          {sb.name}
+                        </div>
+                        <div className="text-[10px] font-mono text-zinc-400 truncate">
+                          {sb.model}
+                        </div>
+                      </div>
+                    </div>
+                    {active && <Check className="w-3.5 h-3.5 text-zinc-900 shrink-0" />}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Default responder */}
+          <div className="space-y-1.5">
+            <div className="text-zinc-600 font-medium">Кто отвечает без @упоминания</div>
+            <Select
+              value={
+                bot.defaultResponder?.kind === 'everyone'
+                  ? 'everyone'
+                  : bot.defaultResponder?.kind === 'mentions'
+                  ? 'mentions'
+                  : bot.defaultResponder?.kind === 'member'
+                  ? `member:${bot.defaultResponder.botId}`
+                  : currentMemberIds[0]
+                  ? `member:${currentMemberIds[0]}`
+                  : 'everyone'
+              }
+              options={[
+                ...(bot.members ?? [])
+                  .filter((m) => m.id)
+                  .map((m) => ({
+                    value: `member:${m.id}`,
+                    label: `Лид: ${m.name}`,
+                  })),
+                { value: 'everyone', label: 'Все по очереди' },
+                { value: 'mentions', label: 'Только по @упоминанию' },
+              ]}
+              onChange={(val) => {
+                if (val === 'everyone') {
+                  onUpdateBot({ defaultResponder: { kind: 'everyone' } });
+                } else if (val === 'mentions') {
+                  onUpdateBot({ defaultResponder: { kind: 'mentions' } });
+                } else if (val.startsWith('member:')) {
+                  onUpdateBot({
+                    defaultResponder: { kind: 'member', botId: val.slice('member:'.length) },
+                  });
+                }
+              }}
+              className="w-full py-1.5"
+            />
+          </div>
+
+          {/* Room bulletin */}
+          <div className="space-y-1.5">
+            <div className="text-zinc-600 font-medium">Общие инструкции (Bulletin)</div>
+            <textarea
+              value={bulletinDraft}
+              onChange={(e) => setBulletinDraft(e.target.value)}
+              rows={4}
+              placeholder="Инструкции, которые видят все участники комнаты…"
+              className="w-full text-[11.5px] leading-relaxed text-zinc-800 bg-white border border-zinc-200 rounded-lg p-2 focus:outline-none focus:border-zinc-400 resize-y"
+            />
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="text-emerald-600">
+                {bulletinSaved ? 'Сохранено' : ''}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  onUpdateBot({ roomBulletin: bulletinDraft });
+                  setBulletinSaved(true);
+                  setTimeout(() => setBulletinSaved(false), 1300);
+                }}
+                className="px-2.5 py-1 rounded-md bg-zinc-900 hover:bg-zinc-800 text-white font-medium cursor-pointer"
+              >
+                Сохранить
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* 2. MODEL & WORKSPACE */}
       <section className="p-4 space-y-3">

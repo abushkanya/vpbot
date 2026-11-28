@@ -134,6 +134,9 @@ export const api = {
     model: string;
     avatarShape?: string;
     avatarColor?: string;
+    memberIds?: string[];
+    roomBulletin?: string;
+    defaultResponder?: BotEntity['defaultResponder'];
   }) => req<BotEntity>('/api/bots', { method: 'POST', body: JSON.stringify(body) }),
 
   patchBot: (botId: string, patch: Record<string, unknown>) =>
@@ -205,8 +208,22 @@ export const api = {
       onBlock?: (block: NonNullable<BotEntity['messages'][number]['blocks']>[number]) => void;
       onApproval?: (approval: NonNullable<BotEntity['messages'][number]['approval']>) => void;
       onSecretRequest?: (req: NonNullable<BotEntity['messages'][number]['secretRequest']>) => void;
-      onDone: (payload: {
+      onTurnStart?: (payload: {
+        messageId: string;
+        senderBotId: string;
+        senderName: string;
+        senderBadge: string;
+        senderColor?: string;
+        avatarShape?: string;
+        timestamp?: string;
+      }) => void;
+      onTurnDone?: (payload: {
         assistantMessage: BotEntity['messages'][number];
+        summaryStatus: string;
+      }) => void;
+      onTurnPass?: (messageId: string) => void;
+      onDone: (payload: {
+        assistantMessage: BotEntity['messages'][number] | null;
         summaryStatus: string;
         memoryFiles: BotEntity['memoryFiles'];
       }) => void;
@@ -254,7 +271,13 @@ export const api = {
           if (!line.startsWith('data:')) continue;
           try {
             const ev = JSON.parse(line.slice(5).trim());
-            if (ev.type === 'token' && typeof ev.delta === 'string') {
+            if (ev.type === 'turn_start') {
+              opts.onTurnStart?.(ev);
+            } else if (ev.type === 'turn_done' && ev.assistantMessage) {
+              opts.onTurnDone?.(ev);
+            } else if (ev.type === 'turn_pass' && ev.messageId) {
+              opts.onTurnPass?.(ev.messageId);
+            } else if (ev.type === 'token' && typeof ev.delta === 'string') {
               opts.onToken(ev.delta);
             } else if (ev.type === 'reasoning' && typeof ev.delta === 'string') {
               opts.onReasoning?.(ev.delta);

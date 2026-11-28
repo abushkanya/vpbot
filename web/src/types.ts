@@ -299,6 +299,21 @@ export interface BotGoal {
   startedAt: string;
 }
 
+export type RoomDefaultResponder =
+  | { kind: 'member'; botId: string }
+  | { kind: 'everyone' }
+  | { kind: 'mentions' };
+
+export interface RoomMember {
+  id?: string;
+  name: string;
+  role: string;
+  model: string;
+  color: string;
+  avatarShape?: AvatarShape;
+  avatarColor?: string;
+}
+
 export interface BotEntity {
   id: string;
   name: string;
@@ -318,14 +333,9 @@ export interface BotEntity {
   workspaceDir?: string;
   memoryLimitKb?: number;
   goal?: BotGoal;
-  members?: {
-    name: string;
-    role: string;
-    model: string;
-    color: string;
-    avatarShape?: AvatarShape;
-    avatarColor?: string;
-  }[];
+  members?: RoomMember[];
+  roomBulletin?: string;
+  defaultResponder?: RoomDefaultResponder;
   mcpIds: string[];
   serverIds: string[];
   vaultIds?: string[];
