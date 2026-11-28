@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Menu, X } from 'lucide-react';
 import {
   INITIAL_APPS,
   INITIAL_BOTS,
@@ -112,7 +111,7 @@ export function App() {
   }, [inspectorWidth]);
   const [openedDoc, setOpenedDoc] = useState<OpenedDocument | null>(null);
   const [annotations, setAnnotations] = useState<DocumentAnnotation[]>([]);
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [mobileScreen, setMobileScreen] = useState<'list' | 'detail'>('list');
   const [showNewBotModal, setShowNewBotModal] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(initialRoute.settingsOpen);
 
@@ -1588,72 +1587,46 @@ export function App() {
 
   return (
     <div className="h-dvh w-screen overflow-hidden bg-white flex flex-col">
-      {/* Mobile Header */}
-      <div className="lg:hidden h-12 px-3 border-b border-zinc-200/70 flex items-center justify-between bg-[#FBFBFB] shrink-0">
-        <button
-          onClick={() => setMobileMenuOpen((v) => !v)}
-          className="w-8 h-8 rounded-lg hover:bg-zinc-200/60 text-zinc-700 flex items-center justify-center"
-        >
-          {mobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
-        </button>
-        <span className="font-medium text-sm text-zinc-900">
-          {activeSection === 'chat' ? activeBot.name : activeSection}
-        </span>
-        <div className="w-8" />
-      </div>
-
       {/* Main Resizable Split Workspace */}
       <div className="flex-1 min-h-0 flex relative overflow-hidden">
-        {/* Mobile Sidebar Drawer */}
-        {mobileMenuOpen && (
-          <div className="lg:hidden fixed inset-0 z-40 flex">
-            <div className="w-64 h-full shadow-xl">
-              <Sidebar
-                bots={bots}
-                activeBotId={activeBotId}
-                activeSection={activeSection}
-                userName={userProfile.name}
-                userAvatarUrl={userProfile.avatarUrl}
-                onSelectBot={(id) => {
-                  setActiveBotId(id);
-                  setMobileMenuOpen(false);
-                }}
-                onSelectSection={(sec) => {
-                  setActiveSection(sec);
-                  setMobileMenuOpen(false);
-                }}
-                onOpenNewBot={() => {
-                  setMobileMenuOpen(false);
-                  setShowNewBotModal(true);
-                }}
-                onOpenSettings={() => {
-                  setMobileMenuOpen(false);
-                  setShowSettingsModal(true);
-                }}
-                theme={theme}
-                onToggleTheme={() =>
-                  setTheme((prev) => {
-                    const isDark =
-                      prev === 'dark' ||
-                      (prev === 'system' &&
-                        window.matchMedia('(prefers-color-scheme: dark)').matches);
-                    return isDark ? 'light' : 'dark';
-                  })
-                }
-                onLogout={() => {
-                  setMobileMenuOpen(false);
-                  handleLogout();
-                }}
-              />
-            </div>
-            <div
-              className="flex-1 bg-zinc-900/15"
-              onClick={() => setMobileMenuOpen(false)}
+        {/* Mobile Full-Screen Bot/Room List (Telegram-style home screen) */}
+        {mobileScreen === 'list' && (
+          <div className="lg:hidden w-full h-full overflow-hidden">
+            <Sidebar
+              bots={bots}
+              activeBotId={activeBotId}
+              activeSection={activeSection}
+              userName={userProfile.name}
+              userAvatarUrl={userProfile.avatarUrl}
+              onSelectBot={(id) => {
+                setActiveBotId(id);
+                setActiveSection('chat');
+                setInspectorOpen(false);
+                setMobileScreen('detail');
+              }}
+              onSelectSection={(sec) => {
+                setActiveSection(sec);
+                setInspectorOpen(false);
+                setMobileScreen('detail');
+              }}
+              onOpenNewBot={() => setShowNewBotModal(true)}
+              onOpenSettings={() => setShowSettingsModal(true)}
+              theme={theme}
+              onToggleTheme={() =>
+                setTheme((prev) => {
+                  const isDark =
+                    prev === 'dark' ||
+                    (prev === 'system' &&
+                      window.matchMedia('(prefers-color-scheme: dark)').matches);
+                  return isDark ? 'light' : 'dark';
+                })
+              }
+              onLogout={handleLogout}
             />
           </div>
         )}
 
-        {/* Left Resizable Sidebar */}
+        {/* Left Resizable Sidebar (Desktop) */}
         <div
           className="hidden lg:block h-full shrink-0 overflow-hidden"
           style={{ width: sidebarWidth }}
@@ -1692,10 +1665,18 @@ export function App() {
         {/* Center + Right Columns */}
         {activeSection === 'chat' ? (
           <>
-            <div className="flex-1 min-w-0 h-full overflow-hidden">
+            <div
+              className={`${
+                mobileScreen === 'list' ? 'hidden lg:block' : 'block'
+              } flex-1 min-w-0 h-full overflow-hidden`}
+            >
               <ChatPane
                 bot={activeBot}
                 userName={userProfile.name}
+                onMobileBack={() => {
+                  setInspectorOpen(false);
+                  setMobileScreen('list');
+                }}
                 availableModels={enabledModels}
                 reasoningLevels={(() => {
                   const prov = providers.find((p) =>
@@ -1770,15 +1751,20 @@ export function App() {
             {/* 4th Column: Bot Inspector (Console / Browser / Files / Access) */}
             {inspectorOpen && (
               <>
-                {/* Right Resize Handle */}
+                {/* Right Resize Handle (Desktop) */}
                 <div
                   onMouseDown={(e) => startDragResize('right', e)}
                   title="Потяни для изменения ширины"
                   className="hidden lg:block w-1 -mr-0.5 cursor-col-resize hover:bg-blue-400/50 active:bg-blue-500/60 transition-colors shrink-0 z-10"
                 />
+                {/* Desktop Split + Mobile Full-Screen Overlay */}
                 <div
-                  className="hidden lg:block h-full shrink-0 overflow-hidden"
-                  style={{ width: inspectorWidth }}
+                  className="fixed inset-0 z-40 bg-white lg:static lg:inset-auto lg:z-auto lg:h-full lg:shrink-0 overflow-hidden"
+                  style={
+                    typeof window !== 'undefined' && window.innerWidth >= 1024
+                      ? { width: inspectorWidth }
+                      : undefined
+                  }
                 >
                   <InspectorPane
                     bot={activeBot}
@@ -1831,14 +1817,21 @@ export function App() {
             )}
           </>
         ) : (
-          <div className="flex-1 min-w-0 h-full overflow-hidden">
+          <div
+            className={`${
+              mobileScreen === 'list' ? 'hidden lg:flex' : 'flex'
+            } flex-1 min-w-0 h-full overflow-hidden`}
+          >
             <WorkspacePages
               section={activeSection}
               bots={bots}
               triggers={triggers}
               apps={apps}
               mcps={mcps}
-              onBackToChat={() => setActiveSection('chat')}
+              onBackToChat={() => {
+                setActiveSection('chat');
+                setMobileScreen('list');
+              }}
               onToggleTrigger={(id) => {
                 setTriggers((prev) =>
                   prev.map((t) => (t.id === id ? { ...t, enabled: !t.enabled } : t))

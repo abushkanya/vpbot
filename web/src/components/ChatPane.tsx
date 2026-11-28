@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   ArrowDown,
+  ArrowLeft,
   ArrowUp,
   Check,
   ChevronDown,
@@ -42,6 +43,7 @@ import { api } from '../lib/api';
 interface ChatPaneProps {
   bot: BotEntity;
   userName?: string;
+  onMobileBack?: () => void;
   availableModels: string[];
   reasoningLevels: ReasoningLevel[];
   inspectorOpen: boolean;
@@ -821,8 +823,8 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
     const matchedMember = bot.members?.find((m) => m.name === msg.senderName);
 
     return (
-      <div className="flex items-start gap-3">
-        <div className="mt-0.5 shrink-0">
+      <div className="flex items-start gap-2.5 md:gap-3">
+        <div className="hidden md:block mt-0.5 shrink-0">
           <BotAvatar
             shape={matchedMember?.avatarShape ?? bot.avatarShape ?? 'ghost'}
             color={matchedMember?.avatarColor ?? bot.avatarColor ?? '#60A5FA'}
@@ -831,7 +833,13 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
           />
         </div>
         <div className="min-w-0 flex-1">
-          <div className="flex items-baseline gap-2 mb-1 select-none">
+          <div className="flex items-center gap-2 mb-1 select-none">
+            {bot.kind === 'group' && (
+              <span
+                className="md:hidden w-2 h-2 rounded-full shrink-0"
+                style={{ backgroundColor: matchedMember?.avatarColor ?? bot.avatarColor ?? '#60A5FA' }}
+              />
+            )}
             <span className="text-[13px] font-semibold text-zinc-900">
               {msg.senderName}
             </span>
@@ -1053,6 +1061,7 @@ const WINDOW_SIZE = 2000;
 export const ChatPane: React.FC<ChatPaneProps> = ({
   bot,
   userName,
+  onMobileBack,
   availableModels,
   reasoningLevels,
   inspectorOpen,
@@ -1528,9 +1537,19 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
 
   return (
     <section className="flex flex-col h-full bg-white min-w-0">
-      {/* Minimal Header */}
-      <header className="h-13 px-5 border-b border-zinc-200/70 flex items-center justify-between gap-3 shrink-0">
-        <div className="flex items-center gap-2.5 min-w-0">
+      {/* Minimal Unified Header (Mobile + Desktop) */}
+      <header className="h-13 px-3 lg:px-5 border-b border-zinc-200/70 flex items-center justify-between gap-2 lg:gap-3 shrink-0">
+        <div className="flex items-center gap-2 lg:gap-2.5 min-w-0">
+          {onMobileBack && (
+            <button
+              type="button"
+              onClick={onMobileBack}
+              title="Назад к списку"
+              className="lg:hidden w-8 h-8 -ml-1 rounded-lg text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 flex items-center justify-center shrink-0 cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </button>
+          )}
           {bot.kind === 'group' ? (
             <GroupAvatarCluster members={bot.members} />
           ) : (
@@ -1538,7 +1557,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
               shape={bot.avatarShape}
               color={bot.avatarColor}
               status={bot.status}
-              size={30}
+              size={28}
             />
           )}
           <div className="min-w-0 flex items-baseline gap-2">
@@ -1559,7 +1578,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
           <button
             onClick={() => setFullWidth((v) => !v)}
             title={fullWidth ? 'Компактная ширина чата' : 'Растянуть чат на всю ширину'}
-            className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
+            className={`hidden lg:flex w-8 h-8 rounded-lg items-center justify-center transition-colors cursor-pointer ${
               fullWidth
                 ? 'bg-zinc-100 text-zinc-900'
                 : 'text-zinc-400 hover:text-zinc-900 hover:bg-zinc-100'
@@ -1573,7 +1592,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
           </button>
           <button
             onClick={onToggleInspector}
-            title="Панель компьютера"
+            title={bot.kind === 'group' ? 'Панель комнаты' : 'Панель бота'}
             className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
               inspectorOpen
                 ? 'bg-zinc-100 text-zinc-900'
@@ -1623,7 +1642,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
         <div
           ref={scrollRef}
           onScroll={handleScroll}
-          className="flex-1 overflow-y-auto px-5 py-6"
+          className="flex-1 overflow-y-auto px-3 lg:px-5 py-4 lg:py-6"
         >
           {(() => {
             const virtualItems = rowVirtualizer.getVirtualItems();
