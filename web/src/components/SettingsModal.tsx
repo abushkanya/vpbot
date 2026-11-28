@@ -21,6 +21,8 @@ interface SettingsModalProps {
   vault: VaultSecret[];
   enabledModels: string[];
   formulaCopyMode: FormulaCopyMode;
+  theme: 'light' | 'dark' | 'system';
+  onChangeTheme: (t: 'light' | 'dark' | 'system') => void;
   guardModel: string;
   guardMode: 'auto' | 'strict' | 'off';
   reviewerModel: string;
@@ -67,6 +69,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   vault,
   enabledModels,
   formulaCopyMode,
+  theme,
+  onChangeTheme,
   guardModel,
   guardMode,
   reviewerModel,
@@ -391,6 +395,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             {/* GENERAL */}
             {tab === 'general' && (
               <div className="space-y-5">
+                <div className="space-y-1.5 pb-4 border-b border-zinc-200/70">
+                  <label className="font-medium text-zinc-900 block">Тема оформления</label>
+                  <div className="grid grid-cols-3 gap-1.5 bg-zinc-100 p-1 rounded-xl">
+                    {(
+                      [
+                        ['light', 'Светлая'],
+                        ['dark', 'Тёмная'],
+                        ['system', 'Системная'],
+                      ] as const
+                    ).map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => onChangeTheme(id)}
+                        className={`py-1.5 rounded-lg text-xs transition-colors cursor-pointer ${
+                          theme === id
+                            ? 'bg-white text-zinc-900 font-medium shadow-2xs'
+                            : 'text-zinc-500 hover:text-zinc-900'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
                 <div className="space-y-1.5">
                   <label className="font-medium text-zinc-900 block">
                     Копирование формул по клику

@@ -3,10 +3,12 @@ import {
   AppWindow,
   ChevronsUpDown,
   LogOut,
+  Moon,
   Plug,
   Plus,
   Search,
   Settings,
+  Sun,
   Zap,
 } from 'lucide-react';
 import type { BotEntity, NavSection } from '../types';
@@ -22,6 +24,8 @@ interface SidebarProps {
   onSelectSection: (section: NavSection) => void;
   onOpenNewBot: () => void;
   onOpenSettings: () => void;
+  theme: 'light' | 'dark' | 'system';
+  onToggleTheme: () => void;
   onLogout: () => void;
 }
 
@@ -72,6 +76,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSelectSection,
   onOpenNewBot,
   onOpenSettings,
+  theme,
+  onToggleTheme,
   onLogout,
 }) => {
   const [query, setQuery] = useState('');
@@ -329,31 +335,45 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
           )}
 
-          <button
-            onClick={() => setUserMenuOpen((v) => !v)}
-            className="w-full px-2 py-1.5 rounded-xl hover:bg-zinc-200/50 flex items-center gap-2.5 transition-colors cursor-pointer"
-          >
-            <div className="w-7 h-7 rounded-full bg-zinc-900 text-white text-[11px] font-semibold flex items-center justify-center shrink-0 overflow-hidden">
-              {userAvatarUrl ? (
-                <img
-                  src={userAvatarUrl}
-                  alt={userName}
-                  className="w-full h-full object-cover"
-                />
+          <div className="flex items-center gap-1">
+            <button
+              onClick={() => setUserMenuOpen((v) => !v)}
+              className="flex-1 min-w-0 px-2 py-1.5 rounded-xl hover:bg-zinc-200/50 flex items-center gap-2.5 transition-colors cursor-pointer"
+            >
+              <div className="w-7 h-7 rounded-full bg-zinc-900 text-white text-[11px] font-semibold flex items-center justify-center shrink-0 overflow-hidden">
+                {userAvatarUrl ? (
+                  <img
+                    src={userAvatarUrl}
+                    alt={userName}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  (userName.trim()[0] ?? 'U').toUpperCase()
+                )}
+              </div>
+              <div className="min-w-0 flex-1 text-left">
+                <div className="text-xs font-medium text-zinc-900 truncate leading-tight">
+                  {userName || 'Пользователь'}
+                </div>
+                <div className="text-[10.5px] text-zinc-400 truncate leading-tight">
+                  vpbot-host
+                </div>
+              </div>
+              <ChevronsUpDown className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+            </button>
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              title={theme === 'dark' ? 'Светлая тема' : 'Тёмная тема'}
+              className="w-8 h-8 rounded-xl hover:bg-zinc-200/50 text-zinc-500 hover:text-zinc-900 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+            >
+              {theme === 'dark' ? (
+                <Sun className="w-3.5 h-3.5" />
               ) : (
-                (userName.trim()[0] ?? 'U').toUpperCase()
+                <Moon className="w-3.5 h-3.5" />
               )}
-            </div>
-            <div className="min-w-0 flex-1 text-left">
-              <div className="text-xs font-medium text-zinc-900 truncate leading-tight">
-                {userName || 'Пользователь'}
-              </div>
-              <div className="text-[10.5px] text-zinc-400 truncate leading-tight">
-                vpbot-host
-              </div>
-            </div>
-            <ChevronsUpDown className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-          </button>
+            </button>
+          </div>
         </div>
       </div>
     </aside>

@@ -112,6 +112,23 @@ export function App() {
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
+  const [theme, setTheme] = useState<'light' | 'dark' | 'system'>(() => {
+    const saved = localStorage.getItem('vpbot_theme');
+    return saved === 'dark' || saved === 'light' || saved === 'system' ? saved : 'system';
+  });
+
+  useEffect(() => {
+    localStorage.setItem('vpbot_theme', theme);
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const apply = () => {
+      const isDark = theme === 'dark' || (theme === 'system' && mq.matches);
+      document.documentElement.classList.toggle('dark', isDark);
+    };
+    apply();
+    mq.addEventListener('change', apply);
+    return () => mq.removeEventListener('change', apply);
+  }, [theme]);
+
   const [formulaCopyMode, setFormulaCopyMode] = useState<FormulaCopyMode>('dual');
   const [guardModel, setGuardModel] = useState('deepseek-chat');
   const [guardMode, setGuardMode] = useState<'auto' | 'strict' | 'off'>('auto');
@@ -1460,6 +1477,16 @@ export function App() {
                   setMobileMenuOpen(false);
                   setShowSettingsModal(true);
                 }}
+                theme={theme}
+                onToggleTheme={() =>
+                  setTheme((prev) => {
+                    const isDark =
+                      prev === 'dark' ||
+                      (prev === 'system' &&
+                        window.matchMedia('(prefers-color-scheme: dark)').matches);
+                    return isDark ? 'light' : 'dark';
+                  })
+                }
                 onLogout={() => {
                   setMobileMenuOpen(false);
                   handleLogout();
@@ -1488,6 +1515,16 @@ export function App() {
             onSelectSection={setActiveSection}
             onOpenNewBot={() => setShowNewBotModal(true)}
             onOpenSettings={() => setShowSettingsModal(true)}
+            theme={theme}
+            onToggleTheme={() =>
+              setTheme((prev) => {
+                const isDark =
+                  prev === 'dark' ||
+                  (prev === 'system' &&
+                    window.matchMedia('(prefers-color-scheme: dark)').matches);
+                return isDark ? 'light' : 'dark';
+              })
+            }
             onLogout={handleLogout}
           />
         </div>
@@ -1745,6 +1782,8 @@ export function App() {
           vault={vault}
           enabledModels={enabledModels}
           formulaCopyMode={formulaCopyMode}
+          theme={theme}
+          onChangeTheme={setTheme}
           guardModel={guardModel}
           guardMode={guardMode}
           reviewerModel={reviewerModel}
