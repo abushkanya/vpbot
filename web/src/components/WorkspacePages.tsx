@@ -66,6 +66,7 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
   const [trgInterval, setTrgInterval] = useState('every 5m');
   const [trgBotId, setTrgBotId] = useState(bots[0]?.id ?? 'bot-batya');
   const [trgPrompt, setTrgPrompt] = useState('');
+  const [expandedTriggers, setExpandedTriggers] = useState<Record<string, boolean>>({});
 
   const handleCreateTrigger = (e: React.FormEvent) => {
     e.preventDefault();
@@ -162,49 +163,73 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
                 Кроны, входящие вебхуки и фоновые правила. Каждый триггер пробуждает нужного бота или комнату.
               </p>
               <div className="divide-y divide-zinc-200/70 border-y border-zinc-200/70">
-                {triggers.map((trg) => (
-                  <div
-                    key={trg.id}
-                    className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-                  >
-                    <div className="space-y-1 min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-sm font-medium text-zinc-900">{trg.name}</span>
-                        <span className="font-mono text-[11px] text-zinc-400">
-                          {trg.schedule}
-                        </span>
-                        <span className="text-xs text-zinc-500">→ {trg.botName}</span>
+                {triggers.map((trg) => {
+                  const isLong = trg.prompt.length > 180 || trg.prompt.includes('\n');
+                  const isExpanded = Boolean(expandedTriggers[trg.id]);
+                  return (
+                    <div
+                      key={trg.id}
+                      className="py-4 flex flex-col sm:flex-row sm:items-start justify-between gap-4"
+                    >
+                      <div className="space-y-1.5 flex-1 min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-sm font-medium text-zinc-900">{trg.name}</span>
+                          <span className="font-mono text-[11px] text-zinc-400">
+                            {trg.schedule}
+                          </span>
+                          <span className="text-xs text-zinc-500">→ {trg.botName}</span>
+                        </div>
+                        <p
+                          className={`text-xs text-zinc-500 leading-relaxed break-words [overflow-wrap:anywhere] ${
+                            isExpanded ? 'whitespace-pre-wrap' : 'line-clamp-2'
+                          }`}
+                        >
+                          {trg.prompt}
+                        </p>
+                        {isLong && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedTriggers((prev) => ({
+                                ...prev,
+                                [trg.id]: !prev[trg.id],
+                              }))
+                            }
+                            className="text-[11px] text-zinc-400 hover:text-zinc-700 cursor-pointer"
+                          >
+                            {isExpanded ? 'Свернуть промпт' : 'Показать полностью'}
+                          </button>
+                        )}
+                        <div className="text-[11px] text-zinc-400">
+                          Последний запуск: {trg.lastRun}
+                        </div>
                       </div>
-                      <p className="text-xs text-zinc-500">{trg.prompt}</p>
-                      <div className="text-[11px] text-zinc-400">
-                        Последний запуск: {trg.lastRun}
-                      </div>
-                    </div>
 
-                    <div className="flex items-center gap-3 shrink-0">
-                      <button
-                        onClick={() => onRunTriggerNow(trg)}
-                        className="px-2.5 py-1.5 rounded-lg border border-zinc-200 hover:bg-zinc-50 text-xs text-zinc-700 flex items-center gap-1 cursor-pointer"
-                      >
-                        <Play className="w-3 h-3" /> Запустить
-                      </button>
-                      <input
-                        type="checkbox"
-                        checked={trg.enabled}
-                        onChange={() => onToggleTrigger(trg.id)}
-                        className="accent-zinc-900 w-4 h-4 cursor-pointer"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => onRemoveTrigger(trg.id)}
-                        title="Удалить автоматизацию"
-                        className="p-1 text-zinc-400 hover:text-red-600 cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      <div className="flex items-center gap-3 shrink-0 pt-0.5">
+                        <button
+                          onClick={() => onRunTriggerNow(trg)}
+                          className="px-2.5 py-1.5 rounded-lg border border-zinc-200 hover:bg-zinc-50 text-xs text-zinc-700 flex items-center gap-1 cursor-pointer"
+                        >
+                          <Play className="w-3 h-3" /> Запустить
+                        </button>
+                        <input
+                          type="checkbox"
+                          checked={trg.enabled}
+                          onChange={() => onToggleTrigger(trg.id)}
+                          className="accent-zinc-900 w-4 h-4 cursor-pointer"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => onRemoveTrigger(trg.id)}
+                          title="Удалить автоматизацию"
+                          className="p-1 text-zinc-400 hover:text-red-600 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </>
           )}
