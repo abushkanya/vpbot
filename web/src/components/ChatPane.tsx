@@ -41,6 +41,7 @@ import { api } from '../lib/api';
 
 interface ChatPaneProps {
   bot: BotEntity;
+  userName?: string;
   availableModels: string[];
   reasoningLevels: ReasoningLevel[];
   inspectorOpen: boolean;
@@ -647,6 +648,7 @@ const ActiveGoalStrip: React.FC<{
 interface MessageRowProps {
   msg: ChatMessage;
   bot: BotEntity;
+  userName?: string;
   isAnswered?: boolean;
   formulaCopyMode: FormulaCopyMode;
   onApproveAction: (botId: string, messageId: string, editedCommand?: string) => void;
@@ -738,6 +740,7 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
   ({
     msg,
     bot,
+    userName,
     isAnswered,
     formulaCopyMode,
     onApproveAction,
@@ -785,10 +788,12 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
       );
     }
 
-    const roomMentions =
-      bot.kind === 'group'
+    const roomMentions = [
+      ...(bot.kind === 'group'
         ? (bot.members ?? []).map((m) => ({ name: m.name, color: m.avatarColor }))
-        : undefined;
+        : []),
+      ...(userName?.trim() ? [{ name: userName.trim(), color: '#FBBF24' }] : []),
+    ];
 
     if (msg.senderRole === 'user') {
       return (
@@ -1047,6 +1052,7 @@ const WINDOW_SIZE = 2000;
 
 export const ChatPane: React.FC<ChatPaneProps> = ({
   bot,
+  userName,
   availableModels,
   reasoningLevels,
   inspectorOpen,
@@ -1655,6 +1661,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                       <MessageRow
                         msg={msg}
                         bot={bot}
+                        userName={userName}
                         isAnswered={hasLaterUser}
                         formulaCopyMode={formulaCopyMode}
                         onApproveAction={onApproveAction}

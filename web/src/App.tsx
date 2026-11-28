@@ -1687,6 +1687,7 @@ export function App() {
             <div className="flex-1 min-w-0 h-full overflow-hidden">
               <ChatPane
                 bot={activeBot}
+                userName={userProfile.name}
                 availableModels={enabledModels}
                 reasoningLevels={(() => {
                   const prov = providers.find((p) =>
