@@ -341,6 +341,7 @@ export const MarkdownMessage: React.FC<MarkdownMessageProps> = React.memo(
                 {withMentions(children)}
               </blockquote>
             ),
+            hr: () => <hr className="my-4 border-0 border-t border-zinc-200/80" />,
             table: ({ children }) => (
               <div className="my-2.5 overflow-x-auto rounded-lg border border-zinc-200">
                 <table className="w-full text-xs text-left border-collapse">

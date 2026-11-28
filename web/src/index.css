@@ -148,8 +148,17 @@ html.dark .border-zinc-200\/90,
 html.dark .border-zinc-200\/80,
 html.dark .border-zinc-200\/70,
 html.dark .border-zinc-200\/60,
-html.dark [class*="divide-zinc-"] > * {
+html.dark [class*="divide-zinc-"] > *,
+html.dark hr,
+html.dark .vp-markdown hr {
   border-color: #262933 !important;
+}
+html.dark .ring-\[\#FBFBFB\],
+html.dark .ring-white {
+  --tw-ring-color: #14161b !important;
+}
+html.dark .vp-group-avatar-chip {
+  background-color: #1c1f27 !important;
 }
 html.dark .border-zinc-300,
 html.dark .focus\:border-zinc-400:focus,

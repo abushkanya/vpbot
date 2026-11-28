@@ -87,7 +87,9 @@ export const BotAvatar: React.FC<BotAvatarProps> = ({
         <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-amber-500 ring-2 ring-[#FBFBFB]" />
       )}
       {status === 'working' && (
-        <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-blue-500 ring-2 ring-[#FBFBFB] animate-pulse" />
+        <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-blue-500 ring-2 ring-[#FBFBFB] flex items-center justify-center">
+          <span className="w-full h-full rounded-full bg-blue-400 animate-ping opacity-60" />
+        </span>
       )}
     </div>
   );
@@ -111,7 +113,7 @@ export const GroupAvatarCluster: React.FC<GroupAvatarClusterProps> = ({
         return (
           <div
             key={idx}
-            className="w-7 h-7 aspect-square rounded-full overflow-hidden flex items-center justify-center shrink-0 ring-2 ring-[#FBFBFB]"
+            className="vp-group-avatar-chip w-7 h-7 aspect-square rounded-full overflow-hidden flex items-center justify-center shrink-0 ring-2 ring-[#FBFBFB]"
             style={{
               zIndex: 3 - idx,
               backgroundColor: `color-mix(in srgb, ${tint} 14%, #ffffff)`,
