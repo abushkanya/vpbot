@@ -1392,6 +1392,14 @@ export function App() {
               setVault(fresh.vault);
             })
             .catch(() => {});
+          if (res.saved) {
+            const refLabel = res.ref ? ` (\`${res.ref}\`)` : '';
+            void handleSendMessage(
+              botId,
+              `Секрет${refLabel} передан в Сейф и доступ выдан. Продолжай задачу.`,
+              false
+            );
+          }
         })
         .catch(() => {});
       return;
