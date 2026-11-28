@@ -136,3 +136,14 @@ class TriggerCreateIn(BaseModel):
     botId: str
     prompt: str
     enabled: bool = True
+
+
+class TriggerPatchIn(BaseModel):
+    name: str | None = None
+    type: Literal["cron", "webhook", "event"] | None = None
+    schedule: str | None = None
+    scriptPath: str | None = None
+    intervalSeconds: int | None = None
+    botId: str | None = None
+    prompt: str | None = None
+    enabled: bool | None = None

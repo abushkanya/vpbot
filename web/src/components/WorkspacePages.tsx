@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ExternalLink,
+  Pencil,
   Play,
   Plus,
   Search,
@@ -30,6 +31,10 @@ interface WorkspacePagesProps {
   onToggleTrigger: (id: string) => void;
   onRunTriggerNow: (trg: TriggerRule) => void;
   onAddTrigger: (trg: Omit<TriggerRule, 'id' | 'lastRun' | 'lastStatus'>) => void;
+  onUpdateTrigger: (
+    id: string,
+    patch: Partial<Omit<TriggerRule, 'id' | 'lastRun' | 'lastStatus'>>
+  ) => void;
   onRemoveTrigger: (id: string) => void;
   onToggleAppStatus: (id: string) => void;
   onRemoveApp: (id: string) => void;
@@ -47,6 +52,7 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
   onToggleTrigger,
   onRunTriggerNow,
   onAddTrigger,
+  onUpdateTrigger,
   onRemoveTrigger,
   onToggleAppStatus,
   onRemoveApp,
@@ -57,8 +63,9 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
   const [mcpFilter, setMcpFilter] = useState<'all' | 'enabled'>('all');
   const [showAddMcpModal, setShowAddMcpModal] = useState(false);
 
-  // Add automation modal state
+  // Add / edit automation modal state
   const [showAddTrgModal, setShowAddTrgModal] = useState(false);
+  const [editingTriggerId, setEditingTriggerId] = useState<string | null>(null);
   const [trgName, setTrgName] = useState('');
   const [trgType, setTrgType] = useState<TriggerRule['type']>('cron');
   const [trgSchedule, setTrgSchedule] = useState('0 9 * * *');
@@ -68,7 +75,36 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
   const [trgPrompt, setTrgPrompt] = useState('');
   const [expandedTriggers, setExpandedTriggers] = useState<Record<string, boolean>>({});
 
-  const handleCreateTrigger = (e: React.FormEvent) => {
+  const openCreateTriggerModal = () => {
+    setEditingTriggerId(null);
+    setTrgName('');
+    setTrgType('cron');
+    setTrgSchedule('0 9 * * *');
+    setTrgScriptPath('~/.vpbot/triggers/check.py');
+    setTrgInterval('every 5m');
+    setTrgBotId(bots[0]?.id ?? 'bot-batya');
+    setTrgPrompt('');
+    setShowAddTrgModal(true);
+  };
+
+  const openEditTriggerModal = (trg: TriggerRule) => {
+    setEditingTriggerId(trg.id);
+    setTrgName(trg.name);
+    setTrgType(trg.type);
+    if (trg.type === 'event' && trg.schedule.includes('·')) {
+      const [intv, sp] = trg.schedule.split('·').map((s) => s.trim());
+      setTrgInterval(intv || 'every 5m');
+      setTrgScriptPath(sp || '~/.vpbot/triggers/check.py');
+      setTrgSchedule(trg.schedule);
+    } else {
+      setTrgSchedule(trg.schedule);
+    }
+    setTrgBotId(trg.botId);
+    setTrgPrompt(trg.prompt);
+    setShowAddTrgModal(true);
+  };
+
+  const handleSaveTrigger = (e: React.FormEvent) => {
     e.preventDefault();
     if (!trgName.trim() || !trgPrompt.trim()) return;
     const targetBot = bots.find((b) => b.id === trgBotId) ?? bots[0];
@@ -77,15 +113,20 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
         ? `${trgInterval} · ${trgScriptPath.trim() || 'check.py'}`
         : trgSchedule.trim() ||
           (trgType === 'cron' ? '0 9 * * *' : 'POST /hooks/custom');
-    onAddTrigger({
+    const payload = {
       name: trgName.trim(),
       type: trgType,
       schedule: finalSchedule,
       botId: targetBot?.id ?? 'bot-batya',
       botName: targetBot?.name ?? 'Батя',
       prompt: trgPrompt.trim(),
-      enabled: true,
-    });
+    };
+    if (editingTriggerId) {
+      onUpdateTrigger(editingTriggerId, payload);
+    } else {
+      onAddTrigger({ ...payload, enabled: true });
+    }
+    setEditingTriggerId(null);
     setTrgName('');
     setTrgSchedule('0 9 * * *');
     setTrgScriptPath('~/.vpbot/triggers/check.py');
@@ -136,7 +177,7 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
 
         {section === 'automations' && (
           <button
-            onClick={() => setShowAddTrgModal(true)}
+            onClick={openCreateTriggerModal}
             className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-medium flex items-center gap-1.5 cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" /> Создать
@@ -205,12 +246,20 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-3 shrink-0 pt-0.5">
+                      <div className="flex items-center gap-2 shrink-0 pt-0.5">
                         <button
                           onClick={() => onRunTriggerNow(trg)}
                           className="px-2.5 py-1.5 rounded-lg border border-zinc-200 hover:bg-zinc-50 text-xs text-zinc-700 flex items-center gap-1 cursor-pointer"
                         >
                           <Play className="w-3 h-3" /> Запустить
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openEditTriggerModal(trg)}
+                          title="Редактировать автоматизацию"
+                          className="p-1.5 rounded-lg border border-zinc-200 hover:bg-zinc-50 text-zinc-500 hover:text-zinc-900 cursor-pointer"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
                         </button>
                         <input
                           type="checkbox"
@@ -421,7 +470,7 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
           >
             <div className="px-5 py-3.5 border-b border-zinc-200/70 flex items-center justify-between">
               <span className="text-sm font-semibold text-zinc-900">
-                Новая автоматизация
+                {editingTriggerId ? 'Редактировать автоматизацию' : 'Новая автоматизация'}
               </span>
               <button
                 type="button"
@@ -432,7 +481,7 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
               </button>
             </div>
 
-            <form onSubmit={handleCreateTrigger} className="p-5 space-y-3.5">
+            <form onSubmit={handleSaveTrigger} className="p-5 space-y-3.5">
               <div className="space-y-1">
                 <label className="text-[11px] text-zinc-500 block">Название</label>
                 <input
@@ -570,10 +619,10 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
                 <textarea
                   value={trgPrompt}
                   onChange={(e) => setTrgPrompt(e.target.value)}
-                  rows={3}
+                  rows={5}
                   required
                   placeholder="Что сделать при срабатывании…"
-                  className="w-full px-3 py-2 rounded-lg border border-zinc-200 focus:outline-none focus:border-zinc-400 resize-none"
+                  className="w-full px-3 py-2 rounded-lg border border-zinc-200 focus:outline-none focus:border-zinc-400 resize-y"
                 />
               </div>
 
@@ -589,7 +638,7 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
                   type="submit"
                   className="px-4 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white font-medium cursor-pointer"
                 >
-                  Создать
+                  {editingTriggerId ? 'Сохранить' : 'Создать'}
                 </button>
               </div>
             </form>

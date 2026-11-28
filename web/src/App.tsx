@@ -1839,13 +1839,21 @@ export function App() {
               apps={apps}
               mcps={mcps}
               onBackToChat={() => setActiveSection('chat')}
-              onToggleTrigger={(id) =>
+              onToggleTrigger={(id) => {
                 setTriggers((prev) =>
                   prev.map((t) => (t.id === id ? { ...t, enabled: !t.enabled } : t))
-                )
-              }
+                );
+                if (backendOnline) api.toggleTrigger(id).catch(() => {});
+              }}
               onRunTriggerNow={handleRunTriggerNow}
-              onAddTrigger={(trg) =>
+              onAddTrigger={(trg) => {
+                if (backendOnline) {
+                  api
+                    .createTrigger(trg)
+                    .then((created) => setTriggers((prev) => [created, ...prev]))
+                    .catch(() => {});
+                  return;
+                }
                 setTriggers((prev) => [
                   {
                     ...trg,
@@ -1854,11 +1862,27 @@ export function App() {
                     lastStatus: 'ok',
                   },
                   ...prev,
-                ])
-              }
-              onRemoveTrigger={(id) =>
-                setTriggers((prev) => prev.filter((t) => t.id !== id))
-              }
+                ]);
+              }}
+              onUpdateTrigger={(id, patch) => {
+                setTriggers((prev) =>
+                  prev.map((t) => (t.id === id ? { ...t, ...patch } : t))
+                );
+                if (backendOnline) {
+                  api
+                    .updateTrigger(id, patch)
+                    .then((updated) =>
+                      setTriggers((prev) =>
+                        prev.map((t) => (t.id === id ? updated : t))
+                      )
+                    )
+                    .catch(() => {});
+                }
+              }}
+              onRemoveTrigger={(id) => {
+                setTriggers((prev) => prev.filter((t) => t.id !== id));
+                if (backendOnline) api.deleteTrigger(id).catch(() => {});
+              }}
               onToggleAppStatus={(id) =>
                 setApps((prev) =>
                   prev.map((a) =>

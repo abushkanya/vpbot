@@ -26,6 +26,7 @@ from app.schemas import (
     ProviderModelIn,
     SystemSettingsPatch,
     TriggerCreateIn,
+    TriggerPatchIn,
     UserProfileIn,
     VaultSecretCreateIn,
 )
@@ -81,6 +82,13 @@ def serialize_bot(
             first_id = next((m.get("id") for m in (hydrated_members or []) if m.get("id")), None)
             default_responder = {"kind": "member", "botId": first_id} if first_id else {"kind": "everyone"}
 
+    has_direct_chat = any(m.sender_role in ("user", "bot") for m in messages)
+    effective_summary = (
+        "Готов к задачам"
+        if b.kind == "single" and not has_direct_chat
+        else b.summary_status
+    )
+
     return {
         "id": b.id,
         "name": b.name,
@@ -92,7 +100,7 @@ def serialize_bot(
         "avatarShape": b.avatar_shape,
         "avatarColor": b.avatar_color,
         "role": b.role,
-        "summaryStatus": b.summary_status,
+        "summaryStatus": effective_summary,
         "model": b.model,
         "provider": provider_name,
         "status": b.status,
@@ -576,6 +584,47 @@ async def create_trigger(body: TriggerCreateIn, db: AsyncSession = Depends(get_d
     )
     db.add(row)
     await db.commit()
+    return {
+        "id": row.id,
+        "name": row.name,
+        "type": row.type,
+        "schedule": row.schedule,
+        "botId": row.bot_id,
+        "botName": bot.name if bot else row.bot_id,
+        "prompt": row.prompt,
+        "enabled": row.enabled,
+        "lastRun": row.last_run,
+        "lastStatus": row.last_status,
+    }
+
+
+@router.patch("/triggers/{trigger_id}")
+async def update_trigger(
+    trigger_id: str,
+    body: TriggerPatchIn,
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    row = await db.get(TriggerRuleRow, trigger_id)
+    if not row:
+        raise HTTPException(404, "Trigger not found")
+    if body.name is not None:
+        row.name = body.name.strip()
+    if body.type is not None:
+        row.type = body.type
+    if body.schedule is not None:
+        row.schedule = body.schedule.strip()
+    if body.scriptPath is not None:
+        row.script_path = body.scriptPath
+    if body.intervalSeconds is not None:
+        row.interval_seconds = body.intervalSeconds
+    if body.botId is not None:
+        row.bot_id = body.botId
+    if body.prompt is not None:
+        row.prompt = body.prompt.strip()
+    if body.enabled is not None:
+        row.enabled = body.enabled
+    await db.commit()
+    bot = await db.get(BotRow, row.bot_id)
     return {
         "id": row.id,
         "name": row.name,

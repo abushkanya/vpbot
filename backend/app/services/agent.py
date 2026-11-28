@@ -1992,8 +1992,9 @@ async def stream_bot_turn(
             tps_val=tokens_per_sec,
             dur_val=duration_ms,
         )
-        bot.status = "idle"
-        bot.summary_status = _clean_summary(reply_text)
+        if room is None:
+            bot.status = "idle"
+            bot.summary_status = _clean_summary(reply_text)
         saved = True
 
         yield {

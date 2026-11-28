@@ -342,6 +342,11 @@ export const api = {
   createTrigger: (body: Omit<TriggerRule, 'id' | 'lastRun' | 'lastStatus'>) =>
     req<TriggerRule>('/api/triggers', { method: 'POST', body: JSON.stringify(body) }),
 
+  updateTrigger: (
+    id: string,
+    body: Partial<Omit<TriggerRule, 'id' | 'lastRun' | 'lastStatus'>>
+  ) => req<TriggerRule>(`/api/triggers/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+
   toggleTrigger: (id: string) =>
     req(`/api/triggers/${id}/toggle`, { method: 'PATCH' }),
 
