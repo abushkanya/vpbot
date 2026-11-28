@@ -40,6 +40,9 @@ interface SettingsModalProps {
   asrModel: string;
   asrApiKeyMasked: string;
   asrBaseUrl: string;
+  publicUrl: string;
+  timezone: string;
+  onSaveDomainAndTimezone: (publicUrl: string, timezone: string) => void;
   onChangeAsrProvider: (p: 'groq' | 'openai' | 'custom' | 'off') => void;
   onChangeAsrModel: (m: string) => void;
   onSaveAsrConfig: (apiKey: string | undefined, baseUrl: string, model: string) => void;
@@ -92,6 +95,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   asrModel,
   asrApiKeyMasked,
   asrBaseUrl,
+  publicUrl,
+  timezone,
+  onSaveDomainAndTimezone,
   onChangeAsrProvider,
   onChangeAsrModel,
   onSaveAsrConfig,
@@ -138,6 +144,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [asrModels, setAsrModels] = useState<string[]>([]);
   const [asrModelsLive, setAsrModelsLive] = useState(false);
   const [asrLoading, setAsrLoading] = useState(false);
+  const [publicUrlDraft, setPublicUrlDraft] = useState(publicUrl);
+  const [timezoneDraft, setTimezoneDraft] = useState(timezone);
+  const [domainSavedToast, setDomainSavedToast] = useState(false);
 
   const loadLiveAsrModels = (prov = asrProvider, key?: string, url?: string) => {
     if (prov === 'off') return;
@@ -498,6 +507,65 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         className="w-full px-3 py-2 rounded-lg border border-zinc-200 font-mono focus:outline-none focus:border-zinc-400"
                       />
                     </div>
+                  </div>
+                </div>
+
+                {/* Public Domain & Cron Timezone */}
+                <div className="pt-4 border-t border-zinc-200/70 space-y-3">
+                  <div>
+                    <label className="font-medium text-zinc-900 block">
+                      Домен и расписание
+                    </label>
+                    <p className="text-[11px] text-zinc-500">
+                      Публичный URL используется для генерации ссылок вебхуков/постбэков (<span className="font-mono">/hooks/&lt;slug&gt;</span>), а таймзона — для запуска кронов по вашему времени.
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <label className="text-zinc-500 block">Публичный URL (домен)</label>
+                      <input
+                        value={publicUrlDraft}
+                        onChange={(e) => setPublicUrlDraft(e.target.value)}
+                        placeholder="https://bot.example.com"
+                        className="w-full px-3 py-2 rounded-lg border border-zinc-200 font-mono text-xs focus:outline-none focus:border-zinc-400"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-zinc-500 block">Таймзона кронов</label>
+                      <Select
+                        value={timezoneDraft}
+                        options={[
+                          { value: 'Asia/Tokyo', label: 'Asia/Tokyo (UTC+9)' },
+                          { value: 'Europe/Moscow', label: 'Europe/Moscow (UTC+3)' },
+                          { value: 'UTC', label: 'UTC (UTC+0)' },
+                          { value: 'Asia/Almaty', label: 'Asia/Almaty (UTC+5)' },
+                          { value: 'Asia/Tashkent', label: 'Asia/Tashkent (UTC+5)' },
+                          { value: 'Europe/Kyiv', label: 'Europe/Kyiv (UTC+2/+3)' },
+                          { value: 'Europe/Berlin', label: 'Europe/Berlin (UTC+1/+2)' },
+                          { value: 'Europe/London', label: 'Europe/London (UTC+0/+1)' },
+                          { value: 'America/New_York', label: 'America/New_York (UTC-5/-4)' },
+                          { value: 'America/Los_Angeles', label: 'America/Los_Angeles (UTC-8/-7)' },
+                        ]}
+                        onChange={setTimezoneDraft}
+                        className="w-full py-2"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] text-emerald-600">
+                      {domainSavedToast ? 'Сохранено' : ''}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSaveDomainAndTimezone(publicUrlDraft.trim().replace(/\/+$/, ''), timezoneDraft);
+                        setDomainSavedToast(true);
+                        setTimeout(() => setDomainSavedToast(false), 1500);
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-medium cursor-pointer"
+                    >
+                      Сохранить
+                    </button>
                   </div>
                 </div>
 

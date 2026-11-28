@@ -27,6 +27,8 @@ class SystemSettingsPatch(BaseModel):
     asrModel: str | None = None
     asrApiKey: str | None = None
     asrBaseUrl: str | None = None
+    publicUrl: str | None = None
+    timezone: str | None = None
 
 
 class AudioTranscribeIn(BaseModel):

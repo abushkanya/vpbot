@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import {
   ArrowLeft,
+  Check,
+  Copy,
   ExternalLink,
   Pencil,
   Play,
@@ -27,6 +29,7 @@ interface WorkspacePagesProps {
   triggers: TriggerRule[];
   apps: PublishedApp[];
   mcps: McpServer[];
+  publicUrl?: string;
   onBackToChat: () => void;
   onToggleTrigger: (id: string) => void;
   onRunTriggerNow: (trg: TriggerRule) => void;
@@ -48,6 +51,7 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
   triggers,
   apps,
   mcps,
+  publicUrl = '',
   onBackToChat,
   onToggleTrigger,
   onRunTriggerNow,
@@ -74,6 +78,16 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
   const [trgBotId, setTrgBotId] = useState(bots[0]?.id ?? 'bot-batya');
   const [trgPrompt, setTrgPrompt] = useState('');
   const [expandedTriggers, setExpandedTriggers] = useState<Record<string, boolean>>({});
+  const [copiedWebhookId, setCopiedWebhookId] = useState<string | null>(null);
+
+  const buildWebhookFullUrl = (schedule: string) => {
+    let s = schedule.trim().replace(/^(POST|GET|PUT|PATCH)\s+/i, '').trim();
+    if (/^https?:\/\//i.test(s)) return s;
+    s = s.replace(/^\/+/, '');
+    if (!s.toLowerCase().startsWith('hooks/')) s = `hooks/${s}`;
+    const base = (publicUrl || (typeof window !== 'undefined' ? window.location.origin : '')).replace(/\/+$/, '');
+    return `${base}/${s}`;
+  };
 
   const openCreateTriggerModal = () => {
     setEditingTriggerId(null);
@@ -220,6 +234,35 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
                           </span>
                           <span className="text-xs text-zinc-500">→ {trg.botName}</span>
                         </div>
+                        {trg.type === 'webhook' && (
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <code className="text-[11px] font-mono px-2 py-0.5 rounded bg-zinc-100 text-zinc-700 break-all">
+                              {buildWebhookFullUrl(trg.schedule)}
+                            </code>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                navigator.clipboard.writeText(buildWebhookFullUrl(trg.schedule));
+                                setCopiedWebhookId(trg.id);
+                                setTimeout(
+                                  () => setCopiedWebhookId((prev) => (prev === trg.id ? null : prev)),
+                                  1400
+                                );
+                              }}
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 cursor-pointer"
+                            >
+                              {copiedWebhookId === trg.id ? (
+                                <>
+                                  <Check className="w-3 h-3 text-emerald-600" /> Скопировано
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="w-3 h-3" /> URL
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        )}
                         <p
                           className={`text-xs text-zinc-500 leading-relaxed break-words [overflow-wrap:anywhere] ${
                             isExpanded ? 'whitespace-pre-wrap' : 'line-clamp-2'

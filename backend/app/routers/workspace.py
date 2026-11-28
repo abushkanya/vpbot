@@ -218,6 +218,8 @@ async def bootstrap(db: AsyncSession = Depends(get_db)) -> dict:
             "asrModel": (profile.asr_model or "whisper-large-v3-turbo") if profile else "whisper-large-v3-turbo",
             "asrApiKeyMasked": (profile.asr_api_key_masked or "") if profile else "",
             "asrBaseUrl": (profile.asr_base_url or "") if profile else "",
+            "publicUrl": (profile.public_url or "") if profile else "",
+            "timezone": (profile.timezone or "Asia/Tokyo") if profile else "Asia/Tokyo",
         },
         "providers": [
             {
@@ -375,11 +377,17 @@ async def patch_system_settings(
             profile.asr_api_key_masked = ""
     if body.asrBaseUrl is not None:
         profile.asr_base_url = body.asrBaseUrl.strip()
+    if body.publicUrl is not None:
+        profile.public_url = body.publicUrl.strip().rstrip("/")
+    if body.timezone is not None and body.timezone.strip():
+        profile.timezone = body.timezone.strip()
     await db.commit()
     return {
         "ok": True,
         "searchApiKeyMasked": profile.search_api_key_masked or "",
         "asrApiKeyMasked": profile.asr_api_key_masked or "",
+        "publicUrl": profile.public_url or "",
+        "timezone": profile.timezone or "Asia/Tokyo",
     }
 
 
@@ -690,8 +698,20 @@ async def run_trigger_now(trigger_id: str, db: AsyncSession = Depends(get_db)) -
     await db.commit()
 
     try:
-        assistant_msg = await run_bot_turn(db, bot, user_text=trg.prompt)
-        trg.last_run = datetime.now().strftime("%d.%m %H:%M")
+        from app.services.scheduler import now_in_tz
+
+        profile = await db.get(UserProfileRow, 1)
+        now_dt = now_in_tz(profile.timezone if profile else None)
+        if bot.kind == "group":
+            from app.services.room import stream_room_turn
+
+            assistant_msg = None
+            async for ev in stream_room_turn(db, bot, user_text=trg.prompt):
+                if ev.get("type") == "done":
+                    assistant_msg = ev.get("assistantMessage")
+        else:
+            assistant_msg = await run_bot_turn(db, bot, user_text=trg.prompt)
+        trg.last_run = now_dt.strftime("%d.%m %H:%M")
         trg.last_status = "ok"
         await db.commit()
         return {

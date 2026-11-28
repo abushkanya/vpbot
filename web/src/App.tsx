@@ -171,6 +171,8 @@ export function App() {
   const [asrModel, setAsrModel] = useState('whisper-large-v3-turbo');
   const [asrApiKeyMasked, setAsrApiKeyMasked] = useState('');
   const [asrBaseUrl, setAsrBaseUrl] = useState('');
+  const [publicUrl, setPublicUrl] = useState('');
+  const [timezone, setTimezone] = useState('Asia/Tokyo');
   const [logoutToast, setLogoutToast] = useState(false);
   const [backendOnline, setBackendOnline] = useState(false);
   const streamControllersRef = useRef<Record<string, AbortController>>({});
@@ -248,6 +250,12 @@ export function App() {
         }
         if (data.systemSettings.asrBaseUrl !== undefined) {
           setAsrBaseUrl(data.systemSettings.asrBaseUrl);
+        }
+        if (data.systemSettings.publicUrl !== undefined) {
+          setPublicUrl(data.systemSettings.publicUrl);
+        }
+        if (data.systemSettings.timezone) {
+          setTimezone(data.systemSettings.timezone);
         }
         if (data.providers.length > 0) setProviders(data.providers);
         if (data.bots.length > 0) {
@@ -1828,6 +1836,7 @@ export function App() {
               triggers={triggers}
               apps={apps}
               mcps={mcps}
+              publicUrl={publicUrl}
               onBackToChat={() => {
                 setActiveSection('chat');
                 setMobileScreen('list');
@@ -2003,6 +2012,15 @@ export function App() {
           asrModel={asrModel}
           asrApiKeyMasked={asrApiKeyMasked}
           asrBaseUrl={asrBaseUrl}
+          publicUrl={publicUrl}
+          timezone={timezone}
+          onSaveDomainAndTimezone={(nextUrl, nextTz) => {
+            setPublicUrl(nextUrl);
+            setTimezone(nextTz);
+            if (backendOnline) {
+              api.patchSystemSettings({ publicUrl: nextUrl, timezone: nextTz }).catch(() => {});
+            }
+          }}
           onChangeAsrProvider={(p) => {
             setAsrProvider(p);
             const nextModel =

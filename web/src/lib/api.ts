@@ -30,6 +30,8 @@ export interface BootstrapPayload {
     asrModel?: string;
     asrApiKeyMasked?: string;
     asrBaseUrl?: string;
+    publicUrl?: string;
+    timezone?: string;
   };
   providers: ProviderConfig[];
   bots: BotEntity[];

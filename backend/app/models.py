@@ -36,6 +36,8 @@ class UserProfileRow(Base):
     asr_api_key_enc: Mapped[str] = mapped_column(Text, default="")
     asr_api_key_masked: Mapped[str] = mapped_column(String(64), default="")
     asr_base_url: Mapped[str] = mapped_column(String(512), default="")
+    public_url: Mapped[str] = mapped_column(String(512), default="")
+    timezone: Mapped[str] = mapped_column(String(64), default="Asia/Tokyo")
 
 
 class ProviderRow(Base):

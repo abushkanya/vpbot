@@ -48,6 +48,8 @@ async def init_db() -> None:
         f"ALTER TABLE user_profile ADD COLUMN {if_not_exists}asr_api_key_enc TEXT DEFAULT ''",
         f"ALTER TABLE user_profile ADD COLUMN {if_not_exists}asr_api_key_masked VARCHAR(64) DEFAULT ''",
         f"ALTER TABLE user_profile ADD COLUMN {if_not_exists}asr_base_url VARCHAR(512) DEFAULT ''",
+        f"ALTER TABLE user_profile ADD COLUMN {if_not_exists}public_url VARCHAR(512) DEFAULT ''",
+        f"ALTER TABLE user_profile ADD COLUMN {if_not_exists}timezone VARCHAR(64) DEFAULT 'Asia/Tokyo'",
         f"ALTER TABLE messages ADD COLUMN {if_not_exists}segments_json TEXT",
         f"ALTER TABLE messages ADD COLUMN {if_not_exists}reasoning TEXT",
         f"ALTER TABLE messages ADD COLUMN {if_not_exists}tokens_per_sec DOUBLE PRECISION",

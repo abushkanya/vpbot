@@ -5,17 +5,42 @@ import logging
 import platform
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from croniter import croniter
 from sqlalchemy import select
 
 from app.database import async_session_factory
-from app.models import BotRow, MessageRow, TriggerRuleRow
+from app.models import BotRow, MessageRow, TriggerRuleRow, UserProfileRow
 from app.services.agent import run_bot_turn
 
 logger = logging.getLogger("vpbot.scheduler")
+
+
+def normalize_webhook_slug(raw: str) -> str:
+    """Normalize a webhook schedule/path (e.g. 'POST /hooks/my-hook' or 'my-hook') to 'my-hook'."""
+    s = (raw or "").strip()
+    for prefix in ("POST ", "GET ", "PUT ", "PATCH "):
+        if s.upper().startswith(prefix):
+            s = s[len(prefix) :].strip()
+    if "://" in s:
+        s = s.split("://", 1)[1]
+        s = s.split("/", 1)[1] if "/" in s else ""
+    s = s.strip("/")
+    if s.lower().startswith("hooks/"):
+        s = s[6:].strip("/")
+    return s.lower()
+
+
+def now_in_tz(tz_name: str | None) -> datetime:
+    """Return current datetime in the configured IANA timezone (falling back to UTC)."""
+    name = (tz_name or "Asia/Tokyo").strip() or "Asia/Tokyo"
+    try:
+        return datetime.now(ZoneInfo(name))
+    except Exception:
+        return datetime.now(timezone.utc)
 
 
 async def execute_trigger_script(script_path: str, timeout: int = 30) -> tuple[bool, str]:
@@ -69,7 +94,7 @@ async def execute_trigger_script(script_path: str, timeout: int = 30) -> tuple[b
 
 
 async def fire_trigger_for_bot(trigger_id: str, payload: str = "") -> dict | None:
-    """Wake the target bot with the trigger's prompt and optional script/webhook payload."""
+    """Wake the target bot or group room with the trigger's prompt and optional script/webhook payload."""
     async with async_session_factory() as db:
         trg = await db.get(TriggerRuleRow, trigger_id)
         if not trg:
@@ -77,9 +102,10 @@ async def fire_trigger_for_bot(trigger_id: str, payload: str = "") -> dict | Non
         bot = await db.get(BotRow, trg.bot_id)
         if not bot:
             return None
+        profile = await db.get(UserProfileRow, 1)
+        now_dt = now_in_tz(profile.timezone if profile else None)
 
-        now_label = datetime.now().strftime("%H:%M")
-        trg.last_run = f"Сегодня, {now_label}"
+        trg.last_run = now_dt.strftime("%d.%m %H:%M")
         trg.last_status = "ok"
 
         sys_note = f"Триггер «{trg.name}» сработал" + (f": {payload[:180]}" if payload else "")
@@ -95,6 +121,14 @@ async def fire_trigger_for_bot(trigger_id: str, payload: str = "") -> dict | Non
         await db.commit()
 
         full_prompt = trg.prompt if not payload else f"{trg.prompt}\n\nTrigger payload:\n{payload}"
+        if bot.kind == "group":
+            from app.services.room import stream_room_turn
+
+            last_msg = None
+            async for ev in stream_room_turn(db, bot, full_prompt):
+                if ev.get("type") == "done":
+                    last_msg = ev.get("assistantMessage")
+            return last_msg
         return await run_bot_turn(db, bot, full_prompt)
 
 
@@ -128,13 +162,15 @@ class TriggerScheduler:
 
     async def _tick(self) -> None:
         now = time.time()
-        now_dt = datetime.now()
-        minute_key = now_dt.strftime("%Y-%m-%d %H:%M")
 
         async with async_session_factory() as db:
+            profile = await db.get(UserProfileRow, 1)
+            now_dt = now_in_tz(profile.timezone if profile else None)
             rows = (
                 await db.execute(select(TriggerRuleRow).where(TriggerRuleRow.enabled.is_(True)))
             ).scalars().all()
+
+        minute_key = now_dt.strftime("%Y-%m-%d %H:%M")
 
         for trg in rows:
             if trg.type == "event" and trg.script_path:

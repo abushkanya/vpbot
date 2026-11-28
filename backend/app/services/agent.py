@@ -116,9 +116,19 @@ def _build_system_prompt(
         stable_parts.append(f"## USER.md ({profile.name})\n{profile.about.strip()}")
 
     # --- VOLATILE SUFFIX (changes as memory evolves without invalidating stable prefix cache) ---
-    now_str = datetime.now().strftime("%Y-%m-%d (%A) %H:%M")
+    tz_name = (profile.timezone or "Asia/Tokyo") if profile else "Asia/Tokyo"
+    try:
+        from zoneinfo import ZoneInfo
+
+        now_str = datetime.now(ZoneInfo(tz_name)).strftime("%Y-%m-%d (%A) %H:%M")
+    except Exception:
+        now_str = datetime.now().strftime("%Y-%m-%d (%A) %H:%M")
+    pub_url = (profile.public_url or "").strip().rstrip("/") if profile else ""
+    env_line = f"Current local date/time: {now_str} ({tz_name})" + (
+        f"\nPublic vpbot URL: {pub_url} (webhooks are reachable at {pub_url}/hooks/<slug>)" if pub_url else ""
+    )
     volatile_parts: list[str] = [
-        f"Current local date/time: {now_str}\n"
+        f"{env_line}\n"
         "Memory & Profile workflow: use `memory_remember` to safely append durable facts/preferences/decisions to `MEMORY.md` (core facts) or a topic file (`topic='projects'`, with `aliases='...'`, optional `until='YYYY-MM-DD'` for temporary facts); use `memory_search` to search across memory & topic files; use `memory_forget` when asked to forget something; use `read_my_file` / `write_my_file` / `delete_my_file` for editing `SOUL.md`, `RULES.md`, or full topic notes; use `update_user_about` (append/forget) for durable facts about the user that all bots should know.\n"
         "For quick web lookups use `web_search`. For interactive browsing use `browser_*` tools (`browser_open`, `browser_snapshot`, `browser_screenshot`, `browser_click`, `browser_fill`, `browser_select`, `browser_scroll`, `browser_wait`, `browser_eval`) — never call `run_command` to check the date, sleep, or curl websites.\n"
         "When presenting a flight/ticket, link, structured result card, chart, server telemetry, file tree, form, or asking the user to choose from options, ALWAYS call `show_action_card` or `show_ui_block` to render a real interactive UI card instead of drawing ASCII boxes."
@@ -749,6 +759,8 @@ async def _build_tools(
         else:
             endpoint = f"POST /{clean_slug}"
         async with async_session_factory() as tool_db:
+            prof = await tool_db.get(UserProfileRow, 1)
+            pub_url = (prof.public_url or "").strip().rstrip("/") if prof else ""
             trg = TriggerRuleRow(
                 id=tid,
                 name=name.strip(),
@@ -762,7 +774,9 @@ async def _build_tools(
             )
             tool_db.add(trg)
             await tool_db.commit()
-        out = f"Created webhook trigger '{name.strip()}' (id={tid}, endpoint='{endpoint}')"
+        slug_only = clean_slug[6:].lstrip("/") if clean_slug.startswith("hooks/") else clean_slug
+        full_url = f"{pub_url}/hooks/{slug_only}" if pub_url else endpoint
+        out = f"Created webhook trigger '{name.strip()}' (id={tid}, endpoint='{endpoint}', url='{full_url}')"
         _log("trigger.create_webhook", "system", endpoint, out, int((time.perf_counter() - t0) * 1000))
         return out
 
