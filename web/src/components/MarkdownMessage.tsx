@@ -7,10 +7,90 @@ import rehypeKatex from 'rehype-katex';
 import { Check, Copy } from 'lucide-react';
 import type { FormulaCopyMode } from '../types';
 
+export interface MentionTarget {
+  name: string;
+  color?: string;
+}
+
 interface MarkdownMessageProps {
   content: string;
   formulaCopyMode: FormulaCopyMode;
   isUser?: boolean;
+  mentions?: MentionTarget[];
+}
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function decorateMentions(
+  node: React.ReactNode,
+  mentions: MentionTarget[] | undefined,
+  mentionRegex: RegExp | null,
+  colorByName: Map<string, string | undefined>
+): React.ReactNode {
+  if (!mentionRegex || !mentions?.length) return node;
+  if (typeof node === 'string') {
+    if (!node.includes('@')) return node;
+    const parts: React.ReactNode[] = [];
+    let lastIdx = 0;
+    mentionRegex.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    let k = 0;
+    while ((m = mentionRegex.exec(node)) !== null) {
+      const full = m[0];
+      const idx = m.index;
+      if (idx > lastIdx) parts.push(node.slice(lastIdx, idx));
+      const rawName = full.slice(1).toLowerCase();
+      if (rawName === 'everyone') {
+        parts.push(
+          <span
+            key={`m-${k++}`}
+            className="inline-flex items-center px-1.5 py-0 rounded-md border border-zinc-300/80 bg-zinc-200/60 text-zinc-800 font-medium text-[12.5px] leading-[1.4] mx-0.5 align-baseline"
+          >
+            {full}
+          </span>
+        );
+      } else {
+        const hex = colorByName.get(rawName) || '#60A5FA';
+        parts.push(
+          <span
+            key={`m-${k++}`}
+            style={{
+              backgroundColor: `${hex}22`,
+              borderColor: `${hex}55`,
+              color: hex,
+            }}
+            className="inline-flex items-center px-1.5 py-0 rounded-md border font-medium text-[12.5px] leading-[1.4] mx-0.5 align-baseline"
+          >
+            {full}
+          </span>
+        );
+      }
+      lastIdx = idx + full.length;
+    }
+    if (lastIdx === 0) return node;
+    if (lastIdx < node.length) parts.push(node.slice(lastIdx));
+    return parts;
+  }
+  if (Array.isArray(node)) {
+    return node.map((child, i) => (
+      <React.Fragment key={i}>
+        {decorateMentions(child, mentions, mentionRegex, colorByName)}
+      </React.Fragment>
+    ));
+  }
+  if (React.isValidElement<{ children?: React.ReactNode }>(node)) {
+    if (node.type === 'code' || node.type === 'pre' || node.type === CodeBlock) {
+      return node;
+    }
+    if (node.props?.children !== undefined) {
+      return React.cloneElement(node, {
+        children: decorateMentions(node.props.children, mentions, mentionRegex, colorByName),
+      });
+    }
+  }
+  return node;
 }
 
 /**
@@ -156,12 +236,35 @@ const CodeBlock: React.FC<{ children: React.ReactNode; className?: string }> = (
 };
 
 export const MarkdownMessage: React.FC<MarkdownMessageProps> = React.memo(
-  ({ content, formulaCopyMode, isUser = false }) => {
+  ({ content, formulaCopyMode, isUser = false, mentions }) => {
     const [copiedToast, setCopiedToast] = useState<{ x: number; y: number } | null>(
       null
     );
 
     const processed = useMemo(() => preprocessMathAndCurrency(content), [content]);
+
+    const { mentionRegex, colorByName } = useMemo(() => {
+      if (!mentions || mentions.length === 0) {
+        return { mentionRegex: null, colorByName: new Map<string, string | undefined>() };
+      }
+      const map = new Map<string, string | undefined>();
+      const names = new Set<string>(['everyone']);
+      for (const m of mentions) {
+        const trimmed = m.name.trim();
+        if (!trimmed) continue;
+        map.set(trimmed.toLowerCase(), m.color);
+        names.add(trimmed);
+      }
+      const sorted = Array.from(names).sort((a, b) => b.length - a.length);
+      const pattern = sorted.map(escapeRegExp).join('|');
+      return {
+        mentionRegex: new RegExp(`(?<![\\p{L}\\p{N}_])@(?:${pattern})(?![\\p{L}\\p{N}_])`, 'giu'),
+        colorByName: map,
+      };
+    }, [mentions]);
+
+    const withMentions = (children: React.ReactNode) =>
+      decorateMentions(children, mentions, mentionRegex, colorByName);
 
     const handleClick = async (e: React.MouseEvent<HTMLDivElement>) => {
       const target = e.target as HTMLElement;
@@ -203,9 +306,9 @@ export const MarkdownMessage: React.FC<MarkdownMessageProps> = React.memo(
           ]}
           rehypePlugins={[rehypeKatex]}
           components={{
-            p: ({ children }) => <p className="mb-2 last:mb-0">{children}</p>,
+            p: ({ children }) => <p className="mb-2 last:mb-0">{withMentions(children)}</p>,
             strong: ({ children }) => (
-              <strong className="font-semibold text-zinc-950">{children}</strong>
+              <strong className="font-semibold text-zinc-950">{withMentions(children)}</strong>
             ),
             ul: ({ children }) => (
               <ul className="list-disc pl-5 mb-2 space-y-1 last:mb-0">{children}</ul>
@@ -213,7 +316,7 @@ export const MarkdownMessage: React.FC<MarkdownMessageProps> = React.memo(
             ol: ({ children }) => (
               <ol className="list-decimal pl-5 mb-2 space-y-1 last:mb-0">{children}</ol>
             ),
-            li: ({ children }) => <li className="leading-relaxed">{children}</li>,
+            li: ({ children }) => <li className="leading-relaxed">{withMentions(children)}</li>,
             a: ({ href, children }) => (
               <a
                 href={href}
@@ -235,7 +338,7 @@ export const MarkdownMessage: React.FC<MarkdownMessageProps> = React.memo(
             ),
             blockquote: ({ children }) => (
               <blockquote className="border-l-2 border-zinc-300 pl-3 my-2 text-zinc-600">
-                {children}
+                {withMentions(children)}
               </blockquote>
             ),
             table: ({ children }) => (
@@ -247,12 +350,12 @@ export const MarkdownMessage: React.FC<MarkdownMessageProps> = React.memo(
             ),
             th: ({ children }) => (
               <th className="px-3 py-2 bg-zinc-50 font-semibold text-zinc-700 border-b border-zinc-200">
-                {children}
+                {withMentions(children)}
               </th>
             ),
             td: ({ children }) => (
               <td className="px-3 py-2 border-b border-zinc-100 text-zinc-700">
-                {children}
+                {withMentions(children)}
               </td>
             ),
             code: ({ className, children, ...props }) => {

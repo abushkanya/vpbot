@@ -785,6 +785,11 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
       );
     }
 
+    const roomMentions =
+      bot.kind === 'group'
+        ? (bot.members ?? []).map((m) => ({ name: m.name, color: m.avatarColor }))
+        : undefined;
+
     if (msg.senderRole === 'user') {
       return (
         <div className="flex justify-end">
@@ -797,6 +802,7 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
                 content={msg.content}
                 formulaCopyMode={formulaCopyMode}
                 isUser={true}
+                mentions={roomMentions}
               />
             </div>
             <div className="text-[10px] text-zinc-400 text-right mt-1 tabular-nums">
@@ -938,6 +944,7 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
                       key={`txt-${idx}`}
                       content={item.text}
                       formulaCopyMode={formulaCopyMode}
+                      mentions={roomMentions}
                     />
                   );
                 });
@@ -987,6 +994,7 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
                 <MarkdownMessage
                   content={msg.content}
                   formulaCopyMode={formulaCopyMode}
+                  mentions={roomMentions}
                 />
               )}
             </>

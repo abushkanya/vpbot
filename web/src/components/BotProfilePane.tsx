@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Check,
   ChevronDown,
@@ -19,7 +19,7 @@ import type {
   VaultSecret,
 } from '../types';
 import { AVATAR_PRESETS } from '../lib/avatarRegistry';
-import { BotAvatar } from './BotAvatar';
+import { BotAvatar, GroupAvatarCluster } from './BotAvatar';
 import { Select } from './Select';
 import { api } from '../lib/api';
 
@@ -120,12 +120,25 @@ export const BotProfilePane: React.FC<BotProfilePaneProps> = ({
   // Usage hover
   const [hoverDayIdx, setHoverDayIdx] = useState<number | null>(null);
 
-  // Group room bulletin draft
+  // Group room bulletin draft & member selector popover
   const [bulletinDraft, setBulletinDraft] = useState(bot.roomBulletin ?? '');
   const [bulletinSaved, setBulletinSaved] = useState(false);
+  const [membersMenuOpen, setMembersMenuOpen] = useState(false);
+  const membersMenuRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     setBulletinDraft(bot.roomBulletin ?? '');
+    setMembersMenuOpen(false);
   }, [bot.id, bot.roomBulletin]);
+  useEffect(() => {
+    if (!membersMenuOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (membersMenuRef.current && !membersMenuRef.current.contains(e.target as Node)) {
+        setMembersMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, [membersMenuOpen]);
 
   const singleBots = allBots.filter((b) => b.kind === 'single');
   const currentMemberIds = (bot.members ?? [])
@@ -268,20 +281,26 @@ export const BotProfilePane: React.FC<BotProfilePaneProps> = ({
       {/* 1. IDENTITY (Avatar, Name, Role, Orchestrator) */}
       <section className="p-4 space-y-3">
         <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={() => setEditingAvatar((v) => !v)}
-            title="Сменить аватар"
-            className="relative group shrink-0 rounded-full cursor-pointer"
-          >
-            <BotAvatar
-              shape={bot.avatarShape}
-              color={bot.avatarColor}
-              size={44}
-              status={bot.status}
-            />
-            <span className="absolute inset-0 rounded-full bg-zinc-900/0 group-hover:bg-zinc-900/20 transition-colors" />
-          </button>
+          {bot.kind === 'group' ? (
+            <div className="shrink-0">
+              <GroupAvatarCluster members={bot.members} />
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setEditingAvatar((v) => !v)}
+              title="Сменить аватар"
+              className="relative group shrink-0 rounded-full cursor-pointer"
+            >
+              <BotAvatar
+                shape={bot.avatarShape}
+                color={bot.avatarColor}
+                size={44}
+                status={bot.status}
+              />
+              <span className="absolute inset-0 rounded-full bg-zinc-900/0 group-hover:bg-zinc-900/20 transition-colors" />
+            </button>
+          )}
 
           <div className="flex-1 min-w-0 space-y-1">
             <input
@@ -292,7 +311,7 @@ export const BotProfilePane: React.FC<BotProfilePaneProps> = ({
             <input
               value={bot.role}
               onChange={(e) => onUpdateBot({ role: e.target.value })}
-              placeholder="Краткая роль бота…"
+              placeholder={bot.kind === 'group' ? 'Описание комнаты…' : 'Краткая роль бота…'}
               className="w-full text-[11px] text-zinc-500 bg-transparent border-b border-transparent hover:border-zinc-200 focus:border-zinc-400 focus:outline-none pb-0.5 truncate"
             />
           </div>
@@ -387,45 +406,89 @@ export const BotProfilePane: React.FC<BotProfilePaneProps> = ({
             Настройки комнаты
           </div>
 
-          {/* Room members */}
-          <div className="space-y-1.5">
+          {/* Room members multi-select dropdown */}
+          <div className="space-y-1.5" ref={membersMenuRef}>
             <div className="text-zinc-600 font-medium">
               Участники ({currentMemberIds.length})
             </div>
-            <div className="space-y-1 max-h-48 overflow-y-auto">
-              {singleBots.map((sb) => {
-                const active = currentMemberIds.includes(sb.id);
-                return (
-                  <button
-                    key={sb.id}
-                    type="button"
-                    onClick={() => handleToggleRoomMember(sb)}
-                    className={`w-full px-2.5 py-1.5 rounded-lg border flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ${
-                      active
-                        ? 'border-zinc-900 bg-zinc-50'
-                        : 'border-zinc-200 hover:bg-zinc-50/60'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <BotAvatar
-                        shape={sb.avatarShape}
-                        color={sb.avatarColor}
-                        size={22}
-                        still={true}
-                      />
-                      <div className="min-w-0">
-                        <div className="text-xs font-medium text-zinc-900 truncate">
-                          {sb.name}
-                        </div>
-                        <div className="text-[10px] font-mono text-zinc-400 truncate">
-                          {sb.model}
-                        </div>
-                      </div>
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setMembersMenuOpen((v) => !v)}
+                className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white hover:border-zinc-300 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer"
+              >
+                <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                  {(bot.members ?? []).length === 0 ? (
+                    <span className="text-zinc-400">Выбрать участников…</span>
+                  ) : (
+                    (bot.members ?? []).map((m) => (
+                      <span
+                        key={m.id ?? m.name}
+                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-zinc-100 text-zinc-800 text-[11px] font-medium"
+                      >
+                        <BotAvatar
+                          shape={m.avatarShape}
+                          color={m.avatarColor}
+                          size={14}
+                          still={true}
+                        />
+                        <span className="truncate max-w-[100px]">{m.name}</span>
+                      </span>
+                    ))
+                  )}
+                </div>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 text-zinc-400 shrink-0 transition-transform ${
+                    membersMenuOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+
+              {membersMenuOpen && (
+                <div className="absolute left-0 right-0 top-full mt-1 rounded-xl border border-zinc-200 bg-white shadow-lg z-30 py-1 max-h-56 overflow-y-auto">
+                  {singleBots.length === 0 ? (
+                    <div className="px-3 py-2 text-[11px] text-zinc-400">
+                      Нет доступных ботов
                     </div>
-                    {active && <Check className="w-3.5 h-3.5 text-zinc-900 shrink-0" />}
-                  </button>
-                );
-              })}
+                  ) : (
+                    singleBots.map((sb) => {
+                      const active = currentMemberIds.includes(sb.id);
+                      return (
+                        <button
+                          key={sb.id}
+                          type="button"
+                          onClick={() => handleToggleRoomMember(sb)}
+                          className="w-full px-2.5 py-1.5 flex items-center gap-2.5 text-left hover:bg-zinc-50 transition-colors cursor-pointer"
+                        >
+                          <span
+                            className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 transition-colors ${
+                              active
+                                ? 'bg-zinc-900 border-zinc-900 text-white'
+                                : 'border-zinc-300 bg-white'
+                            }`}
+                          >
+                            {active && <Check className="w-3 h-3" />}
+                          </span>
+                          <BotAvatar
+                            shape={sb.avatarShape}
+                            color={sb.avatarColor}
+                            size={20}
+                            still={true}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="text-xs font-medium text-zinc-900 truncate">
+                              {sb.name}
+                            </div>
+                            <div className="text-[10px] font-mono text-zinc-400 truncate">
+                              {sb.model}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              )}
             </div>
           </div>
 

@@ -95,7 +95,7 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
   const tabs: { id: InspectorTab; label: string; dot?: boolean }[] = [
     { id: 'console', label: 'Консоль', dot: hasLiveConsole },
     { id: 'browser', label: 'Браузер', dot: bot.browser.active },
-    { id: 'bot', label: 'Бот' },
+    { id: 'bot', label: bot.kind === 'group' ? 'Комната' : 'Бот' },
   ];
 
   const handleConnect = (serverId: string) => {
