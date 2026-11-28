@@ -93,7 +93,9 @@ html.dark .bg-zinc-200\/80,
 html.dark .bg-zinc-200\/70,
 html.dark .bg-zinc-200\/60 { background-color: rgba(42, 46, 58, 0.78) !important; }
 html.dark .bg-zinc-200\/50,
-html.dark .bg-zinc-200\/40 { background-color: rgba(42, 46, 58, 0.45) !important; }
+html.dark .bg-zinc-200\/40,
+html.dark .bg-zinc-200\/35 { background-color: rgba(34, 38, 48, 0.5) !important; }
+html.dark .bg-zinc-300 { background-color: #323642 !important; }
 html.dark .focus-within\:bg-white:focus-within,
 html.dark .focus\:bg-white:focus { background-color: #191c23 !important; }
 
@@ -111,6 +113,8 @@ html.dark .bg-zinc-900 svg {
 }
 
 /* Hover backgrounds */
+html.dark .hover\:bg-white\/90:hover,
+html.dark .hover\:bg-white\/60:hover,
 html.dark .hover\:bg-zinc-50:hover,
 html.dark .hover\:bg-zinc-100:hover,
 html.dark .hover\:bg-zinc-100\/70:hover,
@@ -144,7 +148,7 @@ html.dark .border-zinc-200\/90,
 html.dark .border-zinc-200\/80,
 html.dark .border-zinc-200\/70,
 html.dark .border-zinc-200\/60,
-html.dark [class*="divide-zinc-"] > :not(:first-child) {
+html.dark [class*="divide-zinc-"] > * {
   border-color: #262933 !important;
 }
 html.dark .border-zinc-300,
