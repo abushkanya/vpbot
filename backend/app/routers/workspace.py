@@ -592,23 +592,29 @@ async def run_trigger_now(trigger_id: str, db: AsyncSession = Depends(get_db)) -
 
 
 @router.get("/usage")
-async def get_usage_stats(db: AsyncSession = Depends(get_db)) -> dict:
+async def get_usage_stats(
+    bot_id: str | None = None,
+    days: int = 140,
+    db: AsyncSession = Depends(get_db),
+) -> dict:
     """Return real daily token/cost history, per-bot breakdown, and per-model breakdown from PostgreSQL."""
+    num_days = max(1, min(365, int(days or 140)))
     now = datetime.now(timezone.utc)
-    start_day = (now - timedelta(days=139)).date()
-    events = (
-        await db.execute(select(UsageEventRow).order_by(UsageEventRow.created_at.asc()))
-    ).scalars().all()
+    start_day = (now - timedelta(days=num_days - 1)).date()
+    stmt = select(UsageEventRow).order_by(UsageEventRow.created_at.asc())
+    if bot_id:
+        stmt = stmt.where(UsageEventRow.bot_id == bot_id)
+    events = (await db.execute(stmt)).scalars().all()
     bots = (await db.execute(select(BotRow))).scalars().all()
     bot_map = {b.id: b.name for b in bots}
 
     daily_map: dict[str, dict] = {}
-    for i in range(140):
+    for i in range(num_days):
         d = start_day + timedelta(days=i)
         key = d.isoformat()
         daily_map[key] = {
             "date": key,
-            "label": d.strftime("%d.%m"),
+            "label": "Сегодня" if i == num_days - 1 else d.strftime("%d.%m"),
             "inputTokens": 0,
             "cachedTokens": 0,
             "outputTokens": 0,

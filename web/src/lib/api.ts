@@ -322,8 +322,12 @@ export const api = {
       assistantMessage: BotEntity['messages'][number];
     }>(`/api/triggers/${id}/run`, { method: 'POST' }),
 
-  getUsage: () =>
-    req<{
+  getUsage: (opts?: { botId?: string; days?: number }) => {
+    const params = new URLSearchParams();
+    if (opts?.botId) params.set('bot_id', opts.botId);
+    if (opts?.days) params.set('days', String(opts.days));
+    const qs = params.toString();
+    return req<{
       days: {
         date: string;
         label: string;
@@ -341,7 +345,8 @@ export const api = {
         costUsd: number;
       }[];
       models: { model: string; tokens: number; costUsd: number }[];
-    }>('/api/usage'),
+    }>(`/api/usage${qs ? `?${qs}` : ''}`);
+  },
 
   deleteApp: (id: string) => req(`/api/apps/${id}`, { method: 'DELETE' }),
 

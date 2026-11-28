@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Check,
   ChevronDown,
@@ -21,6 +21,7 @@ import type {
 import { AVATAR_PRESETS } from '../lib/avatarRegistry';
 import { BotAvatar } from './BotAvatar';
 import { Select } from './Select';
+import { api } from '../lib/api';
 
 interface BotProfilePaneProps {
   bot: BotEntity;
@@ -59,24 +60,17 @@ function byteSizeKb(text: string): number {
   return Number((bytes / 1024).toFixed(2));
 }
 
-function generateBotDailyTokens(botId: string) {
-  let seed = 0;
-  for (let i = 0; i < botId.length; i++) {
-    seed = (seed * 31 + botId.charCodeAt(i)) >>> 0;
-  }
-  const days = 14;
-  const labels = [
-    '14 ноя', '15 ноя', '16 ноя', '17 ноя', '18 ноя', '19 ноя', '20 ноя',
-    '21 ноя', '22 ноя', '23 ноя', '24 ноя', '25 ноя', '26 ноя', 'Сегодня',
-  ];
+function emptyBotDailyTokens(days = 14) {
   const out: { label: string; tokens: number; cost: number }[] = [];
-  for (let i = 0; i < days; i++) {
-    seed = (seed * 1664525 + 1013904223) >>> 0;
-    const base = botId === 'bot-batya' ? 180_000 : botId === 'grp-lab' ? 140_000 : 55_000;
-    const factor = 0.25 + ((seed % 100) / 100) * 1.4;
-    const tokens = Math.round(base * factor);
-    const cost = Number(((tokens * 0.72) / 1_000_000).toFixed(2));
-    out.push({ label: labels[i], tokens, cost });
+  const now = new Date();
+  for (let i = days - 1; i >= 0; i--) {
+    const d = new Date(now);
+    d.setDate(now.getDate() - i);
+    const label =
+      i === 0
+        ? 'Сегодня'
+        : `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}`;
+    out.push({ label, tokens: 0, cost: 0 });
   }
   return out;
 }
@@ -142,7 +136,31 @@ export const BotProfilePane: React.FC<BotProfilePaneProps> = ({
   const memoryPct = Math.min(100, Math.round((memoryUsedKb / memoryLimitKb) * 100));
   const memoryEstTokens = Math.round((memoryUsedKb * 1024) / 3.5);
 
-  const dailyUsage = useMemo(() => generateBotDailyTokens(bot.id), [bot.id]);
+  const [dailyUsage, setDailyUsage] = useState<{ label: string; tokens: number; cost: number }[]>(
+    () => emptyBotDailyTokens(14)
+  );
+
+  useEffect(() => {
+    let active = true;
+    api
+      .getUsage({ botId: bot.id, days: 14 })
+      .then((res) => {
+        if (!active) return;
+        setDailyUsage(
+          res.days.map((d) => ({
+            label: d.label,
+            tokens: d.inputTokens + d.outputTokens,
+            cost: d.costUsd,
+          }))
+        );
+      })
+      .catch(() => {
+        if (active) setDailyUsage(emptyBotDailyTokens(14));
+      });
+    return () => {
+      active = false;
+    };
+  }, [bot.id, bot.messages.length]);
   const maxDayTokens = Math.max(...dailyUsage.map((d) => d.tokens), 1);
   const totalTokens = dailyUsage.reduce((acc, d) => acc + d.tokens, 0);
   const totalCost = dailyUsage.reduce((acc, d) => acc + d.cost, 0);
@@ -751,7 +769,10 @@ export const BotProfilePane: React.FC<BotProfilePaneProps> = ({
           onMouseLeave={() => setHoverDayIdx(null)}
         >
           {dailyUsage.map((d, idx) => {
-            const pct = Math.max(8, Math.round((d.tokens / maxDayTokens) * 100));
+            const pct =
+              d.tokens === 0
+                ? 4
+                : Math.max(10, Math.round((d.tokens / maxDayTokens) * 100));
             const isHovered = hoverDayIdx === idx;
             return (
               <div
@@ -762,7 +783,11 @@ export const BotProfilePane: React.FC<BotProfilePaneProps> = ({
                 <div
                   style={{ height: `${pct}%` }}
                   className={`w-full rounded-t-xs transition-colors ${
-                    isHovered ? 'bg-zinc-900' : 'bg-zinc-300/90 hover:bg-zinc-500'
+                    isHovered
+                      ? 'bg-zinc-900'
+                      : d.tokens === 0
+                      ? 'bg-zinc-200/70'
+                      : 'bg-zinc-400/90 hover:bg-zinc-600'
                   }`}
                 />
               </div>
