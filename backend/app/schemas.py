@@ -65,6 +65,7 @@ class BotCreateIn(BaseModel):
     memberIds: list[str] | None = None
     roomBulletin: str | None = None
     defaultResponder: dict[str, Any] | None = None
+    roomMaxHops: int | None = None
 
 
 class BotPatchIn(BaseModel):
@@ -83,6 +84,7 @@ class BotPatchIn(BaseModel):
     memberIds: list[str] | None = None
     roomBulletin: str | None = None
     defaultResponder: dict[str, Any] | None = None
+    roomMaxHops: int | None = None
 
 
 class MemoryFileSaveIn(BaseModel):

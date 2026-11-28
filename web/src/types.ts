@@ -336,6 +336,7 @@ export interface BotEntity {
   members?: RoomMember[];
   roomBulletin?: string;
   defaultResponder?: RoomDefaultResponder;
+  roomMaxHops?: number;
   mcpIds: string[];
   serverIds: string[];
   vaultIds?: string[];

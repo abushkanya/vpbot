@@ -291,6 +291,9 @@ async def stream_room_turn(
     profile = await db.get(UserProfileRow, 1)
     user_name = profile.name if profile else "User"
 
+    max_hops = max(0, min(5, room.room_max_hops if room.room_max_hops is not None else MAX_ROOM_HOPS))
+    max_total_turns = min(12, max(len(initial_responders), len(initial_responders) + max_hops * 2))
+
     # Queue of (member, hop)
     queue: list[tuple[BotRow, int]] = [(m, 0) for m in initial_responders]
     spoken_in_hop0: set[str] = set()
@@ -298,7 +301,7 @@ async def stream_room_turn(
     last_assistant_msg: dict[str, Any] | None = None
 
     try:
-        while queue and turns_taken < MAX_TOTAL_ROOM_TURNS:
+        while queue and turns_taken < max_total_turns:
             member, hop = queue.pop(0)
             if hop == 0:
                 if member.id in spoken_in_hop0:
@@ -343,8 +346,8 @@ async def stream_room_turn(
                 else:
                     yield ev
 
-            # Chain @mentions from this bot's reply to other room members (up to MAX_ROOM_HOPS)
-            if turn_msg_payload and hop < MAX_ROOM_HOPS and turn_reply_text:
+            # Chain @mentions from this bot's reply to other room members (up to room.room_max_hops)
+            if turn_msg_payload and hop < max_hops and turn_reply_text:
                 other_members = [m for m in members if m.id != member.id]
                 chained, _ = resolve_room_mentions(turn_reply_text, other_members)
                 queued_ids = {m.id for m, _ in queue}

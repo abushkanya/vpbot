@@ -75,6 +75,7 @@ class BotRow(Base):
     members_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     room_bulletin: Mapped[str] = mapped_column(Text, default="")
     room_responder_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    room_max_hops: Mapped[int] = mapped_column(Integer, default=3)
     mcp_ids_json: Mapped[str] = mapped_column(Text, default="[]")
     server_ids_json: Mapped[str] = mapped_column(Text, default="[]")
     vault_ids_json: Mapped[str] = mapped_column(Text, default="[]")

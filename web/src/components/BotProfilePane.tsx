@@ -469,6 +469,35 @@ export const BotProfilePane: React.FC<BotProfilePaneProps> = ({
             />
           </div>
 
+          {/* Max @mention hops */}
+          <div className="space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-zinc-600 font-medium">Хопы @упоминаний</span>
+              <div className="flex items-center gap-0.5 bg-zinc-100 p-0.5 rounded-lg">
+                {[0, 1, 2, 3, 4, 5].map((n) => {
+                  const active = (bot.roomMaxHops ?? 3) === n;
+                  return (
+                    <button
+                      key={n}
+                      type="button"
+                      onClick={() => onUpdateBot({ roomMaxHops: n })}
+                      className={`w-6 py-0.5 rounded-md text-[10.5px] font-mono cursor-pointer transition-colors ${
+                        active
+                          ? 'bg-white text-zinc-900 shadow-2xs font-medium'
+                          : 'text-zinc-500 hover:text-zinc-800'
+                      }`}
+                    >
+                      {n}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <div className="text-[10.5px] text-zinc-400">
+              Сколько раз боты могут перетегивать друг друга за один раунд (0 — выкл.)
+            </div>
+          </div>
+
           {/* Room bulletin */}
           <div className="space-y-1.5">
             <div className="text-zinc-600 font-medium">Общие инструкции (Bulletin)</div>

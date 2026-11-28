@@ -83,6 +83,7 @@ async def create_bot(body: BotCreateIn, db: AsyncSession = Depends(get_db)) -> d
         members_json=members_json,
         room_bulletin=(body.roomBulletin or "").strip(),
         room_responder_json=room_responder_json,
+        room_max_hops=max(0, min(5, body.roomMaxHops)) if body.roomMaxHops is not None else 3,
         server_ids_json=json.dumps(["srv-local"]),
         mcp_ids_json="[]",
         vault_ids_json="[]",
@@ -140,6 +141,8 @@ async def patch_bot(
         row.room_bulletin = body.roomBulletin
     if body.defaultResponder is not None:
         row.room_responder_json = json.dumps(body.defaultResponder, ensure_ascii=False)
+    if body.roomMaxHops is not None:
+        row.room_max_hops = max(0, min(5, int(body.roomMaxHops)))
     if body.memberIds is not None and row.kind == "group":
         all_single = (await db.execute(select(BotRow).where(BotRow.kind == "single"))).scalars().all()
         by_id = {b.id: b for b in all_single}

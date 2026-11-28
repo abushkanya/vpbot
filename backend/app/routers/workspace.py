@@ -102,6 +102,7 @@ def serialize_bot(
         "members": hydrated_members,
         "roomBulletin": b.room_bulletin or "",
         "defaultResponder": default_responder,
+        "roomMaxHops": b.room_max_hops if b.room_max_hops is not None else 3,
         "mcpIds": json.loads(b.mcp_ids_json or "[]"),
         "serverIds": json.loads(b.server_ids_json or "[]"),
         "vaultIds": json.loads(b.vault_ids_json or "[]"),
