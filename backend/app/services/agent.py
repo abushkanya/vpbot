@@ -1290,6 +1290,12 @@ async def _build_tools(
             _log("orchestrator.list_bots", "system", "", out[:400], int((time.perf_counter() - t0) * 1000))
             return out
 
+        _AVATAR_SHAPES = (
+            "ghost", "shield", "magnifier", "brain", "rocket", "cat",
+            "star", "cloud", "witch-hat", "bunny", "lightbulb", "mug",
+        )
+        _AVATAR_COLORS = ("#60A5FA", "#34D399", "#A78BFA", "#F472B6", "#FBBF24", "#FB7185", "#94A3B8")
+
         @tool
         async def create_bot(
             name: str,
@@ -1303,8 +1309,13 @@ async def _build_tools(
             mcp_names: str = "",
             vault_refs: str = "",
             is_orchestrator: bool = False,
+            avatar_shape: str = "",
+            avatar_color: str = "",
         ) -> str:
-            """Create a new specialized bot with full control over role, model, SOUL.md, RULES.md, workspace, hosts, MCPs, Vault secrets, and orchestrator privileges."""
+            """Create a new specialized bot with full control over role, model, SOUL.md, RULES.md, workspace, hosts, MCPs, Vault secrets, orchestrator privileges, and avatar.
+            avatar_shape choices: ghost, shield, magnifier, brain, rocket, cat, star, cloud, witch-hat, bunny, lightbulb, mug.
+            avatar_color: hex color like #60A5FA, #34D399, #A78BFA, #F472B6, #FBBF24, #FB7185, #94A3B8."""
+            import random
             t0 = time.perf_counter()
             bid = f"bot-{int(time.time() * 1000)}"
             ws = Path(workspace_dir).expanduser() if workspace_dir.strip() else bot_workspace_dir(bid)
@@ -1312,6 +1323,13 @@ async def _build_tools(
             write_bot_file(bid, "SOUL.md", soul_md or f"# {name}\n\nRole: {role}\n")
             write_bot_file(bid, "RULES.md", rules_md or "# Bot Rules\n\n- Follow global RULES.md.\n")
             write_bot_file(bid, "MEMORY.md", "# Long-Term Memory\n\n")
+
+            chosen_shape = avatar_shape.strip().lower()
+            if chosen_shape not in _AVATAR_SHAPES:
+                chosen_shape = random.choice(_AVATAR_SHAPES)
+            chosen_color = avatar_color.strip()
+            if not re.match(r"^#[0-9a-fA-F]{6}$", chosen_color):
+                chosen_color = random.choice(_AVATAR_COLORS)
 
             mcp_ids: list[str] = []
             server_ids: list[str] = ["srv-local"] if allow_local_host else []
@@ -1340,8 +1358,8 @@ async def _build_tools(
                     kind="single",
                     is_orchestrator=bool(is_orchestrator),
                     avatar_text=initials,
-                    avatar_shape="rocket",
-                    avatar_color="#34D399",
+                    avatar_shape=chosen_shape,
+                    avatar_color=chosen_color,
                     role=role.strip(),
                     summary_status="Создан оркестратором",
                     model=model.strip() or bot.model,
@@ -1381,8 +1399,10 @@ async def _build_tools(
             soul_md: str = "",
             rules_md: str = "",
             is_orchestrator: str = "",
+            avatar_shape: str = "",
+            avatar_color: str = "",
         ) -> str:
-            """Update an existing bot's settings, workspace, SOUL.md, RULES.md, hosts, MCP servers, or Vault permissions (pass non-empty strings for fields to change; use 'NONE' to clear a permission list)."""
+            """Update an existing bot's settings, avatar (avatar_shape: ghost/shield/magnifier/brain/rocket/cat/star/cloud/witch-hat/bunny/lightbulb/mug, avatar_color: #RRGGBB), workspace, SOUL.md, RULES.md, hosts, MCP servers, or Vault permissions (pass non-empty strings for fields to change; use 'NONE' to clear a permission list)."""
             t0 = time.perf_counter()
             async with async_session_factory() as tool_db:
                 all_bots = (await tool_db.execute(select(BotRow))).scalars().all()
@@ -1402,6 +1422,10 @@ async def _build_tools(
                     target.workspace_dir = str(ws)
                 if is_orchestrator.strip().lower() in ("true", "false"):
                     target.is_orchestrator = is_orchestrator.strip().lower() == "true"
+                if avatar_shape.strip().lower() in _AVATAR_SHAPES:
+                    target.avatar_shape = avatar_shape.strip().lower()
+                if re.match(r"^#[0-9a-fA-F]{6}$", avatar_color.strip()):
+                    target.avatar_color = avatar_color.strip()
                 if server_names.strip():
                     if server_names.strip().upper() == "NONE":
                         target.server_ids_json = "[]"
