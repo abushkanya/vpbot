@@ -656,14 +656,36 @@ interface MessageRowProps {
   onSendMessage: (botId: string, text: string, isVoice?: boolean) => void;
 }
 
-const CollapsedToolGroup: React.FC<{
-  tools: ToolCall[];
+type ActivitySegment =
+  | { type: 'reasoning'; text: string }
+  | { type: 'tool'; toolCall: ToolCall };
+
+const CollapsedActivityGroup: React.FC<{
+  items: ActivitySegment[];
   onOpenBrowserInspector: () => void;
-}> = ({ tools, onOpenBrowserInspector }) => {
+}> = ({ items, onOpenBrowserInspector }) => {
   const [open, setOpen] = useState(false);
+  const tools = items.filter((it): it is { type: 'tool'; toolCall: ToolCall } => it.type === 'tool');
+  const reasoningCount = items.length - tools.length;
   const totalSec = (
-    tools.reduce((acc, tc) => acc + (tc.durationMs || 0), 0) / 1000
+    tools.reduce((acc, it) => acc + (it.toolCall.durationMs || 0), 0) / 1000
   ).toFixed(1);
+
+  const pluralActions = (n: number) => {
+    const mod10 = n % 10;
+    const mod100 = n % 100;
+    if (mod10 === 1 && mod100 !== 11) return 'действие';
+    if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return 'действия';
+    return 'действий';
+  };
+
+  const label =
+    tools.length > 0
+      ? `Выполнено ${tools.length} ${pluralActions(tools.length)}${
+          reasoningCount > 0 ? ` · ${reasoningCount} разм.` : ''
+        } · ${totalSec}s`
+      : `Размышления (${reasoningCount})`;
+
   return (
     <div className="text-xs">
       <button
@@ -674,27 +696,31 @@ const CollapsedToolGroup: React.FC<{
         <ChevronRight
           className={`w-3 h-3 transition-transform ${open ? 'rotate-90' : ''}`}
         />
-        <span>
-          Выполнено {tools.length}{' '}
-          {tools.length === 1
-            ? 'действие'
-            : tools.length < 5
-            ? 'действия'
-            : 'действий'}{' '}
-          · {totalSec}s
-        </span>
+        <span>{label}</span>
       </button>
       {open && (
-        <div className="mt-1 pl-3 border-l border-zinc-200/80 space-y-1">
-          {tools.map((tc, i) => (
-            <QuietToolRow
-              key={tc.id || `tc-${i}`}
-              tc={tc}
-              onOpenBrowser={
-                tc.category === 'browser' ? onOpenBrowserInspector : undefined
-              }
-            />
-          ))}
+        <div className="mt-1.5 pl-3 border-l border-zinc-200/80 space-y-1.5 max-h-96 overflow-y-auto">
+          {items.map((it, i) =>
+            it.type === 'reasoning' ? (
+              <details key={`act-r-${i}`} className="group">
+                <summary className="list-none cursor-pointer inline-flex items-center gap-1.5 text-[11px] text-zinc-400 hover:text-zinc-700 select-none">
+                  <ChevronRight className="w-3 h-3 transition-transform group-open:rotate-90" />
+                  <span>Размышления</span>
+                </summary>
+                <div className="mt-1 pl-3 border-l-2 border-zinc-200 text-xs text-zinc-500 whitespace-pre-wrap leading-relaxed max-h-56 overflow-y-auto">
+                  {it.text}
+                </div>
+              </details>
+            ) : (
+              <QuietToolRow
+                key={it.toolCall.id || `act-t-${i}`}
+                tc={it.toolCall}
+                onOpenBrowser={
+                  it.toolCall.category === 'browser' ? onOpenBrowserInspector : undefined
+                }
+              />
+            )
+          )}
         </div>
       )}
     </div>
@@ -830,63 +856,73 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
           ) : msg.segments && msg.segments.length > 0 ? (
             <div className="space-y-2">
               {(() => {
-                // Group consecutive tool segments so finished turns collapse cleanly into one toggle
+                // Group ALL contiguous non-text segments (reasoning + tool calls) between text blocks
+                // so finished turns collapse cleanly into ONE single expandable block even for 300-500 steps
                 const grouped: Array<
-                  | { kind: 'tools'; tools: ToolCall[] }
+                  | { kind: 'activity'; items: ActivitySegment[] }
                   | { kind: 'text'; text: string }
-                  | { kind: 'reasoning'; text: string }
                 > = [];
                 for (const seg of msg.segments) {
                   if (seg.type === 'tool') {
                     const prev = grouped[grouped.length - 1];
-                    if (prev && prev.kind === 'tools') {
-                      prev.tools.push(seg.toolCall);
+                    if (prev && prev.kind === 'activity') {
+                      prev.items.push({ type: 'tool', toolCall: seg.toolCall });
                     } else {
-                      grouped.push({ kind: 'tools', tools: [seg.toolCall] });
+                      grouped.push({
+                        kind: 'activity',
+                        items: [{ type: 'tool', toolCall: seg.toolCall }],
+                      });
                     }
                   } else if (seg.type === 'reasoning' && seg.text.trim()) {
-                    grouped.push({ kind: 'reasoning', text: seg.text });
+                    const prev = grouped[grouped.length - 1];
+                    if (prev && prev.kind === 'activity') {
+                      prev.items.push({ type: 'reasoning', text: seg.text });
+                    } else {
+                      grouped.push({
+                        kind: 'activity',
+                        items: [{ type: 'reasoning', text: seg.text }],
+                      });
+                    }
                   } else if (seg.type === 'text' && seg.text.trim()) {
                     grouped.push({ kind: 'text', text: seg.text });
                   }
                 }
                 return grouped.map((item, idx) => {
-                  if (item.kind === 'reasoning') {
-                    return (
-                      <details key={`rsn-${idx}`} className="group">
-                        <summary className="list-none cursor-pointer inline-flex items-center gap-1.5 text-[11.5px] text-zinc-400 hover:text-zinc-700 select-none">
-                          <ChevronRight className="w-3 h-3 transition-transform group-open:rotate-90" />
-                          <span>Размышления</span>
-                        </summary>
-                        <div className="mt-1 pl-3 border-l-2 border-zinc-200 text-xs text-zinc-500 whitespace-pre-wrap leading-relaxed max-h-64 overflow-y-auto">
-                          {item.text}
-                        </div>
-                      </details>
-                    );
-                  }
-                  if (item.kind === 'tools') {
-                    if (!msg.isStreaming && item.tools.length >= 2) {
+                  if (item.kind === 'activity') {
+                    if (!msg.isStreaming && item.items.length >= 2) {
                       return (
-                        <CollapsedToolGroup
-                          key={`grp-${idx}`}
-                          tools={item.tools}
+                        <CollapsedActivityGroup
+                          key={`act-${idx}`}
+                          items={item.items}
                           onOpenBrowserInspector={onOpenBrowserInspector}
                         />
                       );
                     }
                     return (
-                      <div key={`tlist-${idx}`} className="space-y-1">
-                        {item.tools.map((tc, j) => (
-                          <QuietToolRow
-                            key={tc.id || `tc-${idx}-${j}`}
-                            tc={tc}
-                            onOpenBrowser={
-                              tc.category === 'browser'
-                                ? onOpenBrowserInspector
-                                : undefined
-                            }
-                          />
-                        ))}
+                      <div key={`alist-${idx}`} className="space-y-1.5">
+                        {item.items.map((sub, j) =>
+                          sub.type === 'reasoning' ? (
+                            <details key={`rsn-${idx}-${j}`} className="group">
+                              <summary className="list-none cursor-pointer inline-flex items-center gap-1.5 text-[11.5px] text-zinc-400 hover:text-zinc-700 select-none">
+                                <ChevronRight className="w-3 h-3 transition-transform group-open:rotate-90" />
+                                <span>Размышления</span>
+                              </summary>
+                              <div className="mt-1 pl-3 border-l-2 border-zinc-200 text-xs text-zinc-500 whitespace-pre-wrap leading-relaxed max-h-64 overflow-y-auto">
+                                {sub.text}
+                              </div>
+                            </details>
+                          ) : (
+                            <QuietToolRow
+                              key={sub.toolCall.id || `tc-${idx}-${j}`}
+                              tc={sub.toolCall}
+                              onOpenBrowser={
+                                sub.toolCall.category === 'browser'
+                                  ? onOpenBrowserInspector
+                                  : undefined
+                              }
+                            />
+                          )
+                        )}
                       </div>
                     );
                   }
@@ -911,8 +947,8 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
               {msg.toolCalls && msg.toolCalls.length > 0 && (
                 <div className="mb-2">
                   {!msg.isStreaming && msg.toolCalls.length >= 2 ? (
-                    <CollapsedToolGroup
-                      tools={msg.toolCalls}
+                    <CollapsedActivityGroup
+                      items={msg.toolCalls.map((tc) => ({ type: 'tool', toolCall: tc }))}
                       onOpenBrowserInspector={onOpenBrowserInspector}
                     />
                   ) : (
