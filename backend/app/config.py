@@ -14,11 +14,6 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    # Default OpenAI-compatible provider from root .env
-    openai_compatible_endpoint: str = "https://api.deepseek.com/v1"
-    openai_compatible_key: str = ""
-    openai_compatible_model: str = "deepseek-chat"
-
     # Server & storage
     host: str = "127.0.0.1"
     port: int = 8000

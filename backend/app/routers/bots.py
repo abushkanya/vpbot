@@ -77,7 +77,7 @@ async def create_bot(body: BotCreateIn, db: AsyncSession = Depends(get_db)) -> d
         role=body.role.strip() or ("Мультиагентная комната" if body.kind == "group" else "Personal AI Agent"),
         summary_status=summary_status,
         model=effective_model,
-        provider_id="prov-env-default",
+        provider_id="",
         status="idle",
         workspace_dir=str(ws_dir),
         members_json=members_json,

@@ -26,11 +26,10 @@ def mask_key(key: str) -> str:
 
 
 async def seed_database(db: AsyncSession) -> None:
-    """Ensure baseline profile, default .env provider, local host, and main bot exist."""
+    """Ensure baseline profile, local host, and main orchestrator bot exist."""
     # 1. User profile
     profile = await db.get(UserProfileRow, 1)
     if not profile:
-        default_model = settings.openai_compatible_model or "deepseek-chat"
         db.add(
             UserProfileRow(
                 id=1,
@@ -41,38 +40,14 @@ async def seed_database(db: AsyncSession) -> None:
                     "- Be concise and practical.\n"
                     "- Ask for HITL approval before destructive or mutating server commands."
                 ),
-                guard_model=default_model,
-                reviewer_model=default_model,
-                summarizer_model=default_model,
+                guard_model="",
+                reviewer_model="",
+                summarizer_model="",
                 formula_copy_mode="dual",
             )
         )
 
-    # 2. Default provider from root .env (only when OPENAI_COMPATIBLE_KEY is actually provided)
-    prov = await db.get(ProviderRow, "prov-env-default")
-    default_model = settings.openai_compatible_model or "deepseek-chat"
-    if not prov and settings.openai_compatible_key:
-        models_list = [{"id": default_model, "enabled": True}]
-        if "deepseek" in settings.openai_compatible_endpoint.lower() and default_model != "deepseek-reasoner":
-            models_list.append({"id": "deepseek-reasoner", "enabled": True})
-
-        db.add(
-            ProviderRow(
-                id="prov-env-default",
-                name="DeepSeek (.env)" if "deepseek" in settings.openai_compatible_endpoint.lower() else "Default Provider (.env)",
-                base_url=settings.openai_compatible_endpoint.rstrip("/"),
-                api_key_enc=vault_crypto.encrypt_text(settings.openai_compatible_key),
-                api_key_masked=mask_key(settings.openai_compatible_key),
-                models_json=json.dumps(models_list),
-                active=True,
-                latency_ms=220,
-            )
-        )
-    elif prov and settings.openai_compatible_key and not prov.api_key_enc:
-        prov.api_key_enc = vault_crypto.encrypt_text(settings.openai_compatible_key)
-        prov.api_key_masked = mask_key(settings.openai_compatible_key)
-
-    # 3. Local host node
+    # 2. Local host node
     local_srv = await db.get(ServerHostRow, "srv-local")
     if not local_srv:
         is_win = platform.system().lower().startswith("win")
@@ -130,9 +105,9 @@ async def seed_database(db: AsyncSession) -> None:
                 avatar_shape="ghost",
                 avatar_color="#60A5FA",
                 role="Главный оркестратор · MCP · Серверы · Автоматизации",
-                summary_status="Готов к работе (живой бэкенд)",
-                model=default_model,
-                provider_id="prov-env-default",
+                summary_status="Готов к работе",
+                model="",
+                provider_id="",
                 status="idle",
                 workspace_dir=str(batya_dir),
                 memory_limit_kb=16,
@@ -148,7 +123,7 @@ async def seed_database(db: AsyncSession) -> None:
                 bot_id="bot-batya",
                 sender_role="system",
                 sender_name="vpbot",
-                content=f"Бэкенд подключён ({default_model}). Пиши любую задачу.",
+                content="Бэкенд подключён. Добавь провайдера в Настройки → Провайдеры и пиши любую задачу.",
             )
         )
 

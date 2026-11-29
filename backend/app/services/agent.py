@@ -215,10 +215,8 @@ async def _build_tools(
     if pending_ui is None:
         pending_ui = {"approval": None, "secretRequest": None}
 
-    # Collect sensitive strings (API key + Vault secret values) to redact before sending tool output to LLM
+    # Collect sensitive strings (Vault secret values) to redact before sending tool output to LLM
     _secret_values: list[str] = []
-    if settings.openai_compatible_key and len(settings.openai_compatible_key) >= 6:
-        _secret_values.append(settings.openai_compatible_key)
     try:
         v_rows = (await db.execute(select(VaultSecretRow))).scalars().all()
         for vr in v_rows:

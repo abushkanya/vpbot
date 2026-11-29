@@ -517,9 +517,6 @@ async def refresh_provider_models(provider_id: str, db: AsyncSession = Depends(g
             api_key = vault_crypto.decrypt_text(row.api_key_enc)
         except Exception:
             api_key = ""
-    if not api_key and row.id == "prov-env-default":
-        from app.config import settings
-        api_key = settings.openai_compatible_key or ""
 
     live_ids = await _fetch_remote_models(row.base_url, api_key)
     existing = json.loads(row.models_json or "[]")
