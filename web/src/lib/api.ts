@@ -55,6 +55,19 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  authStatus: () =>
+    req<{ authEnabled: boolean; authenticated: boolean; username: string | null }>(
+      '/api/auth/status'
+    ),
+
+  login: (username: string, password: string) =>
+    req<{ ok: boolean; username: string }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    }),
+
+  logout: () => req<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+
   bootstrap: () => req<BootstrapPayload>('/api/bootstrap'),
 
   updateProfile: (profile: UserProfile) =>

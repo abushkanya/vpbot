@@ -3,13 +3,17 @@
 import asyncio
 import base64
 from contextlib import asynccontextmanager
+import hashlib
+import hmac
 import json
 from pathlib import Path
 import secrets
+import time
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 from sqlalchemy import select
 
 from app.config import settings
@@ -20,6 +24,66 @@ from app.seed import seed_database
 from app.services.browser_manager import browser_manager
 from app.services.pty_hub import pty_hub
 from app.services.scheduler import fire_trigger_for_bot, normalize_webhook_slug, scheduler
+
+SESSION_COOKIE = "vpbot_session"
+SESSION_TTL_SECONDS = 30 * 24 * 3600  # 30 days
+_LOGIN_ATTEMPTS: dict[str, list[float]] = {}
+
+
+def _session_signing_key() -> bytes:
+    """Derive a stable HMAC signing key from auth password + vault.key so sessions survive restarts."""
+    material = (settings.vpbot_auth_password or "vpbot-dev").encode("utf-8")
+    try:
+        if settings.vault_key_path.exists():
+            material += settings.vault_key_path.read_bytes()
+    except Exception:
+        pass
+    return hashlib.sha256(material).digest()
+
+
+def _create_session_token(username: str) -> str:
+    exp = int(time.time()) + SESSION_TTL_SECONDS
+    payload = f"{username}:{exp}".encode("utf-8")
+    sig = hmac.new(_session_signing_key(), payload, hashlib.sha256).hexdigest()
+    return base64.urlsafe_b64encode(f"{username}:{exp}:{sig}".encode("utf-8")).decode("ascii")
+
+
+def _verify_session_token(token: str) -> str | None:
+    if not token:
+        return None
+    try:
+        raw = base64.urlsafe_b64decode(token.encode("ascii")).decode("utf-8")
+        username, exp_str, sig = raw.rsplit(":", 2)
+        if int(exp_str) < int(time.time()):
+            return None
+        expected = hmac.new(
+            _session_signing_key(), f"{username}:{exp_str}".encode("utf-8"), hashlib.sha256
+        ).hexdigest()
+        if secrets.compare_digest(sig, expected) and secrets.compare_digest(username, settings.vpbot_auth_user):
+            return username
+    except Exception:
+        return None
+    return None
+
+
+def _is_request_authenticated(request: Request) -> bool:
+    pwd = settings.vpbot_auth_password
+    if not pwd:
+        return True
+    # 1. HttpOnly session cookie
+    cookie_tok = request.cookies.get(SESSION_COOKIE, "")
+    if _verify_session_token(cookie_tok):
+        return True
+    # 2. Fallback HTTP Basic Auth (for CLI/scripts)
+    auth = request.headers.get("authorization") or ""
+    if auth.startswith("Basic "):
+        try:
+            decoded = base64.b64decode(auth[6:]).decode("utf-8")
+            u, p = decoded.split(":", 1)
+            return secrets.compare_digest(u, settings.vpbot_auth_user) and secrets.compare_digest(p, pwd)
+        except Exception:
+            return False
+    return False
 
 
 @asynccontextmanager
@@ -54,25 +118,77 @@ app.add_middleware(
 
 @app.middleware("http")
 async def owner_auth_middleware(request: Request, call_next):
-    """Protect vpbot with HTTP Basic Auth when VPBOT_AUTH_PASSWORD is set (for public VPS)."""
+    """Protect /api/* with HttpOnly session cookie (or Basic Auth fallback) when VPBOT_AUTH_PASSWORD is set."""
     pwd = settings.vpbot_auth_password
-    if pwd and not request.url.path.startswith("/hooks/"):
-        auth = request.headers.get("authorization") or ""
-        ok = False
-        if auth.startswith("Basic "):
-            try:
-                decoded = base64.b64decode(auth[6:]).decode("utf-8")
-                u, p = decoded.split(":", 1)
-                ok = secrets.compare_digest(u, settings.vpbot_auth_user) and secrets.compare_digest(p, pwd)
-            except Exception:
-                ok = False
-        if not ok:
-            return Response(
-                content="Authentication required",
+    path = request.url.path
+    if pwd and path.startswith("/api/"):
+        if path.startswith("/api/auth/") or path == "/api/health":
+            return await call_next(request)
+        if not _is_request_authenticated(request):
+            return JSONResponse(
                 status_code=401,
-                headers={"WWW-Authenticate": 'Basic realm="vpbot"'},
+                content={"detail": "Authentication required"},
             )
     return await call_next(request)
+
+
+class LoginIn(BaseModel):
+    username: str
+    password: str
+
+
+@app.get("/api/auth/status")
+async def auth_status(request: Request) -> dict:
+    enabled = bool(settings.vpbot_auth_password)
+    authed = _is_request_authenticated(request)
+    return {
+        "authEnabled": enabled,
+        "authenticated": authed,
+        "username": settings.vpbot_auth_user if authed else None,
+    }
+
+
+@app.post("/api/auth/login")
+async def auth_login(body: LoginIn, request: Request) -> Response:
+    pwd = settings.vpbot_auth_password
+    if not pwd:
+        return JSONResponse({"ok": True, "username": settings.vpbot_auth_user})
+
+    client_ip = request.client.host if request.client else "unknown"
+    now = time.time()
+    recent = [t for t in _LOGIN_ATTEMPTS.get(client_ip, []) if now - t < 60.0]
+    if len(recent) >= 6:
+        raise HTTPException(429, "Слишком много попыток входа. Подожди минуту.")
+
+    ok_user = secrets.compare_digest(body.username.strip(), settings.vpbot_auth_user)
+    ok_pass = secrets.compare_digest(body.password, pwd)
+    if not (ok_user and ok_pass):
+        recent.append(now)
+        _LOGIN_ATTEMPTS[client_ip] = recent
+        await asyncio.sleep(0.35)
+        raise HTTPException(401, "Неверный логин или пароль")
+
+    _LOGIN_ATTEMPTS.pop(client_ip, None)
+    token = _create_session_token(settings.vpbot_auth_user)
+    resp = JSONResponse({"ok": True, "username": settings.vpbot_auth_user})
+    is_https = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+    resp.set_cookie(
+        key=SESSION_COOKIE,
+        value=token,
+        max_age=SESSION_TTL_SECONDS,
+        httponly=True,
+        samesite="lax",
+        secure=is_https,
+        path="/",
+    )
+    return resp
+
+
+@app.post("/api/auth/logout")
+async def auth_logout() -> Response:
+    resp = JSONResponse({"ok": True})
+    resp.delete_cookie(key=SESSION_COOKIE, path="/")
+    return resp
 
 app.include_router(workspace.router)
 app.include_router(bots.router)

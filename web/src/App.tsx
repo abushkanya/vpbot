@@ -31,6 +31,7 @@ import { PdfAnnotator } from './components/PdfAnnotator';
 import { SettingsModal } from './components/SettingsModal';
 import { NewBotModal } from './components/NewBotModal';
 import { WorkspacePages } from './components/WorkspacePages';
+import { LoginPage } from './components/LoginPage';
 import { api } from './lib/api';
 
 const nowTime = () =>
@@ -175,6 +176,10 @@ export function App() {
   const [timezone, setTimezone] = useState('Asia/Tokyo');
   const [logoutToast, setLogoutToast] = useState(false);
   const [backendOnline, setBackendOnline] = useState(false);
+  const [authChecked, setAuthChecked] = useState(false);
+  const [authEnabled, setAuthEnabled] = useState(false);
+  const [authenticated, setAuthenticated] = useState(true);
+  const [authVersion, setAuthVersion] = useState(0);
   const streamControllersRef = useRef<Record<string, AbortController>>({});
 
   const handleStopGeneration = (botId: string) => {
@@ -210,13 +215,26 @@ export function App() {
     );
   };
 
-  // Hydrate workspace from live FastAPI backend on startup
+  // Check auth status and hydrate workspace from live FastAPI backend on startup
   useEffect(() => {
     let cancelled = false;
     api
-      .bootstrap()
+      .authStatus()
+      .then((st) => {
+        if (cancelled) return null;
+        setAuthEnabled(st.authEnabled);
+        setAuthenticated(st.authenticated);
+        setAuthChecked(true);
+        if (st.authEnabled && !st.authenticated) return null;
+        return api.bootstrap();
+      })
+      .catch(() => {
+        if (cancelled) return null;
+        setAuthChecked(true);
+        return api.bootstrap();
+      })
       .then((data) => {
-        if (cancelled) return;
+        if (cancelled || !data) return;
         setBackendOnline(true);
         setUserProfile(data.userProfile);
         setGuardModel(data.systemSettings.guardModel);
@@ -276,7 +294,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [authVersion]);
 
   // One-shot initial browser state sync when opening Browser tab or switching bots (live frames come via WebSocket)
   useEffect(() => {
@@ -1589,9 +1607,32 @@ export function App() {
   };
 
   const handleLogout = () => {
+    if (backendOnline && authEnabled) {
+      api
+        .logout()
+        .finally(() => {
+          setAuthenticated(false);
+        });
+      return;
+    }
     setLogoutToast(true);
     setTimeout(() => setLogoutToast(false), 2000);
   };
+
+  if (!authChecked) {
+    return <div className="h-dvh w-screen bg-[#FBFBFB]" />;
+  }
+
+  if (authEnabled && !authenticated) {
+    return (
+      <LoginPage
+        onSuccess={() => {
+          setAuthenticated(true);
+          setAuthVersion((v) => v + 1);
+        }}
+      />
+    );
+  }
 
   return (
     <div className="h-dvh w-screen overflow-hidden bg-white flex flex-col">
