@@ -111,27 +111,13 @@ def _build_system_prompt(
     else:
         mcps_block = "Attached MCP servers: none"
 
-    bots_block = ""
-    if bot.is_orchestrator:
-        if other_bots:
-            b_lines = [
-                f"  - {b.name} (id={b.id}, {b.kind}, model={b.model or 'default'}): {b.role}"
-                for b in other_bots
-            ]
-            bots_block = (
-                "\nOther bots/rooms in vpbot (use `delegate_to_bot` when the user asks to hand off a task to a specific bot, e.g. 'передай боту Планер'):\n"
-                + "\n".join(b_lines)
-            )
-        else:
-            bots_block = "\nOther bots/rooms in vpbot: none"
-
     # --- STABLE PREFIX (maximizes provider Prompt Cache hits across turns) ---
     stable_parts = [
         f"You are {bot.name}. Role: {bot.role}.\n"
-        f"Orchestrator privileges: {'YES (can create bots, group rooms, and delegate via delegate_to_bot)' if bot.is_orchestrator else 'no'}\n"
+        f"Orchestrator privileges: {'YES (can list/create/update/delete bots, create group rooms, and delegate tasks via delegate_to_bot)' if bot.is_orchestrator else 'no'}\n"
         f"Workspace directory: {bot.workspace_dir}\n"
         f"Allowed hosts: {servers_desc}\n"
-        f"{mcps_block}{bots_block}",
+        f"{mcps_block}",
     ]
     if profile and profile.global_rules and profile.global_rules.strip():
         stable_parts.append(
@@ -203,6 +189,21 @@ def _build_system_prompt(
         )
     if checkpoint_text:
         volatile_parts.append(f"## Compacted Conversation Checkpoint\n{checkpoint_text}")
+    if bot.is_orchestrator:
+        if other_bots:
+            b_lines = [
+                f"- **{b.name}** (`id={b.id}`, {b.kind}, model=`{b.model or 'default'}`): {b.role}"
+                for b in other_bots
+            ]
+            volatile_parts.append(
+                "## Sub-Agents / Other Bots in vpbot\n"
+                "These are separate vpbot agent bots (distinct from MCP servers). "
+                "When the user mentions one of these bots or asks to hand off / delegate a task to a specialist bot, "
+                "call `delegate_to_bot(target_bot=..., task=...)` (or `list_bots` to refresh the list):\n"
+                + "\n".join(b_lines)
+            )
+        else:
+            volatile_parts.append("## Sub-Agents / Other Bots in vpbot\nNone created yet.")
 
     return "\n\n".join(stable_parts + volatile_parts)
 
@@ -1765,7 +1766,7 @@ async def _build_tools(
                         target,
                         user_text=f"[Передано от {bot.name}] {clean_task}",
                     )
-                    reply_content = (res.get("assistantMessage") or {}).get("content") or "Готово."
+                    reply_content = res.get("content") or (res.get("assistantMessage") or {}).get("content") or "Готово."
                     target_name = target.name
                 except Exception as exc:
                     target.status = "error"
