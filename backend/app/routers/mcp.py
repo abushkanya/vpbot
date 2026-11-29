@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
 from app.models import McpServerRow, UserProfileRow
 from app.schemas import McpCreateIn
-from app.services.mcp_manager import discover_oauth_metadata, inspect_mcp_server
+from app.services.mcp_manager import discover_oauth_metadata, inspect_mcp_server, invalidate_mcp_cache
 from app.services.mcp_oauth import exchange_oauth_code, start_mcp_oauth_flow
 from app.services.vault import vault_crypto
 
@@ -18,6 +18,13 @@ from app.services.vault import vault_crypto
 class OAuthStartIn(BaseModel):
     clientId: str | None = None
     scope: str | None = None
+
+
+class McpPatchIn(BaseModel):
+    name: str | None = None
+    description: str | None = None
+    endpoint: str | None = None
+    category: str | None = None
 
 router = APIRouter(prefix="/api/mcp", tags=["mcp"])
 
@@ -192,6 +199,24 @@ async def mcp_oauth_callback(
     )
 
 
+@router.patch("/{mcp_id}")
+async def update_mcp(mcp_id: str, body: McpPatchIn, db: AsyncSession = Depends(get_db)) -> dict:
+    row = await db.get(McpServerRow, mcp_id)
+    if not row:
+        raise HTTPException(404, "MCP server not found")
+    if body.name is not None and body.name.strip():
+        row.name = body.name.strip()
+    if body.description is not None:
+        row.description = body.description.strip()
+    if body.endpoint is not None and body.endpoint.strip():
+        row.endpoint = body.endpoint.strip()
+        invalidate_mcp_cache(row.id)
+    if body.category is not None and body.category.strip():
+        row.category = body.category.strip()
+    await db.commit()
+    return _serialize_mcp(row)
+
+
 @router.patch("/{mcp_id}/toggle")
 async def toggle_mcp(mcp_id: str, db: AsyncSession = Depends(get_db)) -> dict:
     row = await db.get(McpServerRow, mcp_id)
@@ -208,4 +233,5 @@ async def delete_mcp(mcp_id: str, db: AsyncSession = Depends(get_db)) -> dict:
     if row:
         await db.delete(row)
         await db.commit()
+    invalidate_mcp_cache(mcp_id)
     return {"ok": True}

@@ -2036,6 +2036,21 @@ export function App() {
                   api.toggleMcp(id).catch(() => {});
                 }
               }}
+              onUpdateMcp={(id, patch) => {
+                setMcps((prev) =>
+                  prev.map((m) => (m.id === id ? { ...m, ...patch } : m))
+                );
+                if (backendOnline) {
+                  api
+                    .updateMcp(id, patch)
+                    .then((updated) =>
+                      setMcps((prev) =>
+                        prev.map((m) => (m.id === id ? updated : m))
+                      )
+                    )
+                    .catch(() => {});
+                }
+              }}
               onRemoveMcp={(id) => {
                 setMcps((prev) => prev.filter((m) => m.id !== id));
                 setBots((prev) =>

@@ -96,7 +96,19 @@ def _build_system_prompt(
     topic_index = build_topic_index(bot.id).strip()
 
     servers_desc = ", ".join(f"{s.name} ({s.connection_type}/{s.shell})" for s in allowed_servers) or "none"
-    mcps_desc = ", ".join(f"{m.name} ({m.transport}, {m.status})" for m in attached_mcps) or "none"
+    enabled_mcps = [m for m in attached_mcps if m.enabled]
+    if enabled_mcps:
+        mcp_lines = [
+            f"  - {m.name} [{m.status}, {m.tools_count} tools]: {m.description or m.endpoint}"
+            for m in enabled_mcps
+        ]
+        mcps_block = (
+            "Attached MCP servers (use `mcp_search` to discover tool names & JSON schemas, "
+            "`mcp_call` to invoke a tool, and `mcp_update_description` to write/improve server descriptions):\n"
+            + "\n".join(mcp_lines)
+        )
+    else:
+        mcps_block = "Attached MCP servers: none"
 
     # --- STABLE PREFIX (maximizes provider Prompt Cache hits across turns) ---
     stable_parts = [
@@ -104,7 +116,7 @@ def _build_system_prompt(
         f"Orchestrator privileges: {'YES (can create bots, group rooms, and delegate)' if bot.is_orchestrator else 'no'}\n"
         f"Workspace directory: {bot.workspace_dir}\n"
         f"Allowed hosts: {servers_desc}\n"
-        f"Attached MCP servers: {mcps_desc}",
+        f"{mcps_block}",
     ]
     if profile and profile.global_rules and profile.global_rules.strip():
         stable_parts.append(f"## Global RULES.md\n{profile.global_rules.strip()}")
@@ -558,6 +570,31 @@ async def _build_tools(
             + (f" | error={info['error']}" if info["error"] else "")
         )
         _log("mcp.configure", "mcp", f"{name} -> {endpoint}", out, dur, "done" if srv_status == "connected" else "error")
+        return out
+
+    @tool
+    async def mcp_update_description(server: str, description: str) -> str:
+        """Update the human-readable description of an existing MCP server (helps both user and bots understand when to use it)."""
+        t0 = time.perf_counter()
+        key = server.strip().lower()
+        clean_desc = description.strip()
+        if not key or not clean_desc:
+            return "Both server name and non-empty description are required."
+        async with async_session_factory() as tool_db:
+            rows = (await tool_db.execute(select(McpServerRow))).scalars().all()
+            target = next(
+                (r for r in rows if r.name.lower() == key or r.id == server.strip()),
+                None,
+            )
+            if not target:
+                avail = ", ".join(r.name for r in rows) or "none"
+                return f"MCP server '{server}' not found. Available: {avail}"
+            target.description = clean_desc
+            await tool_db.commit()
+            srv_name = target.name
+        dur = int((time.perf_counter() - t0) * 1000)
+        out = f"Updated description of MCP '{srv_name}': {clean_desc}"
+        _log("mcp.update_description", "mcp", f"{srv_name}: {clean_desc[:120]}", out, dur)
         return out
 
     @tool
@@ -1263,6 +1300,7 @@ async def _build_tools(
         run_command,
         list_mcp_servers,
         configure_mcp_server,
+        mcp_update_description,
         list_triggers,
         create_cron_trigger,
         create_webhook_trigger,

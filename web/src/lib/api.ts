@@ -215,6 +215,15 @@ export const api = {
   deleteMcp: (mcpId: string) =>
     req(`/api/mcp/${mcpId}`, { method: 'DELETE' }),
 
+  updateMcp: (
+    mcpId: string,
+    patch: { name?: string; description?: string; endpoint?: string; category?: string }
+  ) =>
+    req<McpServer>(`/api/mcp/${mcpId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+
   testMcp: (mcpId: string) =>
     req(`/api/mcp/${mcpId}/test`, { method: 'POST' }),
 

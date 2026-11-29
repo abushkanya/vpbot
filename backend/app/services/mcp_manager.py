@@ -93,6 +93,32 @@ async def open_mcp_session(row: McpServerRow):
             raise last_exc
 
 
+_MCP_TOOLS_CACHE: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+_MCP_CACHE_TTL_SEC = 600.0
+
+
+def invalidate_mcp_cache(mcp_id: str | None = None) -> None:
+    """Clear cached tool manifest for one MCP server or all servers."""
+    if mcp_id is None:
+        _MCP_TOOLS_CACHE.clear()
+    else:
+        _MCP_TOOLS_CACHE.pop(mcp_id, None)
+
+
+async def get_mcp_tools_cached(row: McpServerRow, force_refresh: bool = False) -> list[dict[str, Any]]:
+    """Return cached tool definitions for an MCP server, fetching live only on miss/expiry."""
+    now = time.time()
+    if not force_refresh:
+        cached = _MCP_TOOLS_CACHE.get(row.id)
+        if cached and (now - cached[0]) < _MCP_CACHE_TTL_SEC:
+            return cached[1]
+    info = await inspect_mcp_server(row)
+    if info["status"] == "connected":
+        _MCP_TOOLS_CACHE[row.id] = (now, info["tools"])
+        return info["tools"]
+    return _MCP_TOOLS_CACHE.get(row.id, (0.0, []))[1]
+
+
 async def inspect_mcp_server(row: McpServerRow) -> dict[str, Any]:
     """Connect to an MCP server, discover tools, and report live status."""
     try:
@@ -110,6 +136,7 @@ async def inspect_mcp_server(row: McpServerRow) -> dict[str, Any]:
                 }
                 for t in result.tools
             ]
+            _MCP_TOOLS_CACHE[row.id] = (time.time(), tools)
             return {
                 "status": "connected",
                 "toolsCount": len(tools),
@@ -235,70 +262,190 @@ def _json_schema_to_pydantic(model_name: str, schema: dict[str, Any]) -> type[Ba
     return create_model(model_name, **fields)
 
 
+class _McpSearchArgs(BaseModel):
+    query: str = Field(
+        default="",
+        description="Keywords to search tool names & descriptions (leave empty with server set to browse a server's tools).",
+    )
+    server: str = Field(
+        default="",
+        description="Optional MCP server name to filter by (e.g. 'nano', 'notion', 'scrapecreators').",
+    )
+    limit: int = Field(
+        default=10,
+        description="Max matching tools to return (1-25).",
+    )
+
+
+class _McpCallArgs(BaseModel):
+    server: str = Field(
+        ...,
+        description="MCP server name (exact name from the Attached MCP servers list, e.g. 'nano', 'notion').",
+    )
+    tool_name: str = Field(
+        ...,
+        description="Exact tool name returned by mcp_search.",
+    )
+    arguments: dict[str, Any] = Field(
+        default_factory=dict,
+        description="JSON object of arguments matching the tool's inputSchema.",
+    )
+
+
 async def build_langchain_tools_for_mcps(
     mcp_rows: list[McpServerRow],
     tool_log: list[dict[str, Any]],
 ) -> list[StructuredTool]:
-    """Discover tools from all enabled MCP servers attached to a bot and wrap as LangChain tools."""
-    lc_tools: list[StructuredTool] = []
+    """Expose lazy MCP discovery & execution (mcp_search + mcp_call) instead of dumping hundreds of schemas."""
+    enabled_rows = [r for r in mcp_rows if r.enabled]
+    if not enabled_rows:
+        return []
 
-    for row in mcp_rows:
-        if not row.enabled:
-            continue
-        info = await inspect_mcp_server(row)
-        if info["status"] != "connected":
-            continue
+    by_name = {r.name.lower(): r for r in enabled_rows}
+    by_id = {r.id: r for r in enabled_rows}
 
-        safe_srv = "".join(c if c.isalnum() else "_" for c in row.name).strip("_")[:24]
-        for t_meta in info["tools"]:
-            raw_name = t_meta["name"]
-            lc_name = f"mcp_{safe_srv}_{raw_name}"[:60]
-            args_model = _json_schema_to_pydantic(f"Args_{lc_name}", t_meta["inputSchema"])
+    def _resolve_server(name_or_id: str) -> McpServerRow | None:
+        key = (name_or_id or "").strip().lower()
+        if not key:
+            return None
+        if key in by_name:
+            return by_name[key]
+        if name_or_id.strip() in by_id:
+            return by_id[name_or_id.strip()]
+        for k, row in by_name.items():
+            if key in k or k in key:
+                return row
+        return None
 
-            def _make_runner(srv_row: McpServerRow, t_name: str, full_name: str):
-                async def _run(**kwargs: Any) -> str:
-                    clean_args = {k: v for k, v in kwargs.items() if v is not None}
-                    t0 = time.perf_counter()
-                    try:
-                        out = await call_mcp_tool(srv_row, t_name, clean_args)
-                        dur = int((time.perf_counter() - t0) * 1000)
-                        tool_log.append(
-                            {
-                                "id": f"tc-{int(time.time() * 1000)}",
-                                "tool": f"mcp.{srv_row.name}.{t_name}",
-                                "category": "mcp",
-                                "input": json.dumps(clean_args, ensure_ascii=False)[:400],
-                                "output": out[:800],
-                                "durationMs": dur,
-                                "status": "done",
-                            }
-                        )
-                        return out[:6000]
-                    except Exception as exc:
-                        dur = int((time.perf_counter() - t0) * 1000)
-                        err_txt = f"MCP error ({full_name}): {exc}"
-                        tool_log.append(
-                            {
-                                "id": f"tc-{int(time.time() * 1000)}",
-                                "tool": f"mcp.{srv_row.name}.{t_name}",
-                                "category": "mcp",
-                                "input": json.dumps(clean_args, ensure_ascii=False)[:400],
-                                "output": err_txt[:800],
-                                "durationMs": dur,
-                                "status": "error",
-                            }
-                        )
-                        return err_txt
+    async def _run_search(query: str = "", server: str = "", limit: int = 10) -> str:
+        t0 = time.perf_counter()
+        cap = max(1, min(25, int(limit or 10)))
+        targets = enabled_rows
+        if server.strip():
+            matched = _resolve_server(server)
+            if not matched:
+                avail = ", ".join(r.name for r in enabled_rows)
+                return f"MCP server '{server}' not found. Available: {avail}"
+            targets = [matched]
 
-                return _run
+        tokens = [tok for tok in "".join(c if c.isalnum() else " " for c in query.lower()).split() if tok]
+        scored: list[tuple[int, str, dict[str, Any]]] = []
 
-            lc_tools.append(
-                StructuredTool.from_function(
-                    coroutine=_make_runner(row, raw_name, lc_name),
-                    name=lc_name,
-                    description=f"[MCP: {row.name}] {t_meta['description'] or raw_name}",
-                    args_schema=args_model,
-                )
+        for srv in targets:
+            tools = await get_mcp_tools_cached(srv)
+            for t_meta in tools:
+                t_name = str(t_meta.get("name") or "")
+                t_desc = str(t_meta.get("description") or "")
+                hay_name = t_name.lower()
+                hay_desc = t_desc.lower()
+                hay_srv = srv.name.lower()
+                if not tokens:
+                    scored.append((1, srv.name, t_meta))
+                else:
+                    score = 0
+                    for tok in tokens:
+                        if tok in hay_name:
+                            score += 5
+                        if tok in hay_desc:
+                            score += 2
+                        if tok in hay_srv:
+                            score += 3
+                    if score > 0:
+                        scored.append((score, srv.name, t_meta))
+
+        scored.sort(key=lambda item: (-item[0], item[1], str(item[2].get("name") or "")))
+        top = scored[:cap]
+
+        if not top:
+            out = (
+                f"No MCP tools matched query='{query}'"
+                + (f" on server='{server}'" if server else "")
+                + ". Try broader English keywords or call mcp_search with empty query and a specific server name."
             )
+        else:
+            lines: list[str] = [f"Found {len(scored)} matching MCP tool(s) (showing top {len(top)}):"]
+            include_schema = bool(tokens) or len(top) <= 12
+            for _, srv_name, t_meta in top:
+                t_name = t_meta.get("name", "")
+                t_desc = " ".join(str(t_meta.get("description") or "").split())[:220]
+                if include_schema:
+                    schema_str = json.dumps(t_meta.get("inputSchema") or {}, ensure_ascii=False)
+                    if len(schema_str) > 900:
+                        schema_str = schema_str[:900] + "..."
+                    lines.append(f"- {srv_name}.{t_name}: {t_desc}\n  schema: {schema_str}")
+                else:
+                    lines.append(f"- {srv_name}.{t_name}: {t_desc}")
+            out = "\n".join(lines)
 
-    return lc_tools
+        dur = int((time.perf_counter() - t0) * 1000)
+        tool_log.append(
+            {
+                "id": f"tc-{int(time.time() * 1000)}",
+                "tool": "mcp.search",
+                "category": "mcp",
+                "input": json.dumps({"query": query, "server": server, "limit": cap}, ensure_ascii=False),
+                "output": out[:800],
+                "durationMs": dur,
+                "status": "done",
+            }
+        )
+        return out[:12000]
+
+    async def _run_call(server: str, tool_name: str, arguments: dict[str, Any] | None = None) -> str:
+        t0 = time.perf_counter()
+        srv_row = _resolve_server(server)
+        if not srv_row:
+            avail = ", ".join(r.name for r in enabled_rows)
+            return f"MCP server '{server}' not found. Available: {avail}"
+
+        clean_args = {k: v for k, v in (arguments or {}).items() if v is not None}
+        try:
+            out = await call_mcp_tool(srv_row, tool_name, clean_args)
+            dur = int((time.perf_counter() - t0) * 1000)
+            tool_log.append(
+                {
+                    "id": f"tc-{int(time.time() * 1000)}",
+                    "tool": f"mcp.{srv_row.name}.{tool_name}",
+                    "category": "mcp",
+                    "input": json.dumps(clean_args, ensure_ascii=False)[:400],
+                    "output": out[:800],
+                    "durationMs": dur,
+                    "status": "done",
+                }
+            )
+            return out[:8000]
+        except Exception as exc:
+            dur = int((time.perf_counter() - t0) * 1000)
+            err_txt = f"MCP error ({srv_row.name}.{tool_name}): {exc}"
+            tool_log.append(
+                {
+                    "id": f"tc-{int(time.time() * 1000)}",
+                    "tool": f"mcp.{srv_row.name}.{tool_name}",
+                    "category": "mcp",
+                    "input": json.dumps(clean_args, ensure_ascii=False)[:400],
+                    "output": err_txt[:800],
+                    "durationMs": dur,
+                    "status": "error",
+                }
+            )
+            return err_txt
+
+    return [
+        StructuredTool.from_function(
+            coroutine=_run_search,
+            name="mcp_search",
+            description=(
+                "Search available tools across connected MCP servers and inspect their exact JSON parameter schemas. "
+                "Always call this before mcp_call if you don't know the exact tool_name or required arguments."
+            ),
+            args_schema=_McpSearchArgs,
+        ),
+        StructuredTool.from_function(
+            coroutine=_run_call,
+            name="mcp_call",
+            description=(
+                "Execute a tool on a connected MCP server using its server name, exact tool_name (from mcp_search), and arguments dict."
+            ),
+            args_schema=_McpCallArgs,
+        ),
+    ]

@@ -43,6 +43,7 @@ interface WorkspacePagesProps {
   onRemoveApp: (id: string) => void;
   onToggleMcp: (id: string) => void;
   onAddMcp: (mcp: Omit<McpServer, 'id' | 'toolsCount' | 'status'>) => void;
+  onUpdateMcp: (id: string, patch: { name?: string; description?: string }) => void;
   onRemoveMcp: (id: string) => void;
 }
 
@@ -63,6 +64,7 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
   onRemoveApp,
   onToggleMcp,
   onAddMcp,
+  onUpdateMcp,
   onRemoveMcp,
 }) => {
   const [mcpQuery, setMcpQuery] = useState('');
@@ -70,6 +72,8 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
   const [showAddMcpModal, setShowAddMcpModal] = useState(false);
   const [oauthBusyId, setOauthBusyId] = useState<string | null>(null);
   const [oauthError, setOauthError] = useState<string | null>(null);
+  const [editingMcpId, setEditingMcpId] = useState<string | null>(null);
+  const [editingMcpDesc, setEditingMcpDesc] = useState('');
 
   // Add / edit automation modal state
   const [showAddTrgModal, setShowAddTrgModal] = useState(false);
@@ -462,7 +466,7 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
                       key={mcp.id}
                       className="py-3.5 flex items-center justify-between gap-4"
                     >
-                      <div className="min-w-0 space-y-0.5">
+                      <div className="min-w-0 flex-1 space-y-0.5">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="font-mono text-sm font-medium text-zinc-900">
                             {mcp.name}
@@ -471,7 +475,57 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
                             {mcp.transport} · {mcp.toolsCount} tools
                           </span>
                         </div>
-                        <div className="text-xs text-zinc-500">{mcp.description}</div>
+                        {editingMcpId === mcp.id ? (
+                          <div className="flex items-center gap-1.5 pt-1 max-w-2xl">
+                            <input
+                              type="text"
+                              autoFocus
+                              value={editingMcpDesc}
+                              onChange={(e) => setEditingMcpDesc(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  onUpdateMcp(mcp.id, { description: editingMcpDesc.trim() });
+                                  setEditingMcpId(null);
+                                } else if (e.key === 'Escape') {
+                                  setEditingMcpId(null);
+                                }
+                              }}
+                              placeholder="Краткое описание, когда использовать этот MCP…"
+                              className="flex-1 min-w-0 px-2.5 py-1 rounded-md border border-zinc-300 bg-white text-xs text-zinc-900 focus:outline-none focus:border-zinc-500"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onUpdateMcp(mcp.id, { description: editingMcpDesc.trim() });
+                                setEditingMcpId(null);
+                              }}
+                              title="Сохранить описание"
+                              className="p-1.5 rounded-md bg-zinc-900 text-white hover:bg-zinc-800 cursor-pointer shrink-0"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingMcpId(null)}
+                              title="Отмена"
+                              className="p-1.5 rounded-md border border-zinc-200 text-zinc-500 hover:text-zinc-900 hover:bg-zinc-50 cursor-pointer shrink-0"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ) : (
+                          <div
+                            onClick={() => {
+                              setEditingMcpId(mcp.id);
+                              setEditingMcpDesc(mcp.description || '');
+                            }}
+                            title="Нажми, чтобы изменить описание"
+                            className="text-xs text-zinc-500 hover:text-zinc-800 cursor-pointer transition-colors"
+                          >
+                            {mcp.description || 'Добавить описание…'}
+                          </div>
+                        )}
                         <div className="font-mono text-[11px] text-zinc-400 truncate">
                           {mcp.endpoint}
                         </div>
@@ -521,6 +575,17 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
                           </button>
                           )
                         )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingMcpId(mcp.id);
+                            setEditingMcpDesc(mcp.description || '');
+                          }}
+                          title="Редактировать описание MCP"
+                          className="p-1 text-zinc-400 hover:text-zinc-900 cursor-pointer shrink-0"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
                         <input
                           type="checkbox"
                           checked={mcp.enabled}
