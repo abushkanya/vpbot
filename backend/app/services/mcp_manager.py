@@ -123,7 +123,7 @@ async def inspect_mcp_server(row: McpServerRow) -> dict[str, Any]:
         # Probe the HTTP endpoint directly to detect 401/403 or WWW-Authenticate / OAuth metadata.
         if not needs_auth and row.transport in ("http", "sse") and row.endpoint.startswith(("http://", "https://")):
             try:
-                probe_headers = _build_headers(row)
+                probe_headers = _decrypt_headers(row)
                 async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
                     resp = await client.post(
                         row.endpoint,
