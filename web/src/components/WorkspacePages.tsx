@@ -66,6 +66,8 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
   const [mcpQuery, setMcpQuery] = useState('');
   const [mcpFilter, setMcpFilter] = useState<'all' | 'enabled'>('all');
   const [showAddMcpModal, setShowAddMcpModal] = useState(false);
+  const [oauthBusyId, setOauthBusyId] = useState<string | null>(null);
+  const [oauthError, setOauthError] = useState<string | null>(null);
 
   // Add / edit automation modal state
   const [showAddTrgModal, setShowAddTrgModal] = useState(false);
@@ -433,6 +435,19 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
                 </div>
               </div>
 
+              {oauthError && (
+                <div className="px-3 py-2 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 flex items-center justify-between gap-2">
+                  <span className="break-words">{oauthError}</span>
+                  <button
+                    type="button"
+                    onClick={() => setOauthError(null)}
+                    className="text-red-400 hover:text-red-700 cursor-pointer shrink-0"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
               {/* Clean Dense MCP List */}
               <div className="divide-y divide-zinc-200/70 border-y border-zinc-200/70">
                 {filteredMcps.length === 0 ? (
@@ -464,19 +479,38 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
                         {(mcp.authType === 'oauth' || mcp.status === 'needs_auth') && (
                           <button
                             type="button"
-                            onClick={() => {
-                              api
-                                .startMcpOAuth(mcp.id)
-                                .then((res) => {
-                                  if (res.authorizationUrl) {
-                                    window.open(res.authorizationUrl, '_blank', 'noopener,noreferrer');
+                            disabled={oauthBusyId === mcp.id}
+                            onClick={async () => {
+                              setOauthError(null);
+                              setOauthBusyId(mcp.id);
+                              // Open popup synchronously on user gesture so browsers never block it
+                              const popup = window.open('about:blank', '_blank');
+                              try {
+                                const res = await api.startMcpOAuth(mcp.id);
+                                if (res.authorizationUrl) {
+                                  if (popup && !popup.closed) {
+                                    popup.location.href = res.authorizationUrl;
+                                  } else {
+                                    window.location.href = res.authorizationUrl;
                                   }
-                                })
-                                .catch(() => {});
+                                } else {
+                                  popup?.close();
+                                  setOauthError('Сервер не вернул ссылку авторизации OAuth.');
+                                }
+                              } catch (err) {
+                                popup?.close();
+                                setOauthError(
+                                  err instanceof Error
+                                    ? err.message
+                                    : 'Не удалось запустить OAuth авторизацию.'
+                                );
+                              } finally {
+                                setOauthBusyId(null);
+                              }
                             }}
-                            className="px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-[11px] font-medium cursor-pointer transition-colors"
+                            className="px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 disabled:opacity-60 text-white text-[11px] font-medium cursor-pointer transition-colors"
                           >
-                            Авторизовать
+                            {oauthBusyId === mcp.id ? 'Открываю…' : 'Авторизовать'}
                           </button>
                         )}
                         <input

@@ -3,6 +3,7 @@
 import json
 import time
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -47,6 +48,7 @@ def serialize_bot(
     provider_name: str,
     browser_state: dict | None = None,
     bot_map: dict[str, BotRow] | None = None,
+    tz_name: str = "Asia/Tokyo",
 ) -> dict:
     raw_members = json.loads(b.members_json) if b.members_json else None
     hydrated_members = None
@@ -82,6 +84,18 @@ def serialize_bot(
         if not default_responder:
             first_id = next((m.get("id") for m in (hydrated_members or []) if m.get("id")), None)
             default_responder = {"kind": "member", "botId": first_id} if first_id else {"kind": "everyone"}
+
+    try:
+        user_tz = ZoneInfo(tz_name or "Asia/Tokyo")
+    except Exception:
+        user_tz = timezone.utc
+
+    def _fmt_ts(dt: datetime | None) -> str:
+        if not dt:
+            return ""
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(user_tz).strftime("%H:%M")
 
     has_direct_chat = any(m.sender_role in ("user", "bot") for m in messages)
     effective_summary = (
@@ -122,7 +136,7 @@ def serialize_bot(
                 "senderName": m.sender_name,
                 "senderBadge": m.sender_badge,
                 "senderColor": m.sender_color,
-                "timestamp": m.created_at.strftime("%H:%M") if m.created_at else "",
+                "timestamp": _fmt_ts(m.created_at),
                 "content": m.content,
                 "reasoning": m.reasoning,
                 "tokensPerSec": m.tokens_per_sec,
@@ -193,6 +207,7 @@ async def bootstrap(db: AsyncSession = Depends(get_db)) -> dict:
                 provider_map.get(b.provider_id, "OpenAI-compatible"),
                 browser_state=br_state,
                 bot_map=bot_map,
+                tz_name=(profile.timezone if profile else "") or "Asia/Tokyo",
             )
         )
 

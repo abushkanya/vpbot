@@ -511,13 +511,48 @@ async def _build_tools(
                         cur_ids.append(row.id)
                         fresh_bot.mcp_ids_json = json.dumps(cur_ids)
             await tool_db.commit()
-            srv_name, srv_status, srv_tools = row.name, row.status, row.tools_count
+            srv_id, srv_name, srv_status, srv_tools = row.id, row.name, row.status, row.tools_count
+            srv_endpoint, srv_transport = row.endpoint, row.transport
+            prof = await tool_db.get(UserProfileRow, 1)
+            public_base = (prof.public_url or "").strip().rstrip("/") if prof else ""
+
+        oauth_url = ""
+        oauth_err = ""
+        if srv_status == "needs_auth" and srv_transport in ("http", "sse"):
+            try:
+                from app.services.mcp_oauth import start_mcp_oauth_flow
+
+                redirect_uri = (
+                    f"{public_base}/api/mcp/oauth/callback"
+                    if public_base
+                    else "http://localhost:8000/api/mcp/oauth/callback"
+                )
+                flow = await start_mcp_oauth_flow(
+                    mcp_id=srv_id,
+                    endpoint=srv_endpoint,
+                    redirect_uri=redirect_uri,
+                )
+                oauth_url = str(flow.get("authorizationUrl") or "")
+            except Exception as exc:
+                oauth_err = str(exc)
 
         dur = int((time.perf_counter() - t0) * 1000)
         tool_names = [t["name"] for t in info["tools"][:10]]
+        if oauth_url:
+            out = (
+                f"MCP '{srv_name}' saved (status=needs_auth, auth_type=oauth). "
+                f"OAuth 2.1 flow started! Present this clickable markdown link to the user so they can sign in with one click: "
+                f"[Авторизовать {srv_name}]({oauth_url}) "
+                f"(or they can click 'Авторизовать' on the MCP page). "
+                f"Do NOT ask for a manual API token via vault.request unless OAuth fails."
+            )
+            _log("mcp.configure", "mcp", f"{name} -> {endpoint}", out, dur, "done")
+            return out
+
         out = (
             f"MCP '{srv_name}' saved: status={srv_status}, tools={srv_tools}"
             + (f" ({', '.join(tool_names)})" if tool_names else "")
+            + (f" | oauth_error={oauth_err}" if oauth_err else "")
             + (f" | error={info['error']}" if info["error"] else "")
         )
         _log("mcp.configure", "mcp", f"{name} -> {endpoint}", out, dur, "done" if srv_status == "connected" else "error")

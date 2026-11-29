@@ -122,7 +122,7 @@ async def owner_auth_middleware(request: Request, call_next):
     pwd = settings.vpbot_auth_password
     path = request.url.path
     if pwd and path.startswith("/api/"):
-        if path.startswith("/api/auth/") or path == "/api/health":
+        if path.startswith("/api/auth/") or path in ("/api/health", "/api/mcp/oauth/callback"):
             return await call_next(request)
         if not _is_request_authenticated(request):
             return JSONResponse(

@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
-from app.models import McpServerRow
+from app.models import McpServerRow, UserProfileRow
 from app.schemas import McpCreateIn
 from app.services.mcp_manager import discover_oauth_metadata, inspect_mcp_server
 from app.services.mcp_oauth import exchange_oauth_code, start_mcp_oauth_flow
@@ -109,7 +109,22 @@ async def mcp_oauth_start(
     row = await db.get(McpServerRow, mcp_id)
     if not row:
         raise HTTPException(404, "MCP server not found")
-    redirect_uri = str(request.url_for("mcp_oauth_callback"))
+
+    profile = await db.get(UserProfileRow, 1)
+    public_url = (profile.public_url or "").strip().rstrip("/") if profile else ""
+    if public_url:
+        redirect_uri = f"{public_url}/api/mcp/oauth/callback"
+    else:
+        redirect_uri = str(request.url_for("mcp_oauth_callback"))
+        fwd_proto = (request.headers.get("x-forwarded-proto") or "").lower()
+        cf_visitor = (request.headers.get("cf-visitor") or "").lower()
+        host = (request.headers.get("host") or "").lower()
+        is_local = host.startswith("localhost") or host.startswith("127.0.0.1")
+        if redirect_uri.startswith("http://") and (
+            fwd_proto == "https" or '"https"' in cf_visitor or not is_local
+        ):
+            redirect_uri = "https://" + redirect_uri[len("http://"):]
+
     try:
         return await start_mcp_oauth_flow(
             mcp_id=row.id,
