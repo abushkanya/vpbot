@@ -271,6 +271,81 @@ export function App() {
   const [logoutToast, setLogoutToast] = useState(false);
   const streamControllersRef = useRef<Record<string, AbortController>>({});
 
+  const bgPollTimerRef = useRef<number | null>(null);
+
+  const syncBotsFromServer = React.useCallback(async () => {
+    try {
+      const fresh = await api.bootstrap();
+      if (!fresh) return false;
+      setMcps(fresh.mcps);
+      setTriggers(fresh.triggers);
+      setApps(fresh.apps);
+      if (fresh.userProfile) setUserProfile(fresh.userProfile);
+      setBots((cur) => {
+        const curMap = new Map(cur.map((b) => [b.id, b]));
+        return fresh.bots.map((fb) => {
+          const existing = curMap.get(fb.id);
+          // Don't clobber a bot that is actively streaming over a live SSE connection right now
+          if (existing && streamControllersRef.current[fb.id]) {
+            return existing;
+          }
+          return existing
+            ? {
+                ...fb,
+                browser: existing.browser,
+                consoleSessions:
+                  fb.consoleSessions.length > 0
+                    ? fb.consoleSessions
+                    : existing.consoleSessions,
+              }
+            : fb;
+        });
+      });
+      return fresh.bots.some((b) => b.status === 'working');
+    } catch {
+      return false;
+    }
+  }, []);
+
+  const startBgResyncPolling = React.useCallback(() => {
+    if (bgPollTimerRef.current !== null) return;
+    const tick = async () => {
+      if (document.visibilityState !== 'visible') {
+        bgPollTimerRef.current = window.setTimeout(tick, 2000);
+        return;
+      }
+      const anyWorking = await syncBotsFromServer();
+      if (anyWorking) {
+        bgPollTimerRef.current = window.setTimeout(tick, 1800);
+      } else {
+        bgPollTimerRef.current = null;
+      }
+    };
+    bgPollTimerRef.current = window.setTimeout(tick, 800);
+  }, [syncBotsFromServer]);
+
+  // When returning to mobile PWA / tab from background, immediately resync messages & status
+  useEffect(() => {
+    if (!backendOnline) return;
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        syncBotsFromServer().then((anyWorking) => {
+          if (anyWorking) startBgResyncPolling();
+        });
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onVisible);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onVisible);
+      if (bgPollTimerRef.current !== null) {
+        clearTimeout(bgPollTimerRef.current);
+        bgPollTimerRef.current = null;
+      }
+    };
+  }, [backendOnline, syncBotsFromServer, startBgResyncPolling]);
+
   const handleStopGeneration = (botId: string) => {
     const ctrl = streamControllersRef.current[botId];
     if (ctrl) {
@@ -278,7 +353,7 @@ export function App() {
       delete streamControllersRef.current[botId];
     }
     if (backendOnline) {
-      api.patchBot(botId, { status: 'idle' }).catch(() => {});
+      api.stopBot(botId).catch(() => {});
     }
     setBots((prev) =>
       prev.map((b) =>
@@ -777,6 +852,19 @@ export function App() {
               });
             })
             .catch(() => {});
+        },
+        onDisconnect: () => {
+          delete streamControllersRef.current[botId];
+          // Backend task continues running even when mobile PWA is backgrounded;
+          // silently poll & sync instead of flashing a red NetworkError.
+          setBots((prev) =>
+            prev.map((b) =>
+              b.id === botId
+                ? { ...b, status: 'working', summaryStatus: 'Работает в фоне…' }
+                : b
+            )
+          );
+          startBgResyncPolling();
         },
         onError: (errMsg) => {
           const targetId = activeStreamId;

@@ -171,6 +171,8 @@ export const api = {
 
   deleteBot: (botId: string) => req(`/api/bots/${botId}`, { method: 'DELETE' }),
 
+  stopBot: (botId: string) => req<{ ok: boolean; cancelled: boolean }>(`/api/bots/${botId}/stop`, { method: 'POST' }),
+
   saveMemoryFile: (botId: string, filename: string, content: string) =>
     req(`/api/bots/${botId}/files/${encodeURIComponent(filename)}`, {
       method: 'PUT',
@@ -267,6 +269,7 @@ export const api = {
         memoryFiles: BotEntity['memoryFiles'];
       }) => void;
       onAbort?: () => void;
+      onDisconnect?: () => void;
       onError: (message: string) => void;
     }
   ) => {
@@ -286,6 +289,10 @@ export const api = {
     } catch (err) {
       if ((err as Error)?.name === 'AbortError') {
         opts.onAbort?.();
+        return;
+      }
+      if (opts.onDisconnect && typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        opts.onDisconnect();
         return;
       }
       opts.onError(err instanceof Error ? err.message : String(err));
@@ -343,7 +350,13 @@ export const api = {
         opts.onAbort?.();
         return;
       }
-      opts.onError(err instanceof Error ? err.message : String(err));
+      // Stream dropped mid-flight (e.g. mobile PWA backgrounded / network blip):
+      // the backend task keeps running, so notify caller to resync instead of showing a red error.
+      if (opts.onDisconnect) {
+        opts.onDisconnect();
+      } else {
+        opts.onError(err instanceof Error ? err.message : String(err));
+      }
     }
   },
 

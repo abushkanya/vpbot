@@ -1,11 +1,13 @@
 """Bot CRUD, memory files, access controls, and live LangChain chat routes."""
 
+import asyncio
 import base64
 import json
 import mimetypes
 import re
 import time
 from pathlib import Path
+from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
@@ -29,6 +31,10 @@ from app.services.workspace import (
 )
 
 router = APIRouter(prefix="/api/bots", tags=["bots"])
+
+# Active detached background bot runs so closing a tab or backgrounding mobile PWA
+# NEVER aborts generation; only explicit POST /api/bots/{bot_id}/stop cancels a run.
+_ACTIVE_RUNS: dict[str, dict[str, Any]] = {}
 
 
 @router.post("")
@@ -322,51 +328,111 @@ async def send_message_stream(
     bot.status = "working"
     await db.commit()
 
-    async def event_gen():
-        async with async_session_factory() as stream_db:
-            stream_bot = await stream_db.get(BotRow, bot_id)
-            if not stream_bot:
-                yield f"data: {json.dumps({'type': 'error', 'message': 'Bot not found'}, ensure_ascii=False)}\n\n"
-                return
+    # Cancel any stale previous background run for this bot
+    prev = _ACTIVE_RUNS.pop(bot_id, None)
+    if prev and prev.get("task") and not prev["task"].done():
+        prev["task"].cancel()
+
+    queues: set[asyncio.Queue[dict[str, Any] | None]] = set()
+    client_q: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+    queues.add(client_q)
+
+    def _broadcast(ev: dict[str, Any] | None) -> None:
+        for q in list(queues):
             try:
-                if stream_bot.kind == "group":
-                    async for payload in stream_room_turn(
-                        stream_db,
-                        stream_bot,
-                        user_text=body.content,
-                        reasoning_effort=body.reasoningEffort,
-                    ):
-                        yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
-                else:
-                    effective_text = body.content
-                    if effective_text.strip().lower().startswith("/goal"):
-                        goal_desc = effective_text.strip()[5:].strip()
-                        if goal_desc:
-                            effective_text = (
-                                f"[SLASH COMMAND /goal] The user is setting a formal Goal for you: \"{goal_desc}\".\n"
-                                "1. Immediately call `set_bot_goal` with a clear title and concrete comma-separated acceptance criteria.\n"
-                                "2. Begin executing the goal thoroughly until all criteria are genuinely satisfied.\n"
-                                "3. Call `evaluate_goal_with_judge` with your verified evidence before concluding."
-                            )
-                    async for payload in stream_bot_turn(
-                        stream_db,
-                        stream_bot,
-                        user_text=effective_text,
-                        model_override=body.model,
-                        reasoning_effort=body.reasoningEffort,
-                    ):
-                        yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
-            except Exception as exc:
-                stream_bot.status = "error"
-                await stream_db.commit()
-                err_text = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
-                yield f"data: {json.dumps({'type': 'error', 'message': err_text}, ensure_ascii=False)}\n\n"
+                q.put_nowait(ev)
+            except Exception:
+                pass
+
+    async def _background_runner() -> None:
+        try:
+            async with async_session_factory() as stream_db:
+                stream_bot = await stream_db.get(BotRow, bot_id)
+                if not stream_bot:
+                    _broadcast({"type": "error", "message": "Bot not found"})
+                    return
+                try:
+                    if stream_bot.kind == "group":
+                        async for payload in stream_room_turn(
+                            stream_db,
+                            stream_bot,
+                            user_text=body.content,
+                            reasoning_effort=body.reasoningEffort,
+                        ):
+                            _broadcast(payload)
+                    else:
+                        effective_text = body.content
+                        if effective_text.strip().lower().startswith("/goal"):
+                            goal_desc = effective_text.strip()[5:].strip()
+                            if goal_desc:
+                                effective_text = (
+                                    f"[SLASH COMMAND /goal] The user is setting a formal Goal for you: \"{goal_desc}\".\n"
+                                    "1. Immediately call `set_bot_goal` with a clear title and concrete comma-separated acceptance criteria.\n"
+                                    "2. Begin executing the goal thoroughly until all criteria are genuinely satisfied.\n"
+                                    "3. Call `evaluate_goal_with_judge` with your verified evidence before concluding."
+                                )
+                        async for payload in stream_bot_turn(
+                            stream_db,
+                            stream_bot,
+                            user_text=effective_text,
+                            model_override=body.model,
+                            reasoning_effort=body.reasoningEffort,
+                        ):
+                            _broadcast(payload)
+                except asyncio.CancelledError:
+                    stream_bot.status = "idle"
+                    await stream_db.commit()
+                    raise
+                except Exception as exc:
+                    stream_bot.status = "error"
+                    await stream_db.commit()
+                    err_text = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+                    _broadcast({"type": "error", "message": err_text})
+        finally:
+            _broadcast(None)
+            cur = _ACTIVE_RUNS.get(bot_id)
+            if cur and cur.get("queues") is queues:
+                _ACTIVE_RUNS.pop(bot_id, None)
+
+    task = asyncio.create_task(_background_runner())
+    _ACTIVE_RUNS[bot_id] = {"task": task, "queues": queues}
+
+    async def event_gen():
+        try:
+            while True:
+                try:
+                    ev = await asyncio.wait_for(client_q.get(), timeout=15.0)
+                except asyncio.TimeoutError:
+                    # Keepalive comment prevents Cloudflare/nginx idle timeouts during long tool calls
+                    yield ": ping\n\n"
+                    continue
+                if ev is None:
+                    break
+                yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
+        finally:
+            # Detach this HTTP client ONLY; background task keeps running until completion or /stop
+            queues.discard(client_q)
 
     return StreamingResponse(
         event_gen(),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+@router.post("/{bot_id}/stop")
+async def stop_bot_run(bot_id: str, db: AsyncSession = Depends(get_db)) -> dict:
+    """Explicitly cancel an active background generation for this bot."""
+    run = _ACTIVE_RUNS.pop(bot_id, None)
+    cancelled = False
+    if run and run.get("task") and not run["task"].done():
+        run["task"].cancel()
+        cancelled = True
+    bot = await db.get(BotRow, bot_id)
+    if bot and bot.status == "working":
+        bot.status = "idle"
+        await db.commit()
+    return {"ok": True, "cancelled": cancelled}
 
 
 class ApprovalDecisionIn(BaseModel):
