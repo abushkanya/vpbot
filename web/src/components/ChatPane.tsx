@@ -1289,8 +1289,12 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
     overscan: 8,
   });
 
+  const wasAtBottomRef = useRef(true);
+  const prevClientHeightRef = useRef(0);
+
   // Auto-scroll to latest message on bot switch or new message
   useEffect(() => {
+    wasAtBottomRef.current = true;
     if (visibleMessages.length > 0 && windowStart + WINDOW_SIZE >= allMessages.length) {
       rowVirtualizer.scrollToIndex(visibleMessages.length - 1, {
         align: 'end',
@@ -1299,31 +1303,59 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
     }
   }, [bot.id, allMessages.length]);
 
-  // Keep the latest message visible when the mobile virtual keyboard opens
+  // Pin scroll to bottom whenever the chat container shrinks/grows (e.g. mobile keyboard
+  // opens/closes, multiline textarea expands, or window resizes) if the user was at the bottom.
   useEffect(() => {
-    const onKbOpen = () => {
-      const el = scrollRef.current;
-      if (!el) return;
-      const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
-      if (dist < 180) {
+    const el = scrollRef.current;
+    if (!el) return;
+    prevClientHeightRef.current = el.clientHeight;
+
+    const keepBottomPinned = () => {
+      const nextH = el.clientHeight;
+      const prevH = prevClientHeightRef.current;
+      if (nextH === prevH) return;
+      prevClientHeightRef.current = nextH;
+
+      if (wasAtBottomRef.current) {
+        el.scrollTop = el.scrollHeight;
         requestAnimationFrame(() => {
-          el.scrollTop = el.scrollHeight;
+          if (wasAtBottomRef.current) {
+            el.scrollTop = el.scrollHeight;
+          }
         });
       }
     };
-    window.addEventListener('vpbot:kb-open', onKbOpen);
-    return () => window.removeEventListener('vpbot:kb-open', onKbOpen);
+
+    const ro = new ResizeObserver(keepBottomPinned);
+    ro.observe(el);
+    window.visualViewport?.addEventListener('resize', keepBottomPinned);
+    return () => {
+      ro.disconnect();
+      window.visualViewport?.removeEventListener('resize', keepBottomPinned);
+    };
   }, []);
 
   const handleScroll = () => {
     const el = scrollRef.current;
     if (!el) return;
+    // Ignore scroll events triggered by a container height change (keyboard open/close)
+    // before ResizeObserver has re-pinned scrollTop to the bottom.
+    if (el.clientHeight !== prevClientHeightRef.current) {
+      prevClientHeightRef.current = el.clientHeight;
+      if (wasAtBottomRef.current) {
+        el.scrollTop = el.scrollHeight;
+        return;
+      }
+    }
     const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
     const notAtLatestWindow = windowStart + WINDOW_SIZE < allMessages.length;
+    const atBottom = distanceFromBottom < 80 && !notAtLatestWindow;
+    wasAtBottomRef.current = atBottom;
     setShowScrollBottom(distanceFromBottom > 120 || notAtLatestWindow);
   };
 
   const scrollToBottom = () => {
+    wasAtBottomRef.current = true;
     const latestStart = Math.max(0, allMessages.length - WINDOW_SIZE);
     if (windowStart !== latestStart) {
       setWindowStart(latestStart);

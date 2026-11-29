@@ -269,4 +269,7 @@ if _WEB_DIST is not None:
         candidate = (_WEB_DIST / full_path).resolve()
         if full_path and candidate.is_file() and candidate.is_relative_to(_WEB_DIST.resolve()):
             return FileResponse(str(candidate))
-        return FileResponse(str(_WEB_DIST / "index.html"))
+        return FileResponse(
+            str(_WEB_DIST / "index.html"),
+            headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
+        )
