@@ -118,6 +118,7 @@ export function App() {
 
   // Sync browser URL with active section, active bot, and settings modal (supports Back/Forward & F5)
   useEffect(() => {
+    if (previewLogin) return;
     const basePath =
       activeSection === 'chat'
         ? `/bots/${encodeURIComponent(activeBotId)}`
@@ -180,6 +181,9 @@ export function App() {
   const [authEnabled, setAuthEnabled] = useState(false);
   const [authenticated, setAuthenticated] = useState(true);
   const [authVersion, setAuthVersion] = useState(0);
+  const [previewLogin, setPreviewLogin] = useState(
+    () => typeof window !== 'undefined' && window.location.pathname === '/login'
+  );
   const streamControllersRef = useRef<Record<string, AbortController>>({});
 
   const handleStopGeneration = (botId: string) => {
@@ -1623,12 +1627,14 @@ export function App() {
     return <div className="h-dvh w-screen bg-[#FBFBFB]" />;
   }
 
-  if (authEnabled && !authenticated) {
+  if (previewLogin || (authEnabled && !authenticated)) {
     return (
       <LoginPage
         onSuccess={() => {
+          setPreviewLogin(false);
           setAuthenticated(true);
           setAuthVersion((v) => v + 1);
+          window.history.replaceState(null, '', `/bots/${encodeURIComponent(activeBotId)}`);
         }}
       />
     );
