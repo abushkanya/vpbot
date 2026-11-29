@@ -197,6 +197,8 @@ export function App() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
+  const [backendOnline, setBackendOnline] = useState(false);
+
   // Refresh workspace data whenever Settings modal opens so bot edits to USER.md / RULES.md / Vault / Providers appear immediately
   useEffect(() => {
     if (!showSettingsModal || !backendOnline) return;
@@ -267,7 +269,6 @@ export function App() {
   const [publicUrl, setPublicUrl] = useState('');
   const [timezone, setTimezone] = useState('Asia/Tokyo');
   const [logoutToast, setLogoutToast] = useState(false);
-  const [backendOnline, setBackendOnline] = useState(false);
   const streamControllersRef = useRef<Record<string, AbortController>>({});
 
   const handleStopGeneration = (botId: string) => {
