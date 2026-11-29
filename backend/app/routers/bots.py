@@ -479,16 +479,24 @@ async def attach_bot_stream(bot_id: str) -> StreamingResponse:
 
 @router.post("/{bot_id}/stop")
 async def stop_bot_run(bot_id: str, db: AsyncSession = Depends(get_db)) -> dict:
-    """Explicitly cancel an active background generation for this bot."""
+    """Explicitly cancel an active background generation for this bot immediately."""
     run = _ACTIVE_RUNS.pop(bot_id, None)
-    cancelled = False
-    if run and run.get("task") and not run["task"].done():
-        run["task"].cancel()
-        cancelled = True
     bot = await db.get(BotRow, bot_id)
     if bot and bot.status == "working":
         bot.status = "idle"
         await db.commit()
+    cancelled = False
+    if run:
+        # Close all attached SSE subscribers immediately
+        for q in list(run.get("queues") or ()):
+            try:
+                q.put_nowait(None)
+            except Exception:
+                pass
+        task = run.get("task")
+        if task and not task.done():
+            task.cancel()
+            cancelled = True
     return {"ok": True, "cancelled": cancelled}
 
 

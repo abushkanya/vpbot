@@ -598,6 +598,10 @@ export function App() {
   }, [backendOnline, syncBotsFromServer, startBgResyncPolling]);
 
   const handleStopGeneration = (botId: string) => {
+    if (bgPollTimerRef.current !== null) {
+      clearTimeout(bgPollTimerRef.current);
+      bgPollTimerRef.current = null;
+    }
     const ctrl = streamControllersRef.current[botId];
     if (ctrl) {
       ctrl.abort();
