@@ -238,7 +238,10 @@ export const UsagePanel: React.FC = () => {
               Активность токенов
             </div>
             <div className="text-[11px] text-zinc-400">
-              Основная нагрузка: <span className="text-zinc-700 font-medium">mimo-v2-pro (48%)</span>
+              Основная нагрузка:{' '}
+              <span className="text-zinc-700 font-medium">
+                {topModels[0] ? `${topModels[0].model} (${topModels[0].share}%)` : 'нет данных'}
+              </span>
             </div>
           </div>
 

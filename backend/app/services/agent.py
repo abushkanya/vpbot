@@ -1907,9 +1907,7 @@ async def stream_bot_turn(
     chunks: list[str] = []
     reasoning_chunks: list[str] = []
     segments: list[dict[str, Any]] = []
-    total_in = 0
-    total_out = 0
-    total_cached = 0
+    usage_by_call: dict[str, tuple[int, int, int]] = {}
     t_stream_start = time.perf_counter()
     first_token_t: float | None = None
     saved = False
@@ -1969,11 +1967,30 @@ async def stream_bot_turn(
                     yield {"type": "token", "delta": msg.content}
 
                 meta = getattr(msg, "usage_metadata", None) or {}
-                if meta:
-                    total_in += int(meta.get("input_tokens", 0) or 0)
-                    total_out += int(meta.get("output_tokens", 0) or 0)
+                resp_meta = getattr(msg, "response_metadata", None) or {}
+                tok_usage = resp_meta.get("token_usage") or {}
+                if meta or tok_usage:
+                    call_id = (
+                        getattr(msg, "id", None)
+                        or resp_meta.get("id")
+                        or f"step-{meta_ev.get('langgraph_step', 0)}"
+                    )
+                    in_t = int(meta.get("input_tokens") or tok_usage.get("prompt_tokens") or 0)
+                    out_t = int(meta.get("output_tokens") or tok_usage.get("completion_tokens") or 0)
                     details = meta.get("input_token_details") or {}
-                    total_cached += int(details.get("cache_read", 0) or 0)
+                    p_details = tok_usage.get("prompt_tokens_details") or {}
+                    cached_t = int(
+                        details.get("cache_read")
+                        or p_details.get("cached_tokens")
+                        or tok_usage.get("prompt_cache_hit_tokens")
+                        or 0
+                    )
+                    prev_in, prev_out, prev_cached = usage_by_call.get(call_id, (0, 0, 0))
+                    usage_by_call[call_id] = (
+                        max(prev_in, in_t),
+                        max(prev_out, out_t),
+                        max(prev_cached, cached_t),
+                    )
 
         while emitted_tools < len(tool_log):
             tc_item = tool_log[emitted_tools]
@@ -1983,6 +2000,10 @@ async def stream_bot_turn(
         while emitted_blocks < len(blocks_log):
             yield {"type": "block", "block": blocks_log[emitted_blocks]}
             emitted_blocks += 1
+
+        total_in = sum(v[0] for v in usage_by_call.values())
+        total_out = sum(v[1] for v in usage_by_call.values())
+        total_cached = sum(v[2] for v in usage_by_call.values())
 
         duration_ms = int((time.perf_counter() - t_stream_start) * 1000)
         gen_seconds = max(0.05, time.perf_counter() - (first_token_t or t_stream_start))
