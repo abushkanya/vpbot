@@ -118,26 +118,73 @@ export function App() {
   const [showNewBotModal, setShowNewBotModal] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(initialRoute.settingsOpen);
 
-  // Sync browser URL with active section, active bot, and settings modal (supports Back/Forward & F5)
+  const isPoppingRef = useRef(false);
+
+  // Sync browser URL with active section, active bot, mobile screen, inspector, and settings modal
   useEffect(() => {
-    if (previewLogin) return;
+    if (previewLogin || !authChecked || (authEnabled && !authenticated)) return;
+    const isMobile = typeof window !== 'undefined' && window.innerWidth < 1024;
     const basePath =
-      activeSection === 'chat'
+      isMobile && mobileScreen === 'list'
+        ? '/'
+        : activeSection === 'chat'
         ? `/bots/${encodeURIComponent(activeBotId)}`
         : `/${activeSection}`;
-    const targetUrl = showSettingsModal ? `${basePath}?settings=1` : basePath;
-    const currentUrl = `${window.location.pathname}${window.location.search}`;
-    if (currentUrl !== targetUrl) {
-      window.history.pushState(null, '', targetUrl);
+    const hash = isMobile && mobileScreen === 'detail' && inspectorOpen ? '#inspector' : '';
+    const targetUrl = `${basePath}${showSettingsModal ? '?settings=1' : ''}${hash}`;
+    const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    const state = { mobileScreen, inspectorOpen };
+
+    if (isPoppingRef.current) {
+      isPoppingRef.current = false;
+      return;
     }
-  }, [activeSection, activeBotId, showSettingsModal]);
+
+    if (currentUrl !== targetUrl) {
+      // On initial mount/redirect from '/' on desktop, replace instead of pushing a dead entry
+      if (!isMobile && window.location.pathname === '/' && !window.history.state) {
+        window.history.replaceState(state, '', targetUrl);
+      } else {
+        window.history.pushState(state, '', targetUrl);
+      }
+    }
+  }, [
+    activeSection,
+    activeBotId,
+    showSettingsModal,
+    mobileScreen,
+    inspectorOpen,
+    previewLogin,
+    authChecked,
+    authEnabled,
+    authenticated,
+  ]);
 
   useEffect(() => {
-    const onPopState = () => {
+    const onPopState = (e: PopStateEvent) => {
+      isPoppingRef.current = true;
+      const isMobile = window.innerWidth < 1024;
       const r = parseUrlRoute();
-      setActiveSection(r.section);
-      if (r.botId) setActiveBotId(r.botId);
+      const st = (e.state || {}) as { mobileScreen?: 'list' | 'detail'; inspectorOpen?: boolean };
+
       setShowSettingsModal(r.settingsOpen);
+
+      if (isMobile) {
+        const atRoot = window.location.pathname === '/' && r.section === 'chat' && !r.botId;
+        const nextMobileScreen: 'list' | 'detail' =
+          st.mobileScreen ?? (atRoot ? 'list' : 'detail');
+        const nextInspector =
+          nextMobileScreen === 'detail' &&
+          (st.inspectorOpen ?? window.location.hash === '#inspector');
+
+        setMobileScreen(nextMobileScreen);
+        setInspectorOpen(nextInspector);
+        setActiveSection(nextMobileScreen === 'list' ? 'chat' : r.section);
+        if (r.botId) setActiveBotId(r.botId);
+      } else {
+        setActiveSection(r.section);
+        if (r.botId) setActiveBotId(r.botId);
+      }
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
@@ -1640,7 +1687,12 @@ export function App() {
           setPreviewLogin(false);
           setAuthenticated(true);
           setAuthVersion((v) => v + 1);
-          window.history.replaceState(null, '', `/bots/${encodeURIComponent(activeBotId)}`);
+          const isMobile = window.innerWidth < 1024;
+          window.history.replaceState(
+            { mobileScreen: isMobile ? 'list' : 'detail', inspectorOpen: !isMobile },
+            '',
+            isMobile ? '/' : `/bots/${encodeURIComponent(activeBotId)}`
+          );
         }}
       />
     );
