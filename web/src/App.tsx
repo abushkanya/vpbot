@@ -118,6 +118,13 @@ export function App() {
   const [showNewBotModal, setShowNewBotModal] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(initialRoute.settingsOpen);
 
+  const [authChecked, setAuthChecked] = useState(false);
+  const [authEnabled, setAuthEnabled] = useState(false);
+  const [authenticated, setAuthenticated] = useState(true);
+  const [authVersion, setAuthVersion] = useState(0);
+  const [previewLogin, setPreviewLogin] = useState(
+    () => typeof window !== 'undefined' && window.location.pathname === '/login'
+  );
   const isPoppingRef = useRef(false);
 
   // Sync browser URL with active section, active bot, mobile screen, inspector, and settings modal
@@ -230,13 +237,6 @@ export function App() {
   const [timezone, setTimezone] = useState('Asia/Tokyo');
   const [logoutToast, setLogoutToast] = useState(false);
   const [backendOnline, setBackendOnline] = useState(false);
-  const [authChecked, setAuthChecked] = useState(false);
-  const [authEnabled, setAuthEnabled] = useState(false);
-  const [authenticated, setAuthenticated] = useState(true);
-  const [authVersion, setAuthVersion] = useState(0);
-  const [previewLogin, setPreviewLogin] = useState(
-    () => typeof window !== 'undefined' && window.location.pathname === '/login'
-  );
   const streamControllersRef = useRef<Record<string, AbortController>>({});
 
   const handleStopGeneration = (botId: string) => {
