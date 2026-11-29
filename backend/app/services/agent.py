@@ -518,7 +518,9 @@ async def _build_tools(
 
         oauth_url = ""
         oauth_err = ""
-        if srv_status == "needs_auth" and srv_transport in ("http", "sse"):
+        if srv_transport in ("http", "sse") and (
+            srv_status == "needs_auth" or (auth_type == "oauth" and srv_status != "connected")
+        ):
             try:
                 from app.services.mcp_oauth import start_mcp_oauth_flow
 

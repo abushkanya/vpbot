@@ -119,6 +119,35 @@ async def inspect_mcp_server(row: McpServerRow) -> dict[str, Any]:
             or "invalid_token" in low
             or "oauth" in low
         )
+        # Some MCP SDK transports wrap HTTP 401 as a generic MCPError without status code.
+        # Probe the HTTP endpoint directly to detect 401/403 or WWW-Authenticate / OAuth metadata.
+        if not needs_auth and row.transport in ("http", "sse") and row.endpoint.startswith(("http://", "https://")):
+            try:
+                probe_headers = _build_headers(row)
+                async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
+                    resp = await client.post(
+                        row.endpoint,
+                        headers={
+                            **probe_headers,
+                            "Accept": "application/json, text/event-stream",
+                            "Content-Type": "application/json",
+                        },
+                        json={
+                            "jsonrpc": "2.0",
+                            "id": 1,
+                            "method": "initialize",
+                            "params": {
+                                "protocolVersion": "2025-03-26",
+                                "capabilities": {},
+                                "clientInfo": {"name": "vpbot", "version": "1.0"},
+                            },
+                        },
+                    )
+                    if resp.status_code in (401, 403) or "www-authenticate" in {k.lower() for k in resp.headers.keys()}:
+                        needs_auth = True
+                        msg = f"HTTP {resp.status_code} Authorization required"
+            except Exception:
+                pass
         return {
             "status": "needs_auth" if needs_auth else "disconnected",
             "toolsCount": 0,
