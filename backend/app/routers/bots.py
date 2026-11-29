@@ -328,16 +328,31 @@ async def send_message_stream(
     bot.status = "working"
     await db.commit()
 
-    # Cancel any stale previous background run for this bot
+    # Cleanly stop any previous active run for this bot before starting a new one
     prev = _ACTIVE_RUNS.pop(bot_id, None)
     if prev and prev.get("task") and not prev["task"].done():
         prev["task"].cancel()
+        try:
+            await asyncio.wait_for(asyncio.shield(prev["task"]), timeout=2.0)
+        except (asyncio.CancelledError, asyncio.TimeoutError, Exception):
+            pass
 
     queues: set[asyncio.Queue[dict[str, Any] | None]] = set()
+    events: list[dict[str, Any]] = []
     client_q: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
     queues.add(client_q)
 
+    def _record_event(ev: dict[str, Any]) -> None:
+        et = ev.get("type")
+        # Coalesce consecutive token/reasoning deltas so replay buffer stays compact
+        if et in ("token", "reasoning") and events and events[-1].get("type") == et:
+            events[-1] = {**events[-1], "delta": str(events[-1].get("delta", "")) + str(ev.get("delta", ""))}
+        else:
+            events.append(ev)
+
     def _broadcast(ev: dict[str, Any] | None) -> None:
+        if ev is not None:
+            _record_event(ev)
         for q in list(queues):
             try:
                 q.put_nowait(ev)
@@ -395,7 +410,7 @@ async def send_message_stream(
                 _ACTIVE_RUNS.pop(bot_id, None)
 
     task = asyncio.create_task(_background_runner())
-    _ACTIVE_RUNS[bot_id] = {"task": task, "queues": queues}
+    _ACTIVE_RUNS[bot_id] = {"task": task, "queues": queues, "events": events}
 
     async def event_gen():
         try:
@@ -415,6 +430,48 @@ async def send_message_stream(
 
     return StreamingResponse(
         event_gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.get("/{bot_id}/stream")
+async def attach_bot_stream(bot_id: str) -> StreamingResponse:
+    """Re-attach to an in-progress background bot run: replays buffered thinking/tools/tokens then streams live."""
+    run = _ACTIVE_RUNS.get(bot_id)
+    if not run or (run.get("task") and run["task"].done()):
+        async def idle_gen():
+            yield f"data: {json.dumps({'type': 'idle'})}\n\n"
+
+        return StreamingResponse(
+            idle_gen(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    sub_q: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+    # Snapshot buffered events synchronously before subscribing to live queue (single-threaded asyncio loop)
+    snapshot = list(run["events"])
+    run["queues"].add(sub_q)
+
+    async def reattach_gen():
+        try:
+            for ev in snapshot:
+                yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
+            while True:
+                try:
+                    ev = await asyncio.wait_for(sub_q.get(), timeout=15.0)
+                except asyncio.TimeoutError:
+                    yield ": ping\n\n"
+                    continue
+                if ev is None:
+                    break
+                yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
+        finally:
+            run["queues"].discard(sub_q)
+
+    return StreamingResponse(
+        reattach_gen(),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

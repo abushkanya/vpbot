@@ -54,6 +54,98 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+async function _consumeSseBody(
+  body: ReadableStream<Uint8Array>,
+  opts: {
+    onToken: (delta: string) => void;
+    onReasoning?: (delta: string) => void;
+    onToolCall: (tc: NonNullable<BotEntity['messages'][number]['toolCalls']>[number]) => void;
+    onBlock?: (block: NonNullable<BotEntity['messages'][number]['blocks']>[number]) => void;
+    onApproval?: (approval: NonNullable<BotEntity['messages'][number]['approval']>) => void;
+    onSecretRequest?: (req: NonNullable<BotEntity['messages'][number]['secretRequest']>) => void;
+    onTurnStart?: (payload: {
+      messageId: string;
+      senderBotId: string;
+      senderName: string;
+      senderBadge: string;
+      senderColor?: string;
+      avatarShape?: string;
+      timestamp?: string;
+    }) => void;
+    onTurnDone?: (payload: {
+      assistantMessage: BotEntity['messages'][number];
+      summaryStatus: string;
+    }) => void;
+    onTurnPass?: (messageId: string) => void;
+    onDone: (payload: {
+      assistantMessage: BotEntity['messages'][number] | null;
+      summaryStatus: string;
+      memoryFiles: BotEntity['memoryFiles'];
+    }) => void;
+    onAbort?: () => void;
+    onDisconnect?: () => void;
+    onIdle?: () => void;
+    onError: (message: string) => void;
+  }
+) {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buf = '';
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      const parts = buf.split('\n\n');
+      buf = parts.pop() ?? '';
+      for (const block of parts) {
+        const line = block.trim();
+        if (!line.startsWith('data:')) continue;
+        try {
+          const ev = JSON.parse(line.slice(5).trim());
+          if (ev.type === 'idle') {
+            opts.onIdle?.();
+          } else if (ev.type === 'turn_start') {
+            opts.onTurnStart?.(ev);
+          } else if (ev.type === 'turn_done' && ev.assistantMessage) {
+            opts.onTurnDone?.(ev);
+          } else if (ev.type === 'turn_pass' && ev.messageId) {
+            opts.onTurnPass?.(ev.messageId);
+          } else if (ev.type === 'token' && typeof ev.delta === 'string') {
+            opts.onToken(ev.delta);
+          } else if (ev.type === 'reasoning' && typeof ev.delta === 'string') {
+            opts.onReasoning?.(ev.delta);
+          } else if (ev.type === 'tool_call' && ev.toolCall) {
+            opts.onToolCall(ev.toolCall);
+          } else if (ev.type === 'block' && ev.block) {
+            opts.onBlock?.(ev.block);
+          } else if (ev.type === 'approval' && ev.approval) {
+            opts.onApproval?.(ev.approval);
+          } else if (ev.type === 'secret_request' && ev.secretRequest) {
+            opts.onSecretRequest?.(ev.secretRequest);
+          } else if (ev.type === 'done') {
+            opts.onDone(ev);
+          } else if (ev.type === 'error') {
+            opts.onError(ev.message || 'Unknown streaming error');
+          }
+        } catch {
+          // ignore malformed SSE chunk
+        }
+      }
+    }
+  } catch (err) {
+    if ((err as Error)?.name === 'AbortError') {
+      opts.onAbort?.();
+      return;
+    }
+    if (opts.onDisconnect) {
+      opts.onDisconnect();
+    } else {
+      opts.onError(err instanceof Error ? err.message : String(err));
+    }
+  }
+}
+
 export const api = {
   authStatus: () =>
     req<{ authEnabled: boolean; authenticated: boolean; username: string | null }>(
@@ -270,6 +362,7 @@ export const api = {
       }) => void;
       onAbort?: () => void;
       onDisconnect?: () => void;
+      onIdle?: () => void;
       onError: (message: string) => void;
     }
   ) => {
@@ -302,62 +395,63 @@ export const api = {
       opts.onError(`API ${res.status}: ${res.statusText}`);
       return;
     }
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buf = '';
+    await _consumeSseBody(res.body, opts);
+  },
+
+  attachBotStream: async (
+    botId: string,
+    opts: {
+      signal?: AbortSignal;
+      onToken: (delta: string) => void;
+      onReasoning?: (delta: string) => void;
+      onToolCall: (tc: NonNullable<BotEntity['messages'][number]['toolCalls']>[number]) => void;
+      onBlock?: (block: NonNullable<BotEntity['messages'][number]['blocks']>[number]) => void;
+      onApproval?: (approval: NonNullable<BotEntity['messages'][number]['approval']>) => void;
+      onSecretRequest?: (req: NonNullable<BotEntity['messages'][number]['secretRequest']>) => void;
+      onTurnStart?: (payload: {
+        messageId: string;
+        senderBotId: string;
+        senderName: string;
+        senderBadge: string;
+        senderColor?: string;
+        avatarShape?: string;
+        timestamp?: string;
+      }) => void;
+      onTurnDone?: (payload: {
+        assistantMessage: BotEntity['messages'][number];
+        summaryStatus: string;
+      }) => void;
+      onTurnPass?: (messageId: string) => void;
+      onDone: (payload: {
+        assistantMessage: BotEntity['messages'][number] | null;
+        summaryStatus: string;
+        memoryFiles: BotEntity['memoryFiles'];
+      }) => void;
+      onAbort?: () => void;
+      onDisconnect?: () => void;
+      onIdle?: () => void;
+      onError: (message: string) => void;
+    }
+  ) => {
+    let res: Response;
     try {
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buf += decoder.decode(value, { stream: true });
-        const parts = buf.split('\n\n');
-        buf = parts.pop() ?? '';
-        for (const block of parts) {
-          const line = block.trim();
-          if (!line.startsWith('data:')) continue;
-          try {
-            const ev = JSON.parse(line.slice(5).trim());
-            if (ev.type === 'turn_start') {
-              opts.onTurnStart?.(ev);
-            } else if (ev.type === 'turn_done' && ev.assistantMessage) {
-              opts.onTurnDone?.(ev);
-            } else if (ev.type === 'turn_pass' && ev.messageId) {
-              opts.onTurnPass?.(ev.messageId);
-            } else if (ev.type === 'token' && typeof ev.delta === 'string') {
-              opts.onToken(ev.delta);
-            } else if (ev.type === 'reasoning' && typeof ev.delta === 'string') {
-              opts.onReasoning?.(ev.delta);
-            } else if (ev.type === 'tool_call' && ev.toolCall) {
-              opts.onToolCall(ev.toolCall);
-            } else if (ev.type === 'block' && ev.block) {
-              opts.onBlock?.(ev.block);
-            } else if (ev.type === 'approval' && ev.approval) {
-              opts.onApproval?.(ev.approval);
-            } else if (ev.type === 'secret_request' && ev.secretRequest) {
-              opts.onSecretRequest?.(ev.secretRequest);
-            } else if (ev.type === 'done') {
-              opts.onDone(ev);
-            } else if (ev.type === 'error') {
-              opts.onError(ev.message || 'Unknown streaming error');
-            }
-          } catch {
-            // ignore malformed SSE chunk
-          }
-        }
-      }
+      res = await fetch(`/api/bots/${botId}/stream`, {
+        method: 'GET',
+        signal: opts.signal,
+      });
     } catch (err) {
       if ((err as Error)?.name === 'AbortError') {
         opts.onAbort?.();
         return;
       }
-      // Stream dropped mid-flight (e.g. mobile PWA backgrounded / network blip):
-      // the backend task keeps running, so notify caller to resync instead of showing a red error.
-      if (opts.onDisconnect) {
-        opts.onDisconnect();
-      } else {
-        opts.onError(err instanceof Error ? err.message : String(err));
-      }
+      opts.onDisconnect?.();
+      return;
     }
+    if (!res.ok || !res.body) {
+      opts.onDisconnect?.();
+      return;
+    }
+    await _consumeSseBody(res.body, opts);
   },
 
   addVaultSecret: (body: {

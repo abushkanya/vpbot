@@ -1429,6 +1429,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   };
 
   const handleSend = async () => {
+    if (bot.status === 'working') return;
     const trimmed = input.trim();
     if ((!trimmed && annotations.length === 0 && pendingFiles.length === 0) || isUploading) {
       return;
@@ -2048,6 +2049,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                 }
               }
               if (e.key === 'Enter' && !e.shiftKey) {
+                if (bot.status === 'working') return;
                 e.preventDefault();
                 handleSend();
               }

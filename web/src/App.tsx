@@ -274,6 +274,250 @@ export function App() {
 
   const bgPollTimerRef = useRef<number | null>(null);
 
+  const reattachBotStream = useCallback(
+    (botId: string, botSnapshot?: { name: string; model: string; kind: 'single' | 'group' }) => {
+      if (streamControllersRef.current[botId]) return;
+      const ctrl = new AbortController();
+      streamControllersRef.current[botId] = ctrl;
+      const streamMsgId = `reattach-${botId}-${Date.now()}`;
+      let activeStreamId = botSnapshot?.kind === 'group' ? '' : streamMsgId;
+      let placeholderAdded = false;
+
+      const ensurePlaceholder = () => {
+        if (placeholderAdded || !activeStreamId) return;
+        placeholderAdded = true;
+        setBots((prev) =>
+          prev.map((b) => {
+            if (b.id !== botId) return b;
+            // Remove any stale streaming placeholder before inserting the replayed live one
+            const cleanMsgs = b.messages.filter((m) => !m.isStreaming);
+            return {
+              ...b,
+              status: 'working',
+              messages: [
+                ...cleanMsgs,
+                {
+                  id: activeStreamId,
+                  senderRole: 'bot',
+                  senderName: botSnapshot?.name || b.name,
+                  senderBadge: botSnapshot?.model || b.model,
+                  timestamp: nowTime(),
+                  content: '',
+                  reasoning: '',
+                  toolCalls: [],
+                  segments: [],
+                  isStreaming: true,
+                },
+              ],
+            };
+          })
+        );
+      };
+
+      const appendSeg = (
+        segs: NonNullable<BotEntity['messages'][number]['segments']> | undefined,
+        kind: 'reasoning' | 'text',
+        delta: string
+      ) => {
+        const list = segs ? [...segs] : [];
+        const last = list[list.length - 1];
+        if (last && last.type === kind) {
+          list[list.length - 1] = { type: kind, text: last.text + delta };
+        } else {
+          list.push({ type: kind, text: delta });
+        }
+        return list;
+      };
+
+      api.attachBotStream(botId, {
+        signal: ctrl.signal,
+        onTurnStart: (ev) => {
+          activeStreamId = ev.messageId;
+          placeholderAdded = true;
+          setBots((prev) =>
+            prev.map((b) => {
+              if (b.id !== botId) return b;
+              if (b.messages.some((m) => m.id === ev.messageId)) return b;
+              return {
+                ...b,
+                status: 'working',
+                messages: [
+                  ...b.messages,
+                  {
+                    id: ev.messageId,
+                    senderRole: 'bot',
+                    senderName: ev.senderName,
+                    senderBadge: ev.senderBadge,
+                    senderColor: ev.senderColor,
+                    timestamp: ev.timestamp || nowTime(),
+                    content: '',
+                    reasoning: '',
+                    toolCalls: [],
+                    segments: [],
+                    isStreaming: true,
+                  },
+                ],
+              };
+            })
+          );
+        },
+        onTurnDone: (ev) => {
+          const targetId = activeStreamId;
+          setBots((prev) =>
+            prev.map((b) =>
+              b.id === botId
+                ? {
+                    ...b,
+                    summaryStatus: ev.summaryStatus,
+                    messages: b.messages.map((m) =>
+                      m.id === targetId ? { ...ev.assistantMessage, isStreaming: false } : m
+                    ),
+                  }
+                : b
+            )
+          );
+        },
+        onTurnPass: (msgId) => {
+          setBots((prev) =>
+            prev.map((b) =>
+              b.id === botId
+                ? { ...b, messages: b.messages.filter((m) => m.id !== msgId) }
+                : b
+            )
+          );
+        },
+        onToken: (delta) => {
+          ensurePlaceholder();
+          const targetId = activeStreamId;
+          setBots((prev) =>
+            prev.map((b) =>
+              b.id === botId
+                ? {
+                    ...b,
+                    messages: b.messages.map((m) =>
+                      m.id === targetId
+                        ? {
+                            ...m,
+                            content: m.content + delta,
+                            segments: appendSeg(m.segments, 'text', delta),
+                          }
+                        : m
+                    ),
+                  }
+                : b
+            )
+          );
+        },
+        onReasoning: (delta) => {
+          ensurePlaceholder();
+          const targetId = activeStreamId;
+          setBots((prev) =>
+            prev.map((b) =>
+              b.id === botId
+                ? {
+                    ...b,
+                    messages: b.messages.map((m) =>
+                      m.id === targetId
+                        ? {
+                            ...m,
+                            reasoning: (m.reasoning ?? '') + delta,
+                            segments: appendSeg(m.segments, 'reasoning', delta),
+                          }
+                        : m
+                    ),
+                  }
+                : b
+            )
+          );
+        },
+        onToolCall: (tc) => {
+          ensurePlaceholder();
+          const targetId = activeStreamId;
+          setBots((prev) =>
+            prev.map((b) =>
+              b.id === botId
+                ? {
+                    ...b,
+                    messages: b.messages.map((m) =>
+                      m.id === targetId
+                        ? {
+                            ...m,
+                            toolCalls: [...(m.toolCalls ?? []), tc],
+                            segments: [...(m.segments ?? []), { type: 'tool', toolCall: tc }],
+                          }
+                        : m
+                    ),
+                  }
+                : b
+            )
+          );
+        },
+        onDone: (payload) => {
+          delete streamControllersRef.current[botId];
+          const targetId = activeStreamId;
+          setBots((prev) =>
+            prev.map((b) => {
+              if (b.id !== botId) return b;
+              const nextMsgs =
+                payload.assistantMessage && targetId
+                  ? b.messages.map((m) =>
+                      m.id === targetId
+                        ? { ...payload.assistantMessage!, isStreaming: false }
+                        : m
+                    )
+                  : b.messages.filter((m) => !m.isStreaming);
+              return {
+                ...b,
+                status: 'idle',
+                summaryStatus: payload.summaryStatus || b.summaryStatus,
+                memoryFiles: payload.memoryFiles ?? b.memoryFiles,
+                messages: nextMsgs,
+              };
+            })
+          );
+          api.bootstrap().then((fresh) => {
+            if (fresh?.bots) {
+              setBots((cur) => {
+                const curMap = new Map(cur.map((b) => [b.id, b]));
+                return fresh.bots.map((fb) => {
+                  const ex = curMap.get(fb.id);
+                  if (ex && streamControllersRef.current[fb.id]) return ex;
+                  return ex ? { ...fb, browser: ex.browser, consoleSessions: fb.consoleSessions.length > 0 ? fb.consoleSessions : ex.consoleSessions } : fb;
+                });
+              });
+            }
+          }).catch(() => {});
+        },
+        onIdle: () => {
+          delete streamControllersRef.current[botId];
+          // Backend run already finished — pull final persisted state
+          api.bootstrap().then((fresh) => {
+            if (fresh?.bots) {
+              setBots((cur) => {
+                const curMap = new Map(cur.map((b) => [b.id, b]));
+                return fresh.bots.map((fb) => {
+                  const ex = curMap.get(fb.id);
+                  if (ex && streamControllersRef.current[fb.id]) return ex;
+                  return ex ? { ...fb, browser: ex.browser, consoleSessions: fb.consoleSessions.length > 0 ? fb.consoleSessions : ex.consoleSessions } : fb;
+                });
+              });
+            }
+          }).catch(() => {});
+        },
+        onAbort: () => {
+          delete streamControllersRef.current[botId];
+        },
+        onDisconnect: () => {
+          delete streamControllersRef.current[botId];
+        },
+        onError: () => {
+          delete streamControllersRef.current[botId];
+        },
+      });
+    },
+    []
+  );
+
   const syncBotsFromServer = useCallback(async () => {
     try {
       const fresh = await api.bootstrap();
@@ -302,11 +546,17 @@ export function App() {
             : fb;
         });
       });
+      // Immediately re-attach live SSE stream for any bot currently working in the background
+      for (const fb of fresh.bots) {
+        if (fb.status === 'working' && !streamControllersRef.current[fb.id]) {
+          reattachBotStream(fb.id, { name: fb.name, model: fb.model, kind: fb.kind });
+        }
+      }
       return fresh.bots.some((b) => b.status === 'working');
     } catch {
       return false;
     }
-  }, []);
+  }, [reattachBotStream]);
 
   const startBgResyncPolling = useCallback(() => {
     if (bgPollTimerRef.current !== null) return;
@@ -452,6 +702,12 @@ export function App() {
         setVault(data.vault);
         setTriggers(data.triggers);
         setApps(data.apps);
+        // If user reloaded (F5) while a bot is still running in the background, re-attach live stream immediately
+        for (const fb of data.bots) {
+          if (fb.status === 'working' && !streamControllersRef.current[fb.id]) {
+            reattachBotStream(fb.id, { name: fb.name, model: fb.model, kind: fb.kind });
+          }
+        }
       })
       .catch(() => {
         // Fallback silently to local demo state if backend is offline
@@ -553,6 +809,7 @@ export function App() {
     isVoice = false,
     reasoningEffort?: string
   ) => {
+    if (streamControllersRef.current[botId]) return;
     const optimisticId = `u-${Date.now()}`;
     const targetBot = bots.find((b) => b.id === botId);
     setBots((prev) =>
