@@ -45,6 +45,12 @@ class ProviderCreateIn(BaseModel):
     models: list[str] = Field(default_factory=list)
 
 
+class ProviderPatchIn(BaseModel):
+    name: str | None = None
+    baseUrl: str | None = None
+    apiKey: str | None = None
+
+
 class ProviderModelIn(BaseModel):
     modelId: str
 

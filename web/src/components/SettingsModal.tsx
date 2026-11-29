@@ -55,6 +55,11 @@ interface SettingsModalProps {
   onChangeContextWindowTokens: (n: number) => void;
   onChangeCompactThresholdTokens: (n: number) => void;
   onAddProvider: (name: string, baseUrl: string, apiKey: string) => void;
+  onUpdateProvider: (
+    providerId: string,
+    patch: { name?: string; baseUrl?: string; apiKey?: string }
+  ) => void;
+  onRemoveProvider: (providerId: string) => void;
   onToggleProviderModel: (providerId: string, modelId: string) => void;
   onAddProviderModel: (providerId: string, modelId: string) => void;
   onRemoveProviderModel: (providerId: string, modelId: string) => void;
@@ -110,6 +115,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onChangeContextWindowTokens,
   onChangeCompactThresholdTokens,
   onAddProvider,
+  onUpdateProvider,
+  onRemoveProvider,
   onToggleProviderModel,
   onAddProviderModel,
   onRemoveProviderModel,
@@ -147,6 +154,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [publicUrlDraft, setPublicUrlDraft] = useState(publicUrl);
   const [timezoneDraft, setTimezoneDraft] = useState(timezone);
   const [domainSavedToast, setDomainSavedToast] = useState(false);
+  const [editProvName, setEditProvName] = useState('');
+  const [editProvUrl, setEditProvUrl] = useState('');
+  const [editProvKey, setEditProvKey] = useState('');
+  const [editProvSaved, setEditProvSaved] = useState(false);
 
   const loadLiveAsrModels = (prov = asrProvider, key?: string, url?: string) => {
     if (prov === 'off') return;
@@ -959,7 +970,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             </button>
                             <button
                               onClick={() => {
-                                setEditingProvId(isEditing ? null : p.id);
+                                if (isEditing) {
+                                  setEditingProvId(null);
+                                } else {
+                                  setEditingProvId(p.id);
+                                  setEditProvName(p.name);
+                                  setEditProvUrl(p.baseUrl);
+                                  setEditProvKey('');
+                                  setEditProvSaved(false);
+                                }
                                 setNewModelInput('');
                               }}
                               className={`px-2.5 py-1 rounded-lg text-[11px] flex items-center gap-1 transition-colors cursor-pointer ${
@@ -970,6 +989,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             >
                               <Pencil className="w-3 h-3" />
                               <span>{isEditing ? 'Готово' : 'Редактировать'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onRemoveProvider(p.id)}
+                              title="Удалить провайдера"
+                              className="p-1.5 rounded-lg text-zinc-400 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
                             </button>
                           </div>
                         </div>
@@ -1013,6 +1040,50 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                         {isEditing && (
                           <div className="space-y-3 pt-2 border-t border-zinc-100">
+                            {/* Edit provider credentials */}
+                            <div className="p-2.5 rounded-lg bg-[#FAFAFA] border border-zinc-200/70 space-y-2">
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                <input
+                                  value={editProvName}
+                                  onChange={(e) => setEditProvName(e.target.value)}
+                                  placeholder="Название провайдера"
+                                  className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white text-xs focus:outline-none focus:border-zinc-400"
+                                />
+                                <input
+                                  value={editProvUrl}
+                                  onChange={(e) => setEditProvUrl(e.target.value)}
+                                  placeholder="https://api.example.com/v1"
+                                  className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white font-mono text-xs focus:outline-none focus:border-zinc-400"
+                                />
+                              </div>
+                              <div className="flex gap-2">
+                                <input
+                                  type="password"
+                                  value={editProvKey}
+                                  onChange={(e) => setEditProvKey(e.target.value)}
+                                  placeholder="Новый API-ключ (оставь пустым, чтобы не менять)"
+                                  className="flex-1 px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white font-mono text-xs focus:outline-none focus:border-zinc-400"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const patch: { name?: string; baseUrl?: string; apiKey?: string } = {
+                                      name: editProvName.trim(),
+                                      baseUrl: editProvUrl.trim(),
+                                    };
+                                    if (editProvKey.trim()) patch.apiKey = editProvKey.trim();
+                                    onUpdateProvider(p.id, patch);
+                                    setEditProvKey('');
+                                    setEditProvSaved(true);
+                                    setTimeout(() => setEditProvSaved(false), 1400);
+                                  }}
+                                  className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-medium cursor-pointer shrink-0"
+                                >
+                                  {editProvSaved ? 'Сохранено ✓' : 'Сохранить'}
+                                </button>
+                              </div>
+                            </div>
+
                             <div className="flex gap-2">
                               <input
                                 value={newModelInput}

@@ -48,10 +48,10 @@ async def seed_database(db: AsyncSession) -> None:
             )
         )
 
-    # 2. Default provider from root .env
+    # 2. Default provider from root .env (only when OPENAI_COMPATIBLE_KEY is actually provided)
     prov = await db.get(ProviderRow, "prov-env-default")
     default_model = settings.openai_compatible_model or "deepseek-chat"
-    if not prov:
+    if not prov and settings.openai_compatible_key:
         models_list = [{"id": default_model, "enabled": True}]
         if "deepseek" in settings.openai_compatible_endpoint.lower() and default_model != "deepseek-reasoner":
             models_list.append({"id": "deepseek-reasoner", "enabled": True})
@@ -61,16 +61,14 @@ async def seed_database(db: AsyncSession) -> None:
                 id="prov-env-default",
                 name="DeepSeek (.env)" if "deepseek" in settings.openai_compatible_endpoint.lower() else "Default Provider (.env)",
                 base_url=settings.openai_compatible_endpoint.rstrip("/"),
-                api_key_enc=vault_crypto.encrypt_text(settings.openai_compatible_key)
-                if settings.openai_compatible_key
-                else "",
+                api_key_enc=vault_crypto.encrypt_text(settings.openai_compatible_key),
                 api_key_masked=mask_key(settings.openai_compatible_key),
                 models_json=json.dumps(models_list),
                 active=True,
                 latency_ms=220,
             )
         )
-    elif settings.openai_compatible_key and not prov.api_key_enc:
+    elif prov and settings.openai_compatible_key and not prov.api_key_enc:
         prov.api_key_enc = vault_crypto.encrypt_text(settings.openai_compatible_key)
         prov.api_key_masked = mask_key(settings.openai_compatible_key)
 

@@ -279,7 +279,7 @@ export function App() {
         if (data.systemSettings.timezone) {
           setTimezone(data.systemSettings.timezone);
         }
-        if (data.providers.length > 0) setProviders(data.providers);
+        setProviders(data.providers);
         if (data.bots.length > 0) {
           setBots(data.bots);
           setActiveBotId((cur) =>
@@ -2139,6 +2139,35 @@ export function App() {
             if (backendOnline) api.patchSystemSettings({ compactThresholdTokens: n }).catch(() => {});
           }}
           onAddProvider={handleAddProvider}
+          onUpdateProvider={(providerId, patch) => {
+            setProviders((prev) =>
+              prev.map((p) =>
+                p.id === providerId
+                  ? {
+                      ...p,
+                      ...(patch.name ? { name: patch.name } : {}),
+                      ...(patch.baseUrl ? { baseUrl: patch.baseUrl } : {}),
+                    }
+                  : p
+              )
+            );
+            if (backendOnline) {
+              api
+                .updateProvider(providerId, patch)
+                .then((updated) =>
+                  setProviders((prev) =>
+                    prev.map((p) => (p.id === providerId ? updated : p))
+                  )
+                )
+                .catch(() => {});
+            }
+          }}
+          onRemoveProvider={(providerId) => {
+            setProviders((prev) => prev.filter((p) => p.id !== providerId));
+            if (backendOnline) {
+              api.removeProvider(providerId).catch(() => {});
+            }
+          }}
           onToggleProviderModel={handleToggleProviderModel}
           onAddProviderModel={handleAddProviderModel}
           onRemoveProviderModel={handleRemoveProviderModel}

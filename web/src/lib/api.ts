@@ -105,6 +105,18 @@ export const api = {
       body: JSON.stringify({ name, baseUrl, apiKey }),
     }),
 
+  updateProvider: (
+    providerId: string,
+    patch: { name?: string; baseUrl?: string; apiKey?: string }
+  ) =>
+    req<ProviderConfig>(`/api/providers/${providerId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+
+  removeProvider: (providerId: string) =>
+    req<{ ok: boolean }>(`/api/providers/${providerId}`, { method: 'DELETE' }),
+
   addProviderModel: (providerId: string, modelId: string) =>
     req(`/api/providers/${providerId}/models`, {
       method: 'POST',

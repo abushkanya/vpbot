@@ -24,6 +24,7 @@ from app.schemas import (
     AudioTranscribeIn,
     ProviderCreateIn,
     ProviderModelIn,
+    ProviderPatchIn,
     SystemSettingsPatch,
     TriggerCreateIn,
     TriggerPatchIn,
@@ -440,6 +441,47 @@ async def add_provider(body: ProviderCreateIn, db: AsyncSession = Depends(get_db
         "active": row.active,
         "latencyMs": row.latency_ms,
     }
+
+
+@router.patch("/providers/{provider_id}")
+async def update_provider(
+    provider_id: str,
+    body: ProviderPatchIn,
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Update a provider's name, base URL, and/or API key."""
+    row = await db.get(ProviderRow, provider_id)
+    if not row:
+        raise HTTPException(404, "Provider not found")
+    if body.name is not None and body.name.strip():
+        row.name = body.name.strip()
+    if body.baseUrl is not None and body.baseUrl.strip():
+        row.base_url = body.baseUrl.strip().rstrip("/")
+    if body.apiKey is not None:
+        clean_key = body.apiKey.strip()
+        row.api_key_enc = vault_crypto.encrypt_text(clean_key) if clean_key else ""
+        row.api_key_masked = mask_key(clean_key)
+    await db.commit()
+    return {
+        "id": row.id,
+        "name": row.name,
+        "baseUrl": row.base_url,
+        "apiKeyMasked": row.api_key_masked,
+        "models": json.loads(row.models_json or "[]"),
+        "reasoningConfig": parse_reasoning_config(row.reasoning_config_json, row.base_url),
+        "active": row.active,
+        "latencyMs": row.latency_ms,
+    }
+
+
+@router.delete("/providers/{provider_id}")
+async def delete_provider(provider_id: str, db: AsyncSession = Depends(get_db)) -> dict:
+    """Delete an OpenAI-compatible provider."""
+    row = await db.get(ProviderRow, provider_id)
+    if row:
+        await db.delete(row)
+        await db.commit()
+    return {"ok": True}
 
 
 @router.patch("/providers/{provider_id}/reasoning")
