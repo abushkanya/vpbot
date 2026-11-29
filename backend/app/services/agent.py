@@ -87,6 +87,7 @@ def _build_system_prompt(
     allowed_servers: list[ServerHostRow],
     attached_mcps: list[McpServerRow],
     checkpoint_text: str | None = None,
+    other_bots: list[BotRow] | None = None,
 ) -> str:
     """Assemble a cache-friendly system prompt: stable prefix first, volatile memory & topic index last."""
     soul = read_bot_file(bot.id, "SOUL.md").strip()
@@ -110,13 +111,27 @@ def _build_system_prompt(
     else:
         mcps_block = "Attached MCP servers: none"
 
+    bots_block = ""
+    if bot.is_orchestrator:
+        if other_bots:
+            b_lines = [
+                f"  - {b.name} (id={b.id}, {b.kind}, model={b.model or 'default'}): {b.role}"
+                for b in other_bots
+            ]
+            bots_block = (
+                "\nOther bots/rooms in vpbot (use `delegate_to_bot` when the user asks to hand off a task to a specific bot, e.g. 'передай боту Планер'):\n"
+                + "\n".join(b_lines)
+            )
+        else:
+            bots_block = "\nOther bots/rooms in vpbot: none"
+
     # --- STABLE PREFIX (maximizes provider Prompt Cache hits across turns) ---
     stable_parts = [
         f"You are {bot.name}. Role: {bot.role}.\n"
-        f"Orchestrator privileges: {'YES (can create bots, group rooms, and delegate)' if bot.is_orchestrator else 'no'}\n"
+        f"Orchestrator privileges: {'YES (can create bots, group rooms, and delegate via delegate_to_bot)' if bot.is_orchestrator else 'no'}\n"
         f"Workspace directory: {bot.workspace_dir}\n"
         f"Allowed hosts: {servers_desc}\n"
-        f"{mcps_block}",
+        f"{mcps_block}{bots_block}",
     ]
     if profile and profile.global_rules and profile.global_rules.strip():
         stable_parts.append(
@@ -1702,7 +1717,69 @@ async def _build_tools(
             _log("orchestrator.update_global_rules", "system", f"{action}: {clean[:120]}", out, int((time.perf_counter() - t0) * 1000))
             return out
 
-        tools_list.extend([list_bots, create_bot, update_bot, delete_bot, create_group_room, update_global_rules])
+        @tool
+        async def delegate_to_bot(target_bot: str, task: str) -> str:
+            """Delegate a task or message directly to another bot (by exact ID or name, e.g. 'Планер'). Runs that bot in its own chat with its own memory/MCPs and returns its reply."""
+            t0 = time.perf_counter()
+            key = target_bot.strip().lower()
+            clean_task = task.strip()
+            if not key or not clean_task:
+                return "Both target_bot and task are required."
+            async with async_session_factory() as tool_db:
+                all_b = (await tool_db.execute(select(BotRow))).scalars().all()
+                target = next(
+                    (b for b in all_b if b.id.lower() == key or b.name.lower() == key),
+                    None,
+                )
+                if not target:
+                    target = next(
+                        (
+                            b
+                            for b in all_b
+                            if b.id != bot.id and (key in b.name.lower() or b.name.lower() in key)
+                        ),
+                        None,
+                    )
+                if not target:
+                    avail = ", ".join(f"{b.name} ({b.id})" for b in all_b if b.id != bot.id) or "none"
+                    return f"Bot '{target_bot}' not found. Available bots: {avail}"
+                if target.id == bot.id:
+                    return "Cannot delegate to yourself."
+                if target.kind == "group":
+                    return f"'{target.name}' is a group room; delegate to a single agent bot instead."
+
+                delegated_msg = MessageRow(
+                    id=f"u-del-{int(time.time() * 1000)}",
+                    bot_id=target.id,
+                    sender_role="user",
+                    sender_name=bot.name,
+                    content=f"[От {bot.name}] {clean_task}",
+                )
+                tool_db.add(delegated_msg)
+                target.status = "working"
+                await tool_db.commit()
+
+                try:
+                    res = await run_bot_turn(
+                        tool_db,
+                        target,
+                        user_text=f"[Передано от {bot.name}] {clean_task}",
+                    )
+                    reply_content = (res.get("assistantMessage") or {}).get("content") or "Готово."
+                    target_name = target.name
+                except Exception as exc:
+                    target.status = "error"
+                    await tool_db.commit()
+                    err_out = f"Delegation to '{target.name}' failed: {exc}"
+                    _log("orchestrator.delegate_to_bot", "system", f"{target.name}: {clean_task[:120]}", err_out, int((time.perf_counter() - t0) * 1000), "error")
+                    return err_out
+
+            dur = int((time.perf_counter() - t0) * 1000)
+            out = f"[{target_name} ответил]:\n{reply_content}"
+            _log("orchestrator.delegate_to_bot", "system", f"{target_name}: {clean_task[:120]}", out[:800], dur)
+            return out[:8000]
+
+        tools_list.extend([list_bots, create_bot, update_bot, delete_bot, create_group_room, update_global_rules, delegate_to_bot])
 
     mcp_tools = await build_langchain_tools_for_mcps(attached_mcps, tool_log)
     return tools_list + mcp_tools
@@ -1785,7 +1862,14 @@ async def _prepare_turn_context(
         raw_u = f"[{user_label}]: {user_text}" if room is not None else user_text
         lc_messages.append(_build_human_msg(raw_u, allow_vision=True))
 
-    system_prompt = _build_system_prompt(bot, profile, allowed_servers, attached_mcps, checkpoint_text)
+    other_bots: list[BotRow] = []
+    if bot.is_orchestrator:
+        all_bots_rows = (await db.execute(select(BotRow))).scalars().all()
+        other_bots = [b for b in all_bots_rows if b.id != bot.id]
+
+    system_prompt = _build_system_prompt(
+        bot, profile, allowed_servers, attached_mcps, checkpoint_text, other_bots=other_bots
+    )
     if room_system_extra:
         system_prompt = f"{system_prompt}\n{room_system_extra}"
     return profile, allowed_servers, attached_mcps, lc_messages, system_prompt
