@@ -13,7 +13,7 @@ from app.models import (
     MessageRow,
     ProviderRow,
     ServerHostRow,
-    TriggerRow,
+    TriggerRuleRow,
     UsageEventRow,
     UserProfileRow,
 )
@@ -124,7 +124,7 @@ async def seed_database(db: AsyncSession) -> None:
         await db.flush()
 
         await db.execute(update(MessageRow).where(MessageRow.bot_id == "bot-batya").values(bot_id="main"))
-        await db.execute(update(TriggerRow).where(TriggerRow.bot_id == "bot-batya").values(bot_id="main"))
+        await db.execute(update(TriggerRuleRow).where(TriggerRuleRow.bot_id == "bot-batya").values(bot_id="main"))
         await db.execute(update(UsageEventRow).where(UsageEventRow.bot_id == "bot-batya").values(bot_id="main"))
 
         # Update any group rooms referencing 'bot-batya'
