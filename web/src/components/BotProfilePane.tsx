@@ -14,6 +14,7 @@ import type {
   AvatarShape,
   BotEntity,
   McpServer,
+  ReasoningLevel,
   ServerNode,
   TriggerRule,
   VaultSecret,
@@ -27,6 +28,9 @@ interface BotProfilePaneProps {
   bot: BotEntity;
   allBots?: BotEntity[];
   availableModels: string[];
+  reasoningLevels?: ReasoningLevel[];
+  reasoningEffort?: ReasoningLevel;
+  onChangeReasoningEffort?: (level: ReasoningLevel) => void;
   allServers: ServerNode[];
   allMcps: McpServer[];
   allVault: VaultSecret[];
@@ -54,7 +58,15 @@ const AVATAR_COLORS = [
   '#94A3B8',
 ];
 
-const REASONING_LEVELS = ['Off', 'Low', 'Med', 'High', 'Max'] as const;
+const REASONING_LABELS: Record<ReasoningLevel, string> = {
+  none: 'Off',
+  minimal: 'Min',
+  low: 'Low',
+  medium: 'Med',
+  high: 'High',
+  xhigh: 'XHigh',
+  max: 'Max',
+};
 
 function byteSizeKb(text: string): number {
   const bytes = new TextEncoder().encode(text).length;
@@ -86,6 +98,9 @@ export const BotProfilePane: React.FC<BotProfilePaneProps> = ({
   bot,
   allBots = [],
   availableModels,
+  reasoningLevels = [],
+  reasoningEffort = 'high',
+  onChangeReasoningEffort,
   allServers,
   allMcps,
   allVault,
@@ -104,7 +119,6 @@ export const BotProfilePane: React.FC<BotProfilePaneProps> = ({
 }) => {
   const [editingAvatar, setEditingAvatar] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [reasoning, setReasoning] = useState<(typeof REASONING_LEVELS)[number]>('Med');
   const [copiedPath, setCopiedPath] = useState(false);
 
   // Mind / Files accordion & editor state
@@ -611,25 +625,27 @@ export const BotProfilePane: React.FC<BotProfilePaneProps> = ({
                 />
               </div>
 
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-zinc-600">Размышления</span>
-                <div className="flex items-center gap-0.5 bg-zinc-100 p-0.5 rounded-lg">
-                  {REASONING_LEVELS.map((lvl) => (
-                    <button
-                      key={lvl}
-                      type="button"
-                      onClick={() => setReasoning(lvl)}
-                      className={`px-1.5 py-0.5 rounded-md text-[10.5px] font-mono cursor-pointer transition-colors ${
-                        reasoning === lvl
-                          ? 'bg-white text-zinc-900 shadow-2xs font-medium'
-                          : 'text-zinc-500 hover:text-zinc-800'
-                      }`}
-                    >
-                      {lvl}
-                    </button>
-                  ))}
+              {reasoningLevels.length > 0 && (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-zinc-600">Размышления</span>
+                  <div className="flex items-center gap-0.5 bg-zinc-100 p-0.5 rounded-lg flex-wrap justify-end">
+                    {reasoningLevels.map((lvl) => (
+                      <button
+                        key={lvl}
+                        type="button"
+                        onClick={() => onChangeReasoningEffort?.(lvl)}
+                        className={`px-1.5 py-0.5 rounded-md text-[10.5px] font-mono cursor-pointer transition-colors ${
+                          reasoningEffort === lvl
+                            ? 'bg-white text-zinc-900 shadow-2xs font-medium'
+                            : 'text-zinc-500 hover:text-zinc-800'
+                        }`}
+                      >
+                        {REASONING_LABELS[lvl] ?? lvl}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
+              )}
             </>
           )}
 

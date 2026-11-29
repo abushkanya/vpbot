@@ -5,6 +5,7 @@ import type {
   BrowserSession,
   InspectorTab,
   McpServer,
+  ReasoningLevel,
   ServerNode,
   TriggerRule,
   VaultSecret,
@@ -19,6 +20,9 @@ interface InspectorPaneProps {
   allBots?: BotEntity[];
   activeTab: InspectorTab;
   availableModels: string[];
+  reasoningLevels?: ReasoningLevel[];
+  reasoningEffort?: ReasoningLevel;
+  onChangeReasoningEffort?: (level: ReasoningLevel) => void;
   allMcps: McpServer[];
   allServers: ServerNode[];
   allVault: VaultSecret[];
@@ -52,6 +56,9 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
   allBots = [],
   activeTab,
   availableModels,
+  reasoningLevels,
+  reasoningEffort,
+  onChangeReasoningEffort,
   allMcps,
   allServers,
   allVault,
@@ -357,6 +364,9 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
             bot={bot}
             allBots={allBots}
             availableModels={availableModels}
+            reasoningLevels={reasoningLevels}
+            reasoningEffort={reasoningEffort}
+            onChangeReasoningEffort={onChangeReasoningEffort}
             allServers={allServers}
             allMcps={allMcps}
             allVault={allVault}

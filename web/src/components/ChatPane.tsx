@@ -46,6 +46,8 @@ interface ChatPaneProps {
   onMobileBack?: () => void;
   availableModels: string[];
   reasoningLevels: ReasoningLevel[];
+  reasoningEffort?: ReasoningLevel;
+  onChangeReasoningEffort?: (level: ReasoningLevel) => void;
   inspectorOpen: boolean;
   formulaCopyMode: FormulaCopyMode;
   annotations: DocumentAnnotation[];
@@ -1064,6 +1066,8 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   onMobileBack,
   availableModels,
   reasoningLevels,
+  reasoningEffort: controlledReasoningEffort,
+  onChangeReasoningEffort,
   inspectorOpen,
   formulaCopyMode,
   annotations,
@@ -1207,7 +1211,12 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   const voiceInFlightRef = useRef(false);
   const voiceStoppingRef = useRef(false);
   const [fullWidth, setFullWidth] = useState(false);
-  const [reasoningEffort, setReasoningEffort] = useState<ReasoningLevel>('high');
+  const [localReasoningEffort, setLocalReasoningEffort] = useState<ReasoningLevel>('high');
+  const reasoningEffort = controlledReasoningEffort ?? localReasoningEffort;
+  const setReasoningEffort = (lvl: ReasoningLevel) => {
+    setLocalReasoningEffort(lvl);
+    onChangeReasoningEffort?.(lvl);
+  };
 
   useEffect(() => {
     if (reasoningLevels.length > 0 && !reasoningLevels.includes(reasoningEffort)) {

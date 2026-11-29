@@ -18,6 +18,7 @@ import type {
   NavSection,
   OpenedDocument,
   ProviderConfig,
+  ReasoningLevel,
   PublishedApp,
   ServerNode,
   TriggerRule,
@@ -500,7 +501,44 @@ export function App() {
     return list.length > 0 ? list : ['mimo-v2-pro'];
   }, [providers]);
 
+  const [reasoningByBot, setReasoningByBot] = useState<Record<string, ReasoningLevel>>(() => {
+    try {
+      return JSON.parse(localStorage.getItem('vpbot_reasoning_by_bot') || '{}');
+    } catch {
+      return {};
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('vpbot_reasoning_by_bot', JSON.stringify(reasoningByBot));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [reasoningByBot]);
+
   const activeBot = bots.find((b) => b.id === activeBotId) ?? bots[0];
+
+  const activeReasoningLevels = useMemo<ReasoningLevel[]>(() => {
+    if (!activeBot) return ['none', 'low', 'medium', 'high'];
+    const prov = providers.find((p) => p.models.some((m) => m.id === activeBot.model));
+    if (!prov?.reasoningConfig) {
+      return ['none', 'low', 'medium', 'high'];
+    }
+    return prov.reasoningConfig.mode === 'disabled' ? [] : prov.reasoningConfig.levels;
+  }, [providers, activeBot]);
+
+  const activeReasoningEffort = useMemo<ReasoningLevel>(() => {
+    const saved = activeBot ? reasoningByBot[activeBot.id] : undefined;
+    if (saved && activeReasoningLevels.includes(saved)) return saved;
+    const preferred: ReasoningLevel[] = ['high', 'medium', 'low', 'max', 'xhigh', 'minimal', 'none'];
+    return preferred.find((p) => activeReasoningLevels.includes(p)) ?? activeReasoningLevels[0] ?? 'high';
+  }, [activeBot, reasoningByBot, activeReasoningLevels]);
+
+  const setActiveReasoningEffort = (lvl: ReasoningLevel) => {
+    if (!activeBot) return;
+    setReasoningByBot((prev) => ({ ...prev, [activeBot.id]: lvl }));
+  };
 
   const handleChangeModel = (botId: string, model: string) => {
     setBots((prev) => prev.map((b) => (b.id === botId ? { ...b, model } : b)));
@@ -1911,17 +1949,9 @@ export function App() {
                   setMobileScreen('list');
                 }}
                 availableModels={enabledModels}
-                reasoningLevels={(() => {
-                  const prov = providers.find((p) =>
-                    p.models.some((m) => m.id === activeBot.model)
-                  );
-                  if (!prov?.reasoningConfig) {
-                    return ['none', 'low', 'medium', 'high'];
-                  }
-                  return prov.reasoningConfig.mode === 'disabled'
-                    ? []
-                    : prov.reasoningConfig.levels;
-                })()}
+                reasoningLevels={activeReasoningLevels}
+                reasoningEffort={activeReasoningEffort}
+                onChangeReasoningEffort={setActiveReasoningEffort}
                 inspectorOpen={inspectorOpen}
                 formulaCopyMode={formulaCopyMode}
                 annotations={annotations}
@@ -2006,6 +2036,9 @@ export function App() {
                     allBots={bots}
                     activeTab={inspectorTab}
                     availableModels={enabledModels}
+                    reasoningLevels={activeReasoningLevels}
+                    reasoningEffort={activeReasoningEffort}
+                    onChangeReasoningEffort={setActiveReasoningEffort}
                     allMcps={mcps}
                     allServers={servers}
                     allVault={vault}
