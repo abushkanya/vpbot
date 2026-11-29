@@ -15,6 +15,47 @@
   :root {
     color-scheme: light;
     font-family: 'Onest', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    --app-height: 100dvh;
+    --app-offset-top: 0px;
+  }
+
+  /* Lock document viewport so mobile PWA / iOS Safari never pans or rubber-bands behind the app */
+  html, body {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    overscroll-behavior: none;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  #root {
+    position: fixed;
+    top: var(--app-offset-top, 0px);
+    left: 0;
+    width: 100%;
+    height: var(--app-height, 100dvh);
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+
+  /* Prevent iOS Safari / PWA auto-zoom & layout jump when focusing inputs < 16px */
+  @media (pointer: coarse) {
+    input:not([type="checkbox"]):not([type="radio"]),
+    textarea,
+    select {
+      font-size: 16px;
+    }
+  }
+
+  .pb-safe-composer {
+    padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+  }
+  html.kb-open .pb-safe-composer {
+    padding-bottom: 0.5rem;
   }
 
   select option {

@@ -153,7 +153,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess }) => {
   const privacyMode = passwordFocused && !showPassword;
 
   return (
-    <div className="relative min-h-dvh w-screen overflow-hidden bg-[#FBFBFB] flex items-center justify-center p-4 select-none">
+    <div className="relative h-full w-full overflow-y-auto overscroll-contain bg-[#FBFBFB] flex items-center justify-center p-4 select-none">
       {/* Interactive constellation canvas */}
       <canvas
         ref={canvasRef}

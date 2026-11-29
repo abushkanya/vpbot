@@ -153,6 +153,10 @@ export function App() {
     const apply = () => {
       const isDark = theme === 'dark' || (theme === 'system' && mq.matches);
       document.documentElement.classList.toggle('dark', isDark);
+      const themeMeta = document.querySelector('meta[name="theme-color"]');
+      if (themeMeta) {
+        themeMeta.setAttribute('content', isDark ? '#0e0f12' : '#ffffff');
+      }
     };
     apply();
     mq.addEventListener('change', apply);
@@ -1643,7 +1647,7 @@ export function App() {
   }
 
   return (
-    <div className="h-dvh w-screen overflow-hidden bg-white flex flex-col">
+    <div className="h-full w-full overflow-hidden bg-white flex flex-col">
       {/* Main Resizable Split Workspace */}
       <div className="flex-1 min-h-0 flex relative overflow-hidden">
         {/* Mobile Full-Screen Bot/Room List (Telegram-style home screen) */}

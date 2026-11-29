@@ -1299,6 +1299,22 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
     }
   }, [bot.id, allMessages.length]);
 
+  // Keep the latest message visible when the mobile virtual keyboard opens
+  useEffect(() => {
+    const onKbOpen = () => {
+      const el = scrollRef.current;
+      if (!el) return;
+      const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+      if (dist < 180) {
+        requestAnimationFrame(() => {
+          el.scrollTop = el.scrollHeight;
+        });
+      }
+    };
+    window.addEventListener('vpbot:kb-open', onKbOpen);
+    return () => window.removeEventListener('vpbot:kb-open', onKbOpen);
+  }, []);
+
   const handleScroll = () => {
     const el = scrollRef.current;
     if (!el) return;
@@ -1642,7 +1658,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
         <div
           ref={scrollRef}
           onScroll={handleScroll}
-          className="flex-1 overflow-y-auto px-3 lg:px-5 py-4 lg:py-6"
+          className="flex-1 overflow-y-auto overscroll-contain [touch-action:pan-y] px-3 lg:px-5 py-4 lg:py-6"
         >
           {(() => {
             const virtualItems = rowVirtualizer.getVirtualItems();
@@ -1760,7 +1776,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
       <ActivePlanStrip plan={bot.plan} containerClass={containerClass} />
 
       {/* Compact Stacked Composer (Textarea top, Controls bottom) */}
-      <div className="px-4 pb-3 pt-1.5 shrink-0">
+      <div className="px-3 lg:px-4 pb-safe-composer pt-1.5 shrink-0">
         <div
           onDragOver={(e) => {
             e.preventDefault();
@@ -1988,7 +2004,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                 ? 'Расшифровка речи (Whisper ASR)…'
                 : `Сообщение для «${bot.name}»`
             }
-            className="w-full bg-transparent text-[13.5px] leading-snug text-zinc-900 placeholder:text-zinc-400 resize-none focus:outline-none px-3.5 pt-2.5 pb-1 max-h-36 block"
+            className="w-full bg-transparent text-[16px] lg:text-[13.5px] leading-snug text-zinc-900 placeholder:text-zinc-400 resize-none focus:outline-none px-3.5 pt-2.5 pb-1 max-h-36 block"
           />
 
           <div className="px-2 pb-1.5 flex items-center justify-between gap-2">
