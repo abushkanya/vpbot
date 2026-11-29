@@ -196,6 +196,22 @@ export function App() {
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
+
+  // Refresh MCP list immediately when an OAuth popup completes
+  useEffect(() => {
+    const onMsg = (ev: MessageEvent) => {
+      if (ev.data?.type === 'vpbot-mcp-oauth-done') {
+        api
+          .bootstrap()
+          .then((data) => {
+            if (data.mcps) setMcps(data.mcps);
+          })
+          .catch(() => {});
+      }
+    };
+    window.addEventListener('message', onMsg);
+    return () => window.removeEventListener('message', onMsg);
+  }, []);
   const [theme, setTheme] = useState<'light' | 'dark' | 'system'>(() => {
     const saved = localStorage.getItem('vpbot_theme');
     return saved === 'dark' || saved === 'light' || saved === 'system' ? saved : 'system';

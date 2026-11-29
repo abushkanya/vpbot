@@ -165,14 +165,27 @@ async def mcp_oauth_callback(
     row.tools_count = info["toolsCount"]
     await db.commit()
 
+    ok = info["status"] == "connected"
+    status_title = f"MCP «{row.name}» подключён ({row.tools_count} tools)" if ok else f"Токен сохранён, но подключение не прошло"
+    status_detail = (
+        "Можно закрывать вкладку — инструменты уже доступны боту."
+        if ok
+        else (info.get("error") or "Проверь настройки сервера на странице MCP.")
+    )
     return HTMLResponse(
-        """
-        <html><body style="font-family:sans-serif;padding:32px;text-align:center">
-          <h3>MCP authorized!</h3>
-          <p>You can close this tab and return to vpbot.</p>
+        f"""
+        <!doctype html>
+        <html><body style="font-family:system-ui,-apple-system,sans-serif;padding:40px 20px;text-align:center;color:#18181b">
+          <h3 style="margin:0 0 8px">{status_title}</h3>
+          <p style="margin:0 0 20px;color:#71717a;font-size:14px">{status_detail}</p>
+          <a href="/mcp" style="display:inline-block;padding:8px 16px;border-radius:8px;background:#18181b;color:#fff;text-decoration:none;font-size:13px">Вернуться в vpbot</a>
           <script>
-            if (window.opener) { window.opener.postMessage({ type: 'vpbot-mcp-oauth-done' }, '*'); }
-            setTimeout(() => window.close(), 1000);
+            if (window.opener) {{
+              window.opener.postMessage({{ type: 'vpbot-mcp-oauth-done', mcpId: '{row.id}', status: '{row.status}', toolsCount: {row.tools_count} }}, '*');
+              setTimeout(() => window.close(), 900);
+            }} else {{
+              setTimeout(() => {{ window.location.href = '/mcp'; }}, 1200);
+            }}
           </script>
         </body></html>
         """

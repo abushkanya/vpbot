@@ -67,12 +67,30 @@ async def open_mcp_session(row: McpServerRow):
                 yield session
     else:
         headers = _decrypt_headers(row)
-        async with _mcp_http.AsyncClient(headers=headers, timeout=30.0) as http_client:
-            async with streamable_http_client(row.endpoint, http_client=http_client) as streams:
-                read_stream, write_stream = streams[0], streams[1]
-                async with ClientSession(read_stream, write_stream) as session:
-                    await session.initialize()
-                    yield session
+        candidates = [row.endpoint]
+        if not row.endpoint.endswith("/") and "?" not in row.endpoint:
+            candidates.append(row.endpoint + "/")
+
+        last_exc: BaseException | None = None
+        for idx, url in enumerate(candidates):
+            try:
+                async with _mcp_http.AsyncClient(
+                    headers=headers, timeout=30.0, follow_redirects=True
+                ) as http_client:
+                    async with streamable_http_client(url, http_client=http_client) as streams:
+                        read_stream, write_stream = streams[0], streams[1]
+                        async with ClientSession(read_stream, write_stream) as session:
+                            await session.initialize()
+                            row.endpoint = url
+                            yield session
+                            return
+            except Exception as exc:
+                last_exc = exc
+                if idx + 1 < len(candidates):
+                    continue
+                raise
+        if last_exc:
+            raise last_exc
 
 
 async def inspect_mcp_server(row: McpServerRow) -> dict[str, Any]:

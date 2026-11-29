@@ -478,7 +478,12 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
                       </div>
 
                       <div className="flex items-center gap-2 shrink-0">
-                        {(mcp.authType === 'oauth' || mcp.status === 'needs_auth') && (
+                        {mcp.status === 'connected' ? (
+                          <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200/70 text-[11px] font-medium">
+                            Подключён
+                          </span>
+                        ) : (
+                          (mcp.authType === 'oauth' || mcp.status === 'needs_auth') && (
                           <button
                             type="button"
                             disabled={oauthBusyId === mcp.id}
@@ -514,6 +519,7 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
                           >
                             {oauthBusyId === mcp.id ? 'Открываю…' : 'Авторизовать'}
                           </button>
+                          )
                         )}
                         <input
                           type="checkbox"
