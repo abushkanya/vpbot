@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   INITIAL_APPS,
   INITIAL_BOTS,
@@ -273,7 +273,7 @@ export function App() {
 
   const bgPollTimerRef = useRef<number | null>(null);
 
-  const syncBotsFromServer = React.useCallback(async () => {
+  const syncBotsFromServer = useCallback(async () => {
     try {
       const fresh = await api.bootstrap();
       if (!fresh) return false;
@@ -307,7 +307,7 @@ export function App() {
     }
   }, []);
 
-  const startBgResyncPolling = React.useCallback(() => {
+  const startBgResyncPolling = useCallback(() => {
     if (bgPollTimerRef.current !== null) return;
     const tick = async () => {
       if (document.visibilityState !== 'visible') {
