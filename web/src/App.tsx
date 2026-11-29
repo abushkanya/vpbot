@@ -866,7 +866,6 @@ export function App() {
       }
 
       const controller = new AbortController();
-      streamControllersRef.current[botId]?.abort();
       streamControllersRef.current[botId] = controller;
 
       await api.streamMessage(botId, text, {
