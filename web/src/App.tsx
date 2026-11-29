@@ -2020,6 +2020,16 @@ export function App() {
                   api.toggleMcp(id).catch(() => {});
                 }
               }}
+              onRemoveMcp={(id) => {
+                setMcps((prev) => prev.filter((m) => m.id !== id));
+                setBots((prev) =>
+                  prev.map((b) => ({
+                    ...b,
+                    mcpIds: b.mcpIds.filter((mid) => mid !== id),
+                  }))
+                );
+                if (backendOnline) api.deleteMcp(id).catch(() => {});
+              }}
               onAddMcp={(mcp) => {
                 if (backendOnline) {
                   api

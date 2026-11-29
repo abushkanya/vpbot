@@ -212,6 +212,9 @@ export const api = {
   toggleMcp: (mcpId: string) =>
     req<McpServer>(`/api/mcp/${mcpId}/toggle`, { method: 'PATCH' }),
 
+  deleteMcp: (mcpId: string) =>
+    req(`/api/mcp/${mcpId}`, { method: 'DELETE' }),
+
   testMcp: (mcpId: string) =>
     req(`/api/mcp/${mcpId}/test`, { method: 'POST' }),
 

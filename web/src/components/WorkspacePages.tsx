@@ -43,6 +43,7 @@ interface WorkspacePagesProps {
   onRemoveApp: (id: string) => void;
   onToggleMcp: (id: string) => void;
   onAddMcp: (mcp: Omit<McpServer, 'id' | 'toolsCount' | 'status'>) => void;
+  onRemoveMcp: (id: string) => void;
 }
 
 export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
@@ -62,6 +63,7 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
   onRemoveApp,
   onToggleMcp,
   onAddMcp,
+  onRemoveMcp,
 }) => {
   const [mcpQuery, setMcpQuery] = useState('');
   const [mcpFilter, setMcpFilter] = useState<'all' | 'enabled'>('all');
@@ -519,6 +521,14 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
                           onChange={() => onToggleMcp(mcp.id)}
                           className="accent-zinc-900 w-4 h-4 cursor-pointer shrink-0"
                         />
+                        <button
+                          type="button"
+                          onClick={() => onRemoveMcp(mcp.id)}
+                          title="Удалить MCP сервер"
+                          className="p-1 text-zinc-400 hover:text-red-600 cursor-pointer shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
                       </div>
                     </div>
                   ))
