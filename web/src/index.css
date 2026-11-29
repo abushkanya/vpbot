@@ -38,6 +38,8 @@
     left: 0;
     width: 100%;
     height: var(--app-height, 100%);
+    padding-bottom: env(keyboard-inset-height, 0px);
+    box-sizing: border-box;
     overflow: hidden;
     overscroll-behavior: none;
   }

@@ -1710,7 +1710,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
             return (
               <div
                 className={containerClass}
-                style={{ paddingTop, paddingBottom }}
+                style={{ paddingTop, paddingBottom, overflowAnchor: 'none' }}
               >
                 {virtualItems.map((virtualRow) => {
                   const msg = visibleMessages[virtualRow.index];
@@ -1742,6 +1742,8 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                     </div>
                   );
                 })}
+                {/* Bottom scroll-anchor sentinel: keeps the viewport glued to the latest message on resize */}
+                <div className="h-px w-full" style={{ overflowAnchor: 'auto' }} />
               </div>
             );
           })()}
@@ -1971,6 +1973,19 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
             ref={textareaRef}
             value={input}
             onChange={(e) => setInput(e.target.value)}
+            onFocus={() => {
+              if (!wasAtBottomRef.current) return;
+              const snap = () => {
+                const el = scrollRef.current;
+                if (el && wasAtBottomRef.current) {
+                  el.scrollTop = el.scrollHeight;
+                }
+              };
+              requestAnimationFrame(snap);
+              setTimeout(snap, 120);
+              setTimeout(snap, 280);
+              setTimeout(snap, 450);
+            }}
             onPaste={handlePaste}
             onKeyDown={(e) => {
               if (matchedSlashCommands.length > 0) {
