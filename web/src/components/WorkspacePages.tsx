@@ -75,7 +75,7 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
   const [trgSchedule, setTrgSchedule] = useState('0 9 * * *');
   const [trgScriptPath, setTrgScriptPath] = useState('~/.vpbot/triggers/check.py');
   const [trgInterval, setTrgInterval] = useState('every 5m');
-  const [trgBotId, setTrgBotId] = useState(bots[0]?.id ?? 'bot-batya');
+  const [trgBotId, setTrgBotId] = useState(bots[0]?.id ?? 'main');
   const [trgPrompt, setTrgPrompt] = useState('');
   const [expandedTriggers, setExpandedTriggers] = useState<Record<string, boolean>>({});
   const [copiedWebhookId, setCopiedWebhookId] = useState<string | null>(null);
@@ -96,7 +96,7 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
     setTrgSchedule('0 9 * * *');
     setTrgScriptPath('~/.vpbot/triggers/check.py');
     setTrgInterval('every 5m');
-    setTrgBotId(bots[0]?.id ?? 'bot-batya');
+    setTrgBotId(bots[0]?.id ?? 'main');
     setTrgPrompt('');
     setShowAddTrgModal(true);
   };
@@ -131,7 +131,7 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
       name: trgName.trim(),
       type: trgType,
       schedule: finalSchedule,
-      botId: targetBot?.id ?? 'bot-batya',
+      botId: targetBot?.id ?? 'main',
       botName: targetBot?.name ?? 'Батя',
       prompt: trgPrompt.trim(),
     };
@@ -170,7 +170,7 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
       : 'MCP серверы';
 
   return (
-    <main className="h-full flex flex-col bg-white min-w-0">
+    <main className="flex-1 w-full h-full flex flex-col bg-white min-w-0">
       {/* Minimal Header */}
       <header className="h-13 px-6 border-b border-zinc-200/70 flex items-center justify-between gap-3 shrink-0">
         <div className="flex items-center gap-3 min-w-0">

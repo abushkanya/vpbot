@@ -105,9 +105,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const q = query.trim().toLowerCase();
   const matches = (b: BotEntity) => b.name.toLowerCase().includes(q);
 
-  const mainBot = bots.find((b) => b.id === 'bot-batya');
+  const mainBot = bots.find((b) => b.isOrchestrator || b.id === 'main');
   const otherBots = bots.filter(
-    (b) => b.kind === 'single' && b.id !== 'bot-batya' && matches(b)
+    (b) => b.kind === 'single' && b.id !== mainBot?.id && matches(b)
   );
   const groupRooms = bots.filter((b) => b.kind === 'group' && matches(b));
 

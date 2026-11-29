@@ -2,7 +2,9 @@
 
 import json
 import platform
-from sqlalchemy import select, update
+import shutil
+from pathlib import Path
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -11,6 +13,8 @@ from app.models import (
     MessageRow,
     ProviderRow,
     ServerHostRow,
+    TriggerRow,
+    UsageEventRow,
     UserProfileRow,
 )
 from app.services.vault import vault_crypto
@@ -71,15 +75,78 @@ async def seed_database(db: AsyncSession) -> None:
             )
         )
 
-    # 4. Main orchestrator bot ("Батя") if no bots exist
+    # 4. One-time migration: rename legacy default orchestrator ID 'bot-batya' -> 'main'
+    legacy_bot = await db.get(BotRow, "bot-batya")
+    existing_main = await db.get(BotRow, "main")
+    if legacy_bot and not existing_main:
+        old_dir = Path(legacy_bot.workspace_dir) if legacy_bot.workspace_dir else bot_workspace_dir("bot-batya")
+        new_dir = bot_workspace_dir("main")
+        if old_dir.exists() and old_dir != new_dir:
+            if new_dir.exists() and not any(new_dir.iterdir()):
+                new_dir.rmdir()
+            if not new_dir.exists():
+                shutil.move(str(old_dir), str(new_dir))
+            else:
+                for item in old_dir.iterdir():
+                    dest = new_dir / item.name
+                    if not dest.exists():
+                        shutil.move(str(item), str(dest))
+
+        cloned = BotRow(
+            id="main",
+            name=legacy_bot.name,
+            kind=legacy_bot.kind,
+            pinned=legacy_bot.pinned,
+            is_orchestrator=legacy_bot.is_orchestrator,
+            avatar_text=legacy_bot.avatar_text,
+            avatar_bg=legacy_bot.avatar_bg,
+            avatar_shape=legacy_bot.avatar_shape,
+            avatar_color=legacy_bot.avatar_color,
+            role=legacy_bot.role,
+            summary_status=legacy_bot.summary_status,
+            model=legacy_bot.model,
+            provider_id=legacy_bot.provider_id,
+            status=legacy_bot.status,
+            workspace_dir=str(new_dir),
+            memory_limit_kb=legacy_bot.memory_limit_kb,
+            goal_json=legacy_bot.goal_json,
+            members_json=legacy_bot.members_json,
+            room_bulletin=legacy_bot.room_bulletin,
+            room_responder_json=legacy_bot.room_responder_json,
+            room_max_hops=legacy_bot.room_max_hops,
+            mcp_ids_json=legacy_bot.mcp_ids_json,
+            server_ids_json=legacy_bot.server_ids_json,
+            vault_ids_json=legacy_bot.vault_ids_json,
+            browser_engine=legacy_bot.browser_engine,
+            created_at=legacy_bot.created_at,
+        )
+        db.add(cloned)
+        await db.flush()
+
+        await db.execute(update(MessageRow).where(MessageRow.bot_id == "bot-batya").values(bot_id="main"))
+        await db.execute(update(TriggerRow).where(TriggerRow.bot_id == "bot-batya").values(bot_id="main"))
+        await db.execute(update(UsageEventRow).where(UsageEventRow.bot_id == "bot-batya").values(bot_id="main"))
+
+        # Update any group rooms referencing 'bot-batya'
+        rooms = (await db.execute(select(BotRow).where(BotRow.kind == "group"))).scalars().all()
+        for rm in rooms:
+            if rm.members_json and "bot-batya" in rm.members_json:
+                rm.members_json = rm.members_json.replace('"bot-batya"', '"main"')
+            if rm.room_responder_json and "bot-batya" in rm.room_responder_json:
+                rm.room_responder_json = rm.room_responder_json.replace('"bot-batya"', '"main"')
+
+        await db.execute(delete(BotRow).where(BotRow.id == "bot-batya"))
+        await db.flush()
+
+    # 5. Main orchestrator bot ("main") if no bots exist
     existing_bot = (await db.execute(select(BotRow).limit(1))).scalar_one_or_none()
     if not existing_bot:
-        batya_dir = bot_workspace_dir("bot-batya")
+        main_dir = bot_workspace_dir("main")
         write_bot_file(
-            "bot-batya",
+            "main",
             "SOUL.md",
             (
-                "# Батя\n\n"
+                "# Main Orchestrator\n\n"
                 "You are the main personal orchestrator in vpbot.\n"
                 "- Answer concisely and practically in the user's language.\n"
                 "- You can manage memory files, configure MCP servers, inspect hosts, "
@@ -88,19 +155,19 @@ async def seed_database(db: AsyncSession) -> None:
             ),
         )
         write_bot_file(
-            "bot-batya",
+            "main",
             "MEMORY.md",
             "# Long-Term Memory\n\n- Connected to live vpbot FastAPI + LangChain backend.\n",
         )
 
         db.add(
             BotRow(
-                id="bot-batya",
-                name="Батя",
+                id="main",
+                name="VPBOT",
                 kind="single",
                 pinned=True,
                 is_orchestrator=True,
-                avatar_text="Б",
+                avatar_text="V",
                 avatar_bg="bg-zinc-900 text-white",
                 avatar_shape="ghost",
                 avatar_color="#60A5FA",
@@ -109,7 +176,7 @@ async def seed_database(db: AsyncSession) -> None:
                 model="",
                 provider_id="",
                 status="idle",
-                workspace_dir=str(batya_dir),
+                workspace_dir=str(main_dir),
                 memory_limit_kb=16,
                 mcp_ids_json="[]",
                 server_ids_json=json.dumps(["srv-local"]),
@@ -119,8 +186,8 @@ async def seed_database(db: AsyncSession) -> None:
         )
         db.add(
             MessageRow(
-                id="msg-welcome-batya",
-                bot_id="bot-batya",
+                id="msg-welcome-main",
+                bot_id="main",
                 sender_role="system",
                 sender_name="vpbot",
                 content="Бэкенд подключён. Добавь провайдера в Настройки → Провайдеры и пиши любую задачу.",

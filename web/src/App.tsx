@@ -76,9 +76,11 @@ export function App() {
   };
 
   const initialRoute = parseUrlRoute();
-  const [activeBotId, setActiveBotId] = useState<string>(initialRoute.botId || 'bot-batya');
+  const [activeBotId, setActiveBotId] = useState<string>(initialRoute.botId || 'main');
   const [activeSection, setActiveSection] = useState<NavSection>(initialRoute.section);
-  const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [inspectorOpen, setInspectorOpen] = useState(
+    () => (typeof window !== 'undefined' ? window.innerWidth >= 1024 : true)
+  );
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('console');
   const [sidebarWidth, setSidebarWidth] = useState(() => {
     const saved = Number(localStorage.getItem('vpbot_sidebar_w'));
@@ -853,7 +855,7 @@ export function App() {
           ...b,
           status: stillPending ? 'waiting_approval' : 'idle',
           summaryStatus:
-            b.id === 'bot-batya'
+            b.id === 'main'
               ? 'Nginx обновлён · files.vpbot.dev OK'
               : 'Обучение на RTX 4090 запущено',
           messages: [
@@ -865,7 +867,7 @@ export function App() {
               senderBadge: b.model,
               timestamp: nowTime(),
               content:
-                b.id === 'bot-batya'
+                b.id === 'main'
                   ? 'Готово — `nginx -t` прошёл, сервис перезагружен. `files.vpbot.dev` отвечает 200 OK.'
                   : 'Под RTX 4090 поднят, обучение стартовало. Напишу, как веса соберутся.',
               completedPlan: completedSteps.length > 0 ? completedSteps : undefined,
@@ -1814,7 +1816,9 @@ export function App() {
                 />
                 {/* Desktop Split + Mobile Full-Screen Overlay */}
                 <div
-                  className="fixed inset-0 z-40 bg-white lg:static lg:inset-auto lg:z-auto lg:h-full lg:shrink-0 overflow-hidden"
+                  className={`${
+                    mobileScreen === 'list' ? 'hidden lg:block' : 'block'
+                  } fixed inset-0 z-40 bg-white lg:static lg:inset-auto lg:z-auto lg:h-full lg:shrink-0 overflow-hidden`}
                   style={
                     typeof window !== 'undefined' && window.innerWidth >= 1024
                       ? { width: inspectorWidth }
@@ -2187,10 +2191,11 @@ export function App() {
             setServers((prev) => prev.filter((s) => s.id !== id))
           }
           onConfigureServerWithBot={(hostName, hostAddr) => {
-            setActiveBotId('bot-batya');
+            const mainId = bots.find((b) => b.isOrchestrator || b.id === 'main')?.id ?? 'main';
+            setActiveBotId(mainId);
             setActiveSection('chat');
             handleSendMessage(
-              'bot-batya',
+              mainId,
               `Донастрой новый хост ${hostName} (${hostAddr}): проверь ОС, базовые утилиты и настрой сбор метрик (CPU/RAM/Disk) для vpbot.`
             );
           }}

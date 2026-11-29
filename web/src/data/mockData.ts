@@ -225,7 +225,7 @@ export const INITIAL_TRIGGERS: TriggerRule[] = [
     name: 'Входящее письмо Gmail → разбор',
     type: 'webhook',
     schedule: 'POST /hooks/gmail-inbound',
-    botId: 'bot-batya',
+    botId: 'main',
     botName: 'Батя',
     prompt: 'Проанализируй новое письмо. Если это инвойс, алерт или важный запрос — вытащи суть и уведоми меня.',
     enabled: true,
@@ -375,7 +375,7 @@ export const AGENT_USAGE_BREAKDOWN = [
 
 export const INITIAL_BOTS: BotEntity[] = [
   {
-    id: 'bot-batya',
+    id: 'main',
     name: 'Батя',
     kind: 'single',
     pinned: true,

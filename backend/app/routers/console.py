@@ -47,7 +47,7 @@ async def list_bot_console_sessions(bot_id: str) -> list[dict]:
 async def console_ws(
     ws: WebSocket,
     server_id: str,
-    bot_id: str = Query(default="bot-batya"),
+    bot_id: str = Query(default="main"),
 ) -> None:
     """Bidirectional WebSocket <-> shared PTY bridge for xterm.js."""
     await ws.accept()
