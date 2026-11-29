@@ -49,6 +49,44 @@ def _decrypt_env(row: McpServerRow) -> dict[str, str] | None:
         return None
 
 
+async def _try_refresh_oauth_row(row: McpServerRow, force: bool = False) -> bool:
+    """Refresh OAuth access_token for an MCP row if expired (or forced on 401) and persist to DB."""
+    if not row.oauth_tokens_enc:
+        return False
+    try:
+        tokens = vault_crypto.decrypt_dict(row.oauth_tokens_enc)
+    except Exception:
+        return False
+    if not tokens.get("refresh_token"):
+        return False
+
+    if not force:
+        obtained = float(tokens.get("_obtained_at") or 0)
+        expires_in = float(tokens.get("expires_in") or 0)
+        if obtained > 0 and expires_in > 0 and (time.time() - obtained) < max(60.0, expires_in - 60.0):
+            return False
+
+    try:
+        from app.services.mcp_oauth import refresh_mcp_oauth_tokens
+        from app.database import async_session_factory
+
+        merged = await refresh_mcp_oauth_tokens(row.endpoint, tokens)
+        if not merged:
+            return False
+        enc = vault_crypto.encrypt_dict(merged)
+        row.oauth_tokens_enc = enc
+        async with async_session_factory() as db:
+            db_row = await db.get(McpServerRow, row.id)
+            if db_row:
+                db_row.oauth_tokens_enc = enc
+                db_row.status = "connected"
+                await db.commit()
+        invalidate_mcp_cache(row.id)
+        return True
+    except Exception:
+        return False
+
+
 @asynccontextmanager
 async def open_mcp_session(row: McpServerRow):
     """Open an initialized MCP ClientSession for HTTP or stdio transport."""
@@ -66,6 +104,7 @@ async def open_mcp_session(row: McpServerRow):
                 await session.initialize()
                 yield session
     else:
+        await _try_refresh_oauth_row(row, force=False)
         headers = _decrypt_headers(row)
         candidates = [row.endpoint]
         if not row.endpoint.endswith("/") and "?" not in row.endpoint:
@@ -119,7 +158,7 @@ async def get_mcp_tools_cached(row: McpServerRow, force_refresh: bool = False) -
     return _MCP_TOOLS_CACHE.get(row.id, (0.0, []))[1]
 
 
-async def inspect_mcp_server(row: McpServerRow) -> dict[str, Any]:
+async def inspect_mcp_server(row: McpServerRow, _retried_refresh: bool = False) -> dict[str, Any]:
     """Connect to an MCP server, discover tools, and report live status."""
     try:
         async with open_mcp_session(row) as session:
@@ -193,6 +232,8 @@ async def inspect_mcp_server(row: McpServerRow) -> dict[str, Any]:
                         msg = f"HTTP {resp.status_code} Authorization required"
             except Exception:
                 pass
+        if needs_auth and not _retried_refresh and await _try_refresh_oauth_row(row, force=True):
+            return await inspect_mcp_server(row, _retried_refresh=True)
         return {
             "status": "needs_auth" if needs_auth else "disconnected",
             "toolsCount": 0,
@@ -222,16 +263,23 @@ async def discover_oauth_metadata(endpoint: str) -> dict[str, Any]:
 
 async def call_mcp_tool(row: McpServerRow, tool_name: str, arguments: dict[str, Any]) -> str:
     """Invoke a single tool on an MCP server and flatten its content blocks to text."""
-    async with open_mcp_session(row) as session:
-        res = await session.call_tool(tool_name, arguments)
-        parts: list[str] = []
-        for block in res.content:
-            text = getattr(block, "text", None)
-            if text is not None:
-                parts.append(str(text))
-            else:
-                parts.append(json.dumps(block.model_dump() if hasattr(block, "model_dump") else str(block), ensure_ascii=False))
-        return "\n".join(parts) if parts else "OK"
+    try:
+        async with open_mcp_session(row) as session:
+            res = await session.call_tool(tool_name, arguments)
+    except Exception:
+        if await _try_refresh_oauth_row(row, force=True):
+            async with open_mcp_session(row) as session:
+                res = await session.call_tool(tool_name, arguments)
+        else:
+            raise
+    parts: list[str] = []
+    for block in res.content:
+        text = getattr(block, "text", None)
+        if text is not None:
+            parts.append(str(text))
+        else:
+            parts.append(json.dumps(block.model_dump() if hasattr(block, "model_dump") else str(block), ensure_ascii=False))
+    return "\n".join(parts) if parts else "OK"
 
 
 def _json_schema_to_pydantic(model_name: str, schema: dict[str, Any]) -> type[BaseModel]:
@@ -330,9 +378,45 @@ async def build_langchain_tools_for_mcps(
 
         tokens = [tok for tok in "".join(c if c.isalnum() else " " for c in query.lower()).split() if tok]
         scored: list[tuple[int, str, dict[str, Any]]] = []
+        server_errors: list[str] = []
 
         for srv in targets:
-            tools = await get_mcp_tools_cached(srv)
+            now = time.time()
+            cached = _MCP_TOOLS_CACHE.get(srv.id)
+            if cached and (now - cached[0]) < _MCP_CACHE_TTL_SEC:
+                tools = cached[1]
+            else:
+                info = await inspect_mcp_server(srv)
+                if info["status"] == "connected":
+                    tools = info["tools"]
+                else:
+                    tools = []
+                    err_msg = info.get("error") or info["status"]
+                    if info["status"] == "needs_auth":
+                        # Mark server as needs_auth in DB and try to generate a fresh OAuth re-auth link
+                        auth_hint = f"MCP '{srv.name}' OAuth token expired (needs_auth: {err_msg})."
+                        try:
+                            from app.database import async_session_factory
+                            from app.models import UserProfileRow
+                            from app.services.mcp_oauth import start_mcp_oauth_flow
+
+                            async with async_session_factory() as err_db:
+                                db_srv = await err_db.get(McpServerRow, srv.id)
+                                if db_srv:
+                                    db_srv.status = "needs_auth"
+                                prof = await err_db.get(UserProfileRow, 1)
+                                pub = (prof.public_url or "").strip().rstrip("/") if prof else ""
+                                await err_db.commit()
+                            redir = f"{pub}/api/mcp/oauth/callback" if pub else "http://localhost:8000/api/mcp/oauth/callback"
+                            flow = await start_mcp_oauth_flow(srv.id, srv.endpoint, redir)
+                            if flow.get("authorizationUrl"):
+                                auth_hint += f" Give user this 1-click re-auth link: [Авторизовать {srv.name}]({flow['authorizationUrl']})"
+                        except Exception:
+                            auth_hint += " Ask user to click 'Авторизовать' on the MCP page."
+                        server_errors.append(auth_hint)
+                    else:
+                        server_errors.append(f"MCP '{srv.name}' unavailable ({err_msg}).")
+
             for t_meta in tools:
                 t_name = str(t_meta.get("name") or "")
                 t_desc = str(t_meta.get("description") or "")
@@ -357,13 +441,19 @@ async def build_langchain_tools_for_mcps(
         top = scored[:cap]
 
         if not top:
-            out = (
-                f"No MCP tools matched query='{query}'"
-                + (f" on server='{server}'" if server else "")
-                + ". Try broader English keywords or call mcp_search with empty query and a specific server name."
-            )
+            if server_errors:
+                out = "\n".join(server_errors)
+            else:
+                out = (
+                    f"No MCP tools matched query='{query}'"
+                    + (f" on server='{server}'" if server else "")
+                    + ". Try broader English keywords or call mcp_search with empty query and a specific server name."
+                )
         else:
-            lines: list[str] = [f"Found {len(scored)} matching MCP tool(s) (showing top {len(top)}):"]
+            lines: list[str] = []
+            if server_errors:
+                lines.extend(server_errors)
+            lines.append(f"Found {len(scored)} matching MCP tool(s) (showing top {len(top)}):")
             include_schema = bool(tokens) or len(top) <= 12
             for _, srv_name, t_meta in top:
                 t_name = t_meta.get("name", "")

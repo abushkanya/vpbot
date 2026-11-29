@@ -166,4 +166,80 @@ async def exchange_oauth_code(state: str, code: str) -> tuple[str, dict[str, Any
             raise ValueError(f"Token exchange failed ({resp.status_code}): {resp.text[:300]}")
         tokens = resp.json()
 
+    # Persist OAuth metadata alongside tokens so we can refresh automatically when access_token expires
+    tokens["_token_endpoint"] = flow["token_endpoint"]
+    tokens["_client_id"] = flow["client_id"]
+    if flow.get("client_secret"):
+        tokens["_client_secret"] = flow["client_secret"]
+    tokens["_obtained_at"] = time.time()
+
     return flow["mcp_id"], tokens
+
+
+async def refresh_mcp_oauth_tokens(
+    endpoint: str,
+    tokens: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Refresh expired OAuth 2.1 access_token using stored refresh_token."""
+    refresh_token = tokens.get("refresh_token")
+    if not refresh_token:
+        return None
+
+    token_endpoint = tokens.get("_token_endpoint")
+    if not token_endpoint:
+        meta = await discover_oauth_metadata(endpoint)
+        auth_server = meta.get("authServer")
+        protected = meta.get("protectedResource")
+        if not auth_server and protected and isinstance(protected.get("authorization_servers"), list):
+            auth_origins = protected["authorization_servers"]
+            if auth_origins:
+                issuer = str(auth_origins[0]).rstrip("/")
+                async with httpx.AsyncClient(timeout=10.0) as client:
+                    for path in (
+                        f"{issuer}/.well-known/oauth-authorization-server",
+                        f"{issuer}/.well-known/openid-configuration",
+                    ):
+                        try:
+                            r = await client.get(path)
+                            if r.status_code == 200:
+                                auth_server = r.json()
+                                break
+                        except Exception:
+                            pass
+        if auth_server:
+            token_endpoint = auth_server.get("token_endpoint")
+
+    if not token_endpoint:
+        return None
+
+    form: dict[str, str] = {
+        "grant_type": "refresh_token",
+        "refresh_token": str(refresh_token),
+    }
+    if tokens.get("_client_id"):
+        form["client_id"] = str(tokens["_client_id"])
+    if tokens.get("_client_secret"):
+        form["client_secret"] = str(tokens["_client_secret"])
+
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        resp = await client.post(
+            token_endpoint,
+            data=form,
+            headers={"Accept": "application/json"},
+        )
+        if resp.status_code >= 400:
+            return None
+        new_tokens = resp.json()
+
+    if not new_tokens.get("access_token"):
+        return None
+
+    merged = {
+        **tokens,
+        **new_tokens,
+        "_token_endpoint": token_endpoint,
+        "_obtained_at": time.time(),
+    }
+    if not new_tokens.get("refresh_token"):
+        merged["refresh_token"] = refresh_token
+    return merged
