@@ -119,13 +119,17 @@ def _build_system_prompt(
         f"{mcps_block}",
     ]
     if profile and profile.global_rules and profile.global_rules.strip():
-        stable_parts.append(f"## Global RULES.md\n{profile.global_rules.strip()}")
+        stable_parts.append(
+            f"## Global RULES.md (Settings -> Профиль -> Правила для ботов; edit via `update_global_rules`)\n{profile.global_rules.strip()}"
+        )
     if bot_rules:
-        stable_parts.append(f"## Bot RULES.md\n{bot_rules}")
+        stable_parts.append(f"## Bot RULES.md (local to {bot.name})\n{bot_rules}")
     if soul:
         stable_parts.append(f"## SOUL.md\n{soul}")
     if profile and profile.about and profile.about.strip():
-        stable_parts.append(f"## USER.md ({profile.name})\n{profile.about.strip()}")
+        stable_parts.append(
+            f"## USER.md ({profile.name}; Settings -> Профиль -> О себе; edit via `update_user_about`)\n{profile.about.strip()}"
+        )
 
     # --- VOLATILE SUFFIX (changes as memory evolves without invalidating stable prefix cache) ---
     tz_name = (profile.timezone or "Asia/Tokyo") if profile else "Asia/Tokyo"
@@ -141,7 +145,12 @@ def _build_system_prompt(
     )
     volatile_parts: list[str] = [
         f"{env_line}\n"
-        "Memory & Profile workflow: use `memory_remember` to safely append durable facts/preferences/decisions to `MEMORY.md` (core facts) or a topic file (`topic='projects'`, with `aliases='...'`, optional `until='YYYY-MM-DD'` for temporary facts); use `memory_search` to search across memory & topic files; use `memory_forget` when asked to forget something; use `read_my_file` / `write_my_file` / `delete_my_file` for editing `SOUL.md`, `RULES.md`, or full topic notes; use `update_user_about` (append/forget) for durable facts about the user that all bots should know.\n"
+        "Memory & Profile workflow: "
+        "use `update_user_about` (append/forget/replace) to edit `USER.md` in Settings -> Профиль (shared across all bots; NEVER write a local USER.md file); "
+        "use `update_global_rules` (append/remove/replace) to edit Global `RULES.md` in Settings -> Профиль (applies to ALL bots); "
+        "use `memory_remember` / `memory_search` / `memory_forget` for this bot's `MEMORY.md` and topic files; "
+        "use `read_my_file` / `write_my_file` / `delete_my_file` ONLY for this bot's local workspace files (`SOUL.md`, per-bot `RULES.md`, topic notes). "
+        "Never use `run_command` to inspect or edit vpbot's own database or profile settings.\n"
         "For quick web lookups use `web_search`. For interactive browsing use `browser_*` tools (`browser_open`, `browser_snapshot`, `browser_screenshot`, `browser_click`, `browser_fill`, `browser_select`, `browser_scroll`, `browser_wait`, `browser_eval`) — never call `run_command` to check the date, sleep, or curl websites.\n"
         "When presenting a flight/ticket, link, structured result card, chart, server telemetry, file tree, form, or asking the user to choose from options, ALWAYS call `show_action_card` or `show_ui_block` to render a real interactive UI card instead of drawing ASCII boxes."
     ]
@@ -1248,10 +1257,11 @@ async def _build_tools(
 
     @tool
     async def update_user_about(fact: str, action: str = "append") -> str:
-        """Safely append a learned fact to the user's 'About me' profile (action='append', never overwrites existing bio) or forget matching lines (action='forget'). Respects allowAgentsToEditAbout."""
+        """Update USER.md ('Settings -> Профиль -> О себе'): action='append' (add a learned fact), 'forget' (remove matching lines), or 'replace' (rewrite bio). Respects allowAgentsToEditAbout. Always use this tool for USER.md — never write a local USER.md file."""
         t0 = time.perf_counter()
-        clean = _scrub(" ".join(fact.split())).strip()[:300]
-        if not clean:
+        raw_clean = _scrub(fact).strip()
+        clean = " ".join(raw_clean.split()).strip()[:300]
+        if not raw_clean:
             return "Empty fact."
         async with async_session_factory() as tool_db:
             prof = await tool_db.get(UserProfileRow, 1)
@@ -1264,7 +1274,14 @@ async def _build_tools(
 
             current = (prof.about or "").rstrip()
             lines = current.splitlines() if current else []
-            if action.strip().lower() == "forget":
+            act = action.strip().lower()
+            if act == "replace":
+                if len(raw_clean) > 24000:
+                    return "Cannot replace: 'About me' exceeds 24,000 char cap."
+                prof.about = raw_clean
+                await tool_db.commit()
+                out = f"Replaced USER.md ('About me', {len(raw_clean)} chars)."
+            elif act == "forget":
                 needle = clean.lower()
                 kept = [ln for ln in lines if needle not in ln.lower()]
                 removed_count = len(lines) - len(kept)

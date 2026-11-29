@@ -197,6 +197,21 @@ export function App() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
+  // Refresh workspace data whenever Settings modal opens so bot edits to USER.md / RULES.md / Vault / Providers appear immediately
+  useEffect(() => {
+    if (!showSettingsModal || !backendOnline) return;
+    api
+      .bootstrap()
+      .then((data) => {
+        if (data.userProfile) setUserProfile(data.userProfile);
+        if (data.providers) setProviders(data.providers);
+        if (data.vault) setVault(data.vault);
+        if (data.servers) setServers(data.servers);
+        if (data.mcps) setMcps(data.mcps);
+      })
+      .catch(() => {});
+  }, [showSettingsModal, backendOnline]);
+
   // Refresh MCP list immediately when an OAuth popup completes
   useEffect(() => {
     const onMsg = (ev: MessageEvent) => {
