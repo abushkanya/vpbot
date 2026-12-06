@@ -215,6 +215,22 @@ export interface ChatMessage {
   blocks?: InteractiveBlock[];
   completedPlan?: PlanStep[];
   isVoice?: boolean;
+  /** Structured metadata (context boundaries: compaction / clear, delegation replies) */
+  meta?: ChatMessageMeta | null;
+  /** UI-only: messages folded into a "Диалог о …" block above a context boundary */
+  collapsedMessages?: ChatMessage[];
+}
+
+export interface ChatMessageMeta {
+  kind?: 'compaction' | 'clear' | 'delegation_reply' | string;
+  title?: string;
+  keepFromId?: string;
+  instructions?: string;
+  beforeTokens?: number;
+  afterTokens?: number;
+  fromBotId?: string;
+  fromBotName?: string;
+  wake?: boolean;
 }
 
 export interface PlanStep {
@@ -337,6 +353,10 @@ export interface BotEntity {
   roomBulletin?: string;
   defaultResponder?: RoomDefaultResponder;
   roomMaxHops?: number;
+  /** Per-bot reasoning level persisted on the server (synced across devices) */
+  reasoningEffort?: ReasoningLevel | null;
+  /** Fire-and-forget delegations whose replies have not arrived yet */
+  pendingDelegations?: number;
   mcpIds: string[];
   serverIds: string[];
   vaultIds?: string[];

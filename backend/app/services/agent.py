@@ -199,7 +199,9 @@ def _build_system_prompt(
                 "## Sub-Agents / Other Bots in vpbot\n"
                 "These are separate vpbot agent bots (distinct from MCP servers). "
                 "When the user mentions one of these bots or asks to hand off / delegate a task to a specialist bot, "
-                "call `delegate_to_bot(target_bot=..., task=...)` (or `list_bots` to refresh the list):\n"
+                "call `delegate_to_bot(target_bot=..., task=..., wake_on_reply=True, wait=False)` (or `list_bots` to refresh the list). "
+                "By default (`wait=False`) delegation is fire-and-forget so the chat never freezes: pass `wake_on_reply=True` if you should be triggered again when the reply arrives, "
+                "or `wake_on_reply=False` if the reply should simply appear in chat without waking you. Only set `wait=True` if you strictly need the result before your next step in this turn:\n"
                 + "\n".join(b_lines)
             )
         else:
@@ -247,6 +249,7 @@ async def _build_tools(
     pending_ui: dict[str, Any] | None = None,
     message_id: str = "",
     conversation_context: str = "",
+    reply_chat_id: str | None = None,
 ) -> list[Any]:
     guard_mode = profile.guard_mode if profile and profile.guard_mode else "auto"
     if pending_ui is None:
@@ -1370,26 +1373,77 @@ async def _build_tools(
         update_user_about,
     ]
 
-    # --- Group rooms can also delegate to specialist bots ---
+    # --- Bot-to-bot delegation (fire-and-forget by default so the chat never freezes) ---
     if bot.kind == "group" or bot.is_orchestrator:
+        effective_reply_chat_id = reply_chat_id or bot.id
 
         @tool
-        async def delegate_to_bot(bot_name: str, task: str) -> str:
-            """Delegate a task to another bot by name and return its response."""
+        async def delegate_to_bot(
+            target_bot: str,
+            task: str,
+            wake_on_reply: bool = True,
+            wait: bool = False,
+        ) -> str:
+            """Delegate a task to another bot (by exact ID or name).
+
+            Args:
+                target_bot: Name or ID of the target single-agent bot (e.g. 'Планер').
+                task: Clear description of the task to perform.
+                wake_on_reply: When wait=False (default), whether to wake/trigger this bot again once the target replies (True) or just post the reply to chat silently (False).
+                wait: False (default) = fire-and-forget so the chat does not hang; True = block and wait for the reply inside this turn.
+            """
+            from app.services.runs import run_delegated_task
+
             t0 = time.perf_counter()
+            key = target_bot.strip().lower()
+            clean_task = task.strip()
+            if not key or not clean_task:
+                return "Both target_bot and task are required."
             async with async_session_factory() as tool_db:
-                all_bots = (await tool_db.execute(select(BotRow))).scalars().all()
-                target = next((b for b in all_bots if b.name.lower() == bot_name.strip().lower()), None)
+                all_b = (await tool_db.execute(select(BotRow))).scalars().all()
+                target = next(
+                    (b for b in all_b if b.id.lower() == key or b.name.lower() == key),
+                    None,
+                )
                 if not target:
-                    out = f"Bot '{bot_name}' not found. Available: {[b.name for b in all_bots]}"
-                    _log("orchestrator.delegate", "system", bot_name, out, 0, "error")
+                    target = next(
+                        (
+                            b
+                            for b in all_b
+                            if b.id != bot.id and (key in b.name.lower() or b.name.lower() in key)
+                        ),
+                        None,
+                    )
+                if not target:
+                    avail = ", ".join(f"{b.name} ({b.id})" for b in all_b if b.id != bot.id) or "none"
+                    out = f"Bot '{target_bot}' not found. Available bots: {avail}"
+                    _log("orchestrator.delegate_to_bot", "system", target_bot, out, 0, "error")
                     return out
-                res = await run_bot_turn(tool_db, target, task)
-                target_name = target.name
+                if target.id == bot.id:
+                    return "Cannot delegate to yourself."
+                if target.kind == "group":
+                    return f"'{target.name}' is a group room; delegate to a single agent bot instead."
+                target_id, target_name = target.id, target.name
+
+            out = await run_delegated_task(
+                from_bot_id=bot.id,
+                from_bot_name=bot.name,
+                reply_chat_id=effective_reply_chat_id,
+                target_id=target_id,
+                task=clean_task,
+                wait=wait,
+                wake_on_reply=wake_on_reply,
+            )
             dur = int((time.perf_counter() - t0) * 1000)
-            reply = str(res.get("content", ""))
-            _log("orchestrator.delegate", "system", f"{target_name}: {task[:120]}", reply[:400], dur)
-            return f"[{target_name}]: {reply}"
+            mode_tag = "wait" if wait else ("async+wake" if wake_on_reply else "async")
+            _log(
+                "orchestrator.delegate_to_bot",
+                "system",
+                f"{target_name} ({mode_tag}): {clean_task[:120]}",
+                out[:800],
+                dur,
+            )
+            return out[:8000]
 
         tools_list.append(delegate_to_bot)
 
@@ -1718,69 +1772,7 @@ async def _build_tools(
             _log("orchestrator.update_global_rules", "system", f"{action}: {clean[:120]}", out, int((time.perf_counter() - t0) * 1000))
             return out
 
-        @tool
-        async def delegate_to_bot(target_bot: str, task: str) -> str:
-            """Delegate a task or message directly to another bot (by exact ID or name, e.g. 'Планер'). Runs that bot in its own chat with its own memory/MCPs and returns its reply."""
-            t0 = time.perf_counter()
-            key = target_bot.strip().lower()
-            clean_task = task.strip()
-            if not key or not clean_task:
-                return "Both target_bot and task are required."
-            async with async_session_factory() as tool_db:
-                all_b = (await tool_db.execute(select(BotRow))).scalars().all()
-                target = next(
-                    (b for b in all_b if b.id.lower() == key or b.name.lower() == key),
-                    None,
-                )
-                if not target:
-                    target = next(
-                        (
-                            b
-                            for b in all_b
-                            if b.id != bot.id and (key in b.name.lower() or b.name.lower() in key)
-                        ),
-                        None,
-                    )
-                if not target:
-                    avail = ", ".join(f"{b.name} ({b.id})" for b in all_b if b.id != bot.id) or "none"
-                    return f"Bot '{target_bot}' not found. Available bots: {avail}"
-                if target.id == bot.id:
-                    return "Cannot delegate to yourself."
-                if target.kind == "group":
-                    return f"'{target.name}' is a group room; delegate to a single agent bot instead."
-
-                delegated_msg = MessageRow(
-                    id=f"u-del-{int(time.time() * 1000)}",
-                    bot_id=target.id,
-                    sender_role="user",
-                    sender_name=bot.name,
-                    content=f"[От {bot.name}] {clean_task}",
-                )
-                tool_db.add(delegated_msg)
-                target.status = "working"
-                await tool_db.commit()
-
-                try:
-                    res = await run_bot_turn(
-                        tool_db,
-                        target,
-                        user_text=f"[Передано от {bot.name}] {clean_task}",
-                    )
-                    reply_content = res.get("content") or (res.get("assistantMessage") or {}).get("content") or "Готово."
-                    target_name = target.name
-                except Exception as exc:
-                    target.status = "error"
-                    await tool_db.commit()
-                    err_out = f"Delegation to '{target.name}' failed: {exc}"
-                    _log("orchestrator.delegate_to_bot", "system", f"{target.name}: {clean_task[:120]}", err_out, int((time.perf_counter() - t0) * 1000), "error")
-                    return err_out
-
-            dur = int((time.perf_counter() - t0) * 1000)
-            out = f"[{target_name} ответил]:\n{reply_content}"
-            _log("orchestrator.delegate_to_bot", "system", f"{target_name}: {clean_task[:120]}", out[:800], dur)
-            return out[:8000]
-
-        tools_list.extend([list_bots, create_bot, update_bot, delete_bot, create_group_room, update_global_rules, delegate_to_bot])
+        tools_list.extend([list_bots, create_bot, update_bot, delete_bot, create_group_room, update_global_rules])
 
     mcp_tools = await build_langchain_tools_for_mcps(attached_mcps, tool_log)
     return tools_list + mcp_tools
@@ -1909,7 +1901,9 @@ async def run_bot_turn(
         conversation_context=recent_ctx,
     )
 
-    llm = await build_chat_model(db, model_id=model_id, reasoning_effort=reasoning_effort)
+    llm = await build_chat_model(
+        db, model_id=model_id, reasoning_effort=reasoning_effort or bot.reasoning_effort or None
+    )
     agent = create_agent(
         model=llm,
         tools=all_tools,
@@ -2004,6 +1998,7 @@ async def stream_bot_turn(
     all_tools = await _build_tools(
         db, bot, profile, user_text, allowed_servers, attached_mcps, tool_log, blocks_log,
         pending_ui=pending_ui, message_id=reply_id, conversation_context=recent_ctx,
+        reply_chat_id=target_chat_id,
     )
 
     # Eagerly insert the assistant MessageRow at turn start so every tool call can be durably persisted immediately
@@ -2074,7 +2069,9 @@ async def stream_bot_turn(
                         )
             await flush_db.commit()
 
-    llm = await build_chat_model(db, model_id=model_id, reasoning_effort=reasoning_effort)
+    llm = await build_chat_model(
+        db, model_id=model_id, reasoning_effort=reasoning_effort or bot.reasoning_effort or None
+    )
     agent = create_agent(
         model=llm,
         tools=all_tools,

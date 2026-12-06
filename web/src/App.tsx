@@ -552,7 +552,9 @@ export function App() {
           reattachBotStream(fb.id, { name: fb.name, model: fb.model, kind: fb.kind });
         }
       }
-      return fresh.bots.some((b) => b.status === 'working');
+      return fresh.bots.some(
+        (b) => b.status === 'working' || (b.pendingDelegations ?? 0) > 0
+      );
     } catch {
       return false;
     }
@@ -712,6 +714,13 @@ export function App() {
             reattachBotStream(fb.id, { name: fb.name, model: fb.model, kind: fb.kind });
           }
         }
+        if (
+          data.bots.some(
+            (b) => b.status === 'working' || (b.pendingDelegations ?? 0) > 0
+          )
+        ) {
+          startBgResyncPolling();
+        }
       })
       .catch(() => {
         // Fallback silently to local demo state if backend is offline
@@ -789,6 +798,8 @@ export function App() {
   }, [providers, activeBot]);
 
   const activeReasoningEffort = useMemo<ReasoningLevel>(() => {
+    const serverSaved = activeBot?.reasoningEffort ?? undefined;
+    if (serverSaved && activeReasoningLevels.includes(serverSaved)) return serverSaved;
     const saved = activeBot ? reasoningByBot[activeBot.id] : undefined;
     if (saved && activeReasoningLevels.includes(saved)) return saved;
     const preferred: ReasoningLevel[] = ['high', 'medium', 'low', 'max', 'xhigh', 'minimal', 'none'];
@@ -798,6 +809,12 @@ export function App() {
   const setActiveReasoningEffort = (lvl: ReasoningLevel) => {
     if (!activeBot) return;
     setReasoningByBot((prev) => ({ ...prev, [activeBot.id]: lvl }));
+    setBots((prev) =>
+      prev.map((b) => (b.id === activeBot.id ? { ...b, reasoningEffort: lvl } : b))
+    );
+    if (backendOnline) {
+      api.patchBot(activeBot.id, { reasoningEffort: lvl }).catch(() => {});
+    }
   };
 
   const handleChangeModel = (botId: string, model: string) => {
@@ -814,6 +831,12 @@ export function App() {
     reasoningEffort?: string
   ) => {
     if (streamControllersRef.current[botId]) return;
+    const trimmedLower = text.trim().toLowerCase();
+    const isSlashControl =
+      trimmedLower === '/clear' ||
+      trimmedLower.startsWith('/clear ') ||
+      trimmedLower === '/compact' ||
+      trimmedLower.startsWith('/compact ');
     const optimisticId = `u-${Date.now()}`;
     const targetBot = bots.find((b) => b.id === botId);
     setBots((prev) =>
@@ -822,17 +845,19 @@ export function App() {
           ? {
               ...b,
               status: 'working',
-              messages: [
-                ...b.messages,
-                {
-                  id: optimisticId,
-                  senderRole: 'user',
-                  senderName: 'Ты',
-                  timestamp: nowTime(),
-                  content: text,
-                  isVoice,
-                },
-              ],
+              messages: isSlashControl
+                ? b.messages
+                : [
+                    ...b.messages,
+                    {
+                      id: optimisticId,
+                      senderRole: 'user',
+                      senderName: 'Ты',
+                      timestamp: nowTime(),
+                      content: text,
+                      isVoice,
+                    },
+                  ],
             }
           : b
       )
@@ -1136,6 +1161,9 @@ export function App() {
                 const curMap = new Map(cur.map((b) => [b.id, b]));
                 return fresh.bots.map((fb) => {
                   const existing = curMap.get(fb.id);
+                  if (existing && streamControllersRef.current[fb.id]) {
+                    return existing;
+                  }
                   return existing
                     ? {
                         ...fb,
@@ -1148,6 +1176,19 @@ export function App() {
                     : fb;
                 });
               });
+              // Re-attach to any bot started in the background (e.g. via fire-and-forget delegation)
+              for (const fb of fresh.bots) {
+                if (fb.status === 'working' && !streamControllersRef.current[fb.id]) {
+                  reattachBotStream(fb.id, { name: fb.name, model: fb.model, kind: fb.kind });
+                }
+              }
+              if (
+                fresh.bots.some(
+                  (b) => b.status === 'working' || (b.pendingDelegations ?? 0) > 0
+                )
+              ) {
+                startBgResyncPolling();
+              }
             })
             .catch(() => {});
         },

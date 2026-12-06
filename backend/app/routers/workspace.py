@@ -36,6 +36,7 @@ from app.seed import mask_key
 from app.services.browser_manager import browser_manager
 from app.services.llm import ALL_REASONING_LEVELS, default_reasoning_config, parse_reasoning_config
 from app.services.pty_hub import pty_hub
+from app.services.runs import pending_delegations
 from app.services.vault import vault_crypto
 from app.services.workspace import list_bot_files
 
@@ -126,6 +127,8 @@ def serialize_bot(
         "roomBulletin": b.room_bulletin or "",
         "defaultResponder": default_responder,
         "roomMaxHops": b.room_max_hops if b.room_max_hops is not None else 3,
+        "reasoningEffort": b.reasoning_effort,
+        "pendingDelegations": pending_delegations(b.id),
         "mcpIds": json.loads(b.mcp_ids_json or "[]"),
         "serverIds": json.loads(b.server_ids_json or "[]"),
         "vaultIds": json.loads(b.vault_ids_json or "[]"),
@@ -148,6 +151,7 @@ def serialize_bot(
                 "blocks": json.loads(m.blocks_json) if m.blocks_json else None,
                 "completedPlan": json.loads(m.completed_plan_json) if m.completed_plan_json else None,
                 "isVoice": m.is_voice,
+                "meta": json.loads(m.meta_json) if m.meta_json else None,
             }
             for m in messages
         ],

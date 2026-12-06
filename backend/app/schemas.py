@@ -89,6 +89,7 @@ class BotPatchIn(BaseModel):
     status: str | None = None
     goal: dict[str, Any] | None = None
     browserEngine: str | None = None
+    reasoningEffort: str | None = None
     memberIds: list[str] | None = None
     roomBulletin: str | None = None
     defaultResponder: dict[str, Any] | None = None

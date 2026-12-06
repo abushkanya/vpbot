@@ -82,6 +82,7 @@ class BotRow(Base):
     server_ids_json: Mapped[str] = mapped_column(Text, default="[]")
     vault_ids_json: Mapped[str] = mapped_column(Text, default="[]")
     browser_engine: Mapped[str] = mapped_column(String(32), default="patchright-chromium")
+    reasoning_effort: Mapped[str | None] = mapped_column(String(16), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -105,6 +106,7 @@ class MessageRow(Base):
     blocks_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     completed_plan_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_voice: Mapped[bool] = mapped_column(Boolean, default=False)
+    meta_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
 
 

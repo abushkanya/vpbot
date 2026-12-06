@@ -59,6 +59,8 @@ async def init_db() -> None:
         f"ALTER TABLE bots ADD COLUMN {if_not_exists}room_bulletin TEXT DEFAULT ''",
         f"ALTER TABLE bots ADD COLUMN {if_not_exists}room_responder_json TEXT",
         f"ALTER TABLE bots ADD COLUMN {if_not_exists}room_max_hops INTEGER DEFAULT 3",
+        f"ALTER TABLE bots ADD COLUMN {if_not_exists}reasoning_effort VARCHAR(16)",
+        f"ALTER TABLE messages ADD COLUMN {if_not_exists}meta_json TEXT",
     ]
     for stmt in stmts:
         try:

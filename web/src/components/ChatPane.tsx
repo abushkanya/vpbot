@@ -740,54 +740,169 @@ const CollapsedActivityGroup: React.FC<{
   );
 };
 
-const MessageRow: React.FC<MessageRowProps> = React.memo(
-  ({
-    msg,
-    bot,
-    userName,
-    isAnswered,
-    formulaCopyMode,
-    onApproveAction,
-    onRejectAction,
-    onSubmitSecret,
-    onCancelSecret,
-    onOpenDocument,
-    onOpenBrowserInspector,
-    onSendMessage,
-  }) => {
-    if (msg.senderRole === 'system') {
-      const isCompaction =
-        msg.senderName === 'Compaction' ||
-        msg.content.startsWith('[COMPACTION_CHECKPOINT]');
-      if (isCompaction) {
-        const cleanMd = msg.content.replace(/^\[COMPACTION_CHECKPOINT\]\s*/, '').trim();
-        return (
-          <details className="group my-1">
-            <summary className="list-none cursor-pointer flex items-center gap-3 select-none text-[11px] text-zinc-400 hover:text-zinc-600 transition-colors">
-              <span className="h-px flex-1 bg-zinc-200/80" />
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border border-zinc-200/80 bg-[#FAFAFA]">
-                <ChevronRight className="w-3 h-3 transition-transform group-open:rotate-90" />
-                <span>Контекст сжат · чекпоинт</span>
-                {msg.timestamp && (
-                  <span className="font-mono text-[10px] text-zinc-400">
-                    {msg.timestamp}
-                  </span>
-                )}
-              </span>
-              <span className="h-px flex-1 bg-zinc-200/80" />
-            </summary>
-            <div className="mt-2 rounded-xl border border-zinc-200/80 bg-[#FAFAFA] px-4 py-3 text-xs text-zinc-600">
-              <MarkdownMessage
-                content={cleanMd}
-                formulaCopyMode={formulaCopyMode}
+const isCompactionBoundaryMsg = (m: ChatMessage): boolean =>
+  m.senderRole === 'system' &&
+  (m.meta?.kind === 'compaction' || m.content.startsWith('[COMPACTION_CHECKPOINT]'));
+
+const isClearBoundaryMsg = (m: ChatMessage): boolean =>
+  m.senderRole === 'system' &&
+  (m.meta?.kind === 'clear' || m.content.startsWith('[CLEAR_CONTEXT]'));
+
+function deriveDialogueTitle(msg: ChatMessage, folded: ChatMessage[]): string {
+  const fromMeta = msg.meta?.title?.trim();
+  if (fromMeta) return fromMeta;
+  const firstUser = folded.find((m) => m.senderRole === 'user' && m.content.trim());
+  if (firstUser) {
+    const clean = firstUser.content
+      .replace(/^\[(?:От|Передано от|Ответ от)[^\]]*\]\s*/, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (clean) return clean.length > 56 ? `${clean.slice(0, 55).trimEnd()}…` : clean;
+  }
+  return 'Предыдущий диалог';
+}
+
+function foldChatBoundaries(messages: ChatMessage[]): ChatMessage[] {
+  const out: ChatMessage[] = [];
+  let segment: ChatMessage[] = [];
+  for (const m of messages) {
+    if (isCompactionBoundaryMsg(m) || isClearBoundaryMsg(m)) {
+      const keepFromId = m.meta?.keepFromId;
+      let folded = segment;
+      let keptTail: ChatMessage[] = [];
+      if (keepFromId) {
+        const idx = segment.findIndex((x) => x.id === keepFromId);
+        if (idx >= 0) {
+          folded = segment.slice(0, idx);
+          keptTail = segment.slice(idx);
+        }
+      }
+      out.push({ ...m, collapsedMessages: folded });
+      segment = keptTail;
+    } else {
+      segment.push(m);
+    }
+  }
+  if (segment.length > 0) out.push(...segment);
+  return out;
+}
+
+const CollapsedDialogueSection: React.FC<MessageRowProps> = (props) => {
+  const { msg, formulaCopyMode } = props;
+  const [open, setOpen] = useState(false);
+  const isClear = isClearBoundaryMsg(msg);
+  const folded = msg.collapsedMessages ?? [];
+  const convoCount = folded.filter((m) => m.senderRole === 'user' || m.senderRole === 'bot').length;
+  const title = deriveDialogueTitle(msg, folded);
+  const cleanMd = isClear
+    ? ''
+    : msg.content.replace(/^\[COMPACTION_CHECKPOINT\]\s*/, '').trim();
+  const instructions = msg.meta?.instructions?.trim();
+
+  return (
+    <div className="my-1">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="w-full cursor-pointer flex items-center gap-3 select-none text-[11.5px] text-zinc-500 hover:text-zinc-800 transition-colors group"
+      >
+        <span className="h-px flex-1 bg-zinc-200/80 group-hover:bg-zinc-300 transition-colors" />
+        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-zinc-200/90 bg-[#FAFAFA] group-hover:bg-zinc-100/80 max-w-[85%] transition-colors">
+          <ChevronRight
+            className={`w-3 h-3 shrink-0 text-zinc-400 transition-transform ${open ? 'rotate-90' : ''}`}
+          />
+          <span className="truncate font-medium text-zinc-700">
+            Диалог о «{title}»
+          </span>
+          {convoCount > 0 && (
+            <span className="text-[10.5px] text-zinc-400 shrink-0 tabular-nums">
+              · {convoCount}
+            </span>
+          )}
+          <span className="text-[10.5px] text-zinc-400 shrink-0">
+            ({open ? 'свернуть' : 'раскрыть'})
+          </span>
+          {msg.timestamp && (
+            <span className="font-mono text-[10px] text-zinc-400 shrink-0 hidden sm:inline">
+              {msg.timestamp}
+            </span>
+          )}
+        </span>
+        <span className="h-px flex-1 bg-zinc-200/80 group-hover:bg-zinc-300 transition-colors" />
+      </button>
+
+      {open && (
+        <div className="mt-2.5 rounded-2xl border border-zinc-200/80 bg-[#FAFAFA]/70 px-3.5 py-3.5 space-y-5">
+          {folded.length > 0 ? (
+            folded.map((inner, idx) => (
+              <MessageRow
+                key={inner.id || `folded-${idx}`}
+                {...props}
+                msg={inner}
+                isAnswered={true}
               />
+            ))
+          ) : (
+            <div className="text-center text-[11px] text-zinc-400 py-1">
+              {isClear ? 'Контекст очищен · новый чат' : 'Сообщений в этом отрезке не было'}
             </div>
-          </details>
-        );
+          )}
+
+          {instructions && (
+            <div className="rounded-lg border border-zinc-200/80 bg-white px-3 py-2 text-[11px] text-zinc-600">
+              <span className="font-medium text-zinc-500">Инструкция компакции: </span>
+              {instructions}
+            </div>
+          )}
+
+          {cleanMd && (
+            <details className="group/cp pt-1 border-t border-zinc-200/70">
+              <summary className="list-none cursor-pointer inline-flex items-center gap-1.5 text-[11px] text-zinc-400 hover:text-zinc-700 select-none">
+                <ChevronRight className="w-3 h-3 transition-transform group-open/cp:rotate-90" />
+                <span>Чекпоинт компакции (summary)</span>
+                {msg.meta?.beforeTokens && msg.meta?.afterTokens ? (
+                  <span className="font-mono text-[10px] text-zinc-400">
+                    ~{msg.meta.beforeTokens.toLocaleString('ru-RU')} → ~
+                    {msg.meta.afterTokens.toLocaleString('ru-RU')} tok
+                  </span>
+                ) : null}
+              </summary>
+              <div className="mt-2 rounded-xl border border-zinc-200/80 bg-white px-3.5 py-2.5 text-xs text-zinc-600">
+                <MarkdownMessage content={cleanMd} formulaCopyMode={formulaCopyMode} />
+              </div>
+            </details>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
+
+const MessageRow: React.FC<MessageRowProps> = React.memo(
+  (rowProps) => {
+    const {
+      msg,
+      bot,
+      userName,
+      isAnswered,
+      formulaCopyMode,
+      onApproveAction,
+      onRejectAction,
+      onSubmitSecret,
+      onCancelSecret,
+      onOpenDocument,
+      onOpenBrowserInspector,
+      onSendMessage,
+    } = rowProps;
+
+    if (msg.senderRole === 'system') {
+      if (isCompactionBoundaryMsg(msg) || isClearBoundaryMsg(msg)) {
+        return <CollapsedDialogueSection {...rowProps} />;
       }
       return (
         <div className="text-center text-[11px] text-zinc-400 py-1">
-          {msg.content} · {msg.timestamp}
+          {msg.content}
+          {msg.timestamp ? ` · ${msg.timestamp}` : ''}
         </div>
       );
     }
@@ -800,6 +915,29 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
     ];
 
     if (msg.senderRole === 'user') {
+      if (msg.meta?.kind === 'delegation_reply') {
+        const fromName = msg.meta.fromBotName || msg.senderName || 'Бот';
+        const cleanReply = msg.content.replace(/^\[Ответ от [^\]]+\]\s*/, '');
+        return (
+          <div className="flex justify-start">
+            <div className="max-w-[88%] rounded-2xl border border-zinc-200/90 bg-[#FAFAFA] px-4 py-2.5">
+              <div className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-500 mb-1">
+                <span>Ответ от «{fromName}»</span>
+                {msg.timestamp && (
+                  <span className="font-mono text-[10px] text-zinc-400 tabular-nums">
+                    · {msg.timestamp}
+                  </span>
+                )}
+              </div>
+              <MarkdownMessage
+                content={cleanReply}
+                formulaCopyMode={formulaCopyMode}
+                mentions={roomMentions}
+              />
+            </div>
+          </div>
+        );
+      }
       return (
         <div className="flex justify-end">
           <div className="max-w-[82%] rounded-2xl rounded-br-md bg-[#F2F3F5] px-4 py-2.5">
@@ -1100,8 +1238,14 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
       },
       {
         cmd: '/compact',
-        hint: '/compact',
-        desc: 'Сжать историю диалога в компактный чекпоинт',
+        hint: '/compact [комментарий]',
+        desc: 'Сжать контекст (можно дописать, что сохранить или забыть)',
+        immediate: false,
+      },
+      {
+        cmd: '/clear',
+        hint: '/clear',
+        desc: 'Очистить контекст и начать новый чат',
         immediate: true,
       },
     ],
@@ -1219,12 +1363,16 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   };
 
   useEffect(() => {
-    if (reasoningLevels.length > 0 && !reasoningLevels.includes(reasoningEffort)) {
+    if (
+      !controlledReasoningEffort &&
+      reasoningLevels.length > 0 &&
+      !reasoningLevels.includes(localReasoningEffort)
+    ) {
       const preferred: ReasoningLevel[] = ['high', 'medium', 'low', 'none'];
       const fallback = preferred.find((p) => reasoningLevels.includes(p)) ?? reasoningLevels[0];
-      setReasoningEffort(fallback);
+      setLocalReasoningEffort(fallback);
     }
-  }, [reasoningLevels, reasoningEffort]);
+  }, [controlledReasoningEffort, reasoningLevels, localReasoningEffort]);
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
   const [pendingFiles, setPendingFiles] = useState<
@@ -1274,7 +1422,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
     max: 'Max',
   };
 
-  const allMessages = bot.messages;
+  const allMessages = useMemo(() => foldChatBoundaries(bot.messages), [bot.messages]);
 
   // Sliding window avoids Chrome's 16.7M px max CSS element height while keeping 60fps
   const [windowStart, setWindowStart] = useState(() =>
@@ -1625,6 +1773,8 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
             <span className="text-xs text-zinc-400 truncate hidden sm:inline">
               {bot.status === 'working'
                 ? 'печатает…'
+                : (bot.pendingDelegations ?? 0) > 0
+                ? `ждёт ответ (${bot.pendingDelegations})…`
                 : bot.kind === 'group'
                 ? `${bot.members?.length ?? 0} участника`
                 : bot.model}

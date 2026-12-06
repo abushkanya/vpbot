@@ -1,14 +1,12 @@
 """Bot CRUD, memory files, access controls, and live LangChain chat routes."""
 
-import asyncio
 import base64
 import json
 import mimetypes
 import re
 import time
 from pathlib import Path
-from typing import Any
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy import select
@@ -18,9 +16,10 @@ from app.database import async_session_factory, get_db
 from app.models import BotRow, MessageRow, ProviderRow, ServerHostRow, VaultSecretRow
 from app.routers.workspace import serialize_bot
 from app.schemas import BotCreateIn, BotPatchIn, ChatSendIn, MemoryFileSaveIn
-from app.services.agent import _append_audit_log, _run_local_command, run_bot_turn, stream_bot_turn
-from app.services.compaction import compact_bot_history
-from app.services.room import serialize_room_members, stream_room_turn
+from app.services.agent import _append_audit_log, _run_local_command, run_bot_turn
+from app.services.compaction import clear_bot_context, compact_bot_history
+from app.services.room import serialize_room_members
+from app.services.runs import get_run, start_background_run, stop_run, subscribe
 from app.services.ssh_manager import run_ssh_command
 from app.services.vault import vault_crypto
 from app.services.workspace import (
@@ -32,9 +31,18 @@ from app.services.workspace import (
 
 router = APIRouter(prefix="/api/bots", tags=["bots"])
 
-# Active detached background bot runs so closing a tab or backgrounding mobile PWA
-# NEVER aborts generation; only explicit POST /api/bots/{bot_id}/stop cancels a run.
-_ACTIVE_RUNS: dict[str, dict[str, Any]] = {}
+_SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+
+
+def _parse_slash(content: str, cmd: str) -> str | None:
+    """Return stripped argument text if `content` starts with `cmd` (exact or followed by whitespace), else None."""
+    s = content.strip()
+    low = s.lower()
+    if low == cmd:
+        return ""
+    if low.startswith(cmd) and len(s) > len(cmd) and s[len(cmd)].isspace():
+        return s[len(cmd) :].strip()
+    return None
 
 
 @router.post("")
@@ -143,6 +151,8 @@ async def patch_bot(
         row.goal_json = json.dumps(body.goal, ensure_ascii=False)
     if body.browserEngine is not None:
         row.browser_engine = body.browserEngine
+    if body.reasoningEffort is not None:
+        row.reasoning_effort = body.reasoningEffort or None
     if body.roomBulletin is not None:
         row.room_bulletin = body.roomBulletin
     if body.defaultResponder is not None:
@@ -277,13 +287,36 @@ async def send_message(
         raise HTTPException(500, f"Agent execution failed: {exc}") from exc
 
 
+class CompactIn(BaseModel):
+    instructions: str | None = None
+
+
 @router.post("/{bot_id}/compact")
-async def compact_bot(bot_id: str, db: AsyncSession = Depends(get_db)) -> dict:
-    """Manually trigger structured context compaction (/compact)."""
+async def compact_bot(
+    bot_id: str,
+    body: CompactIn | None = Body(default=None),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Manually trigger structured context compaction (/compact [instructions])."""
     bot = await db.get(BotRow, bot_id)
     if not bot:
         raise HTTPException(404, "Bot not found")
-    return await compact_bot_history(db, bot)
+    return await compact_bot_history(
+        db,
+        bot,
+        keep_tail=0,
+        instructions=body.instructions if body else None,
+    )
+
+
+@router.post("/{bot_id}/clear")
+async def clear_bot(bot_id: str, db: AsyncSession = Depends(get_db)) -> dict:
+    """Clear active conversation context (/clear — brand-new chat)."""
+    bot = await db.get(BotRow, bot_id)
+    if not bot:
+        raise HTTPException(404, "Bot not found")
+    msg = await clear_bot_context(db, bot)
+    return {"cleared": True, "clearMessage": msg}
 
 
 @router.post("/{bot_id}/messages/stream")
@@ -297,24 +330,47 @@ async def send_message_stream(
     if not bot:
         raise HTTPException(404, "Bot not found")
 
-    # Handle /compact slash command directly
-    if body.content.strip().lower() == "/compact":
+    # Handle /clear slash command directly (brand-new chat boundary)
+    if _parse_slash(body.content, "/clear") is not None:
+        async def clear_gen():
+            async with async_session_factory() as stream_db:
+                stream_bot = await stream_db.get(BotRow, bot_id)
+                if not stream_bot:
+                    return
+                clear_msg = await clear_bot_context(stream_db, stream_bot, model_override=body.model)
+                yield f"data: {json.dumps({'type': 'done', 'assistantMessage': clear_msg, 'summaryStatus': stream_bot.summary_status, 'memoryFiles': list_bot_files(stream_bot.id)}, ensure_ascii=False)}\n\n"
+
+        return StreamingResponse(clear_gen(), media_type="text/event-stream", headers=_SSE_HEADERS)
+
+    # Handle /compact [instructions] slash command directly
+    compact_args = _parse_slash(body.content, "/compact")
+    if compact_args is not None:
         async def compact_gen():
             async with async_session_factory() as stream_db:
                 stream_bot = await stream_db.get(BotRow, bot_id)
                 if not stream_bot:
                     return
-                res = await compact_bot_history(stream_db, stream_bot, model_override=body.model)
-                cp_msg = res.get("checkpointMessage") or {
-                    "id": f"cmp-{int(time.time() * 1000)}",
-                    "senderRole": "system",
-                    "senderName": "Compaction",
-                    "timestamp": "",
-                    "content": res.get("reason", "Компакция не требуется."),
-                }
-                yield f"data: {json.dumps({'type': 'done', 'assistantMessage': cp_msg, 'summaryStatus': stream_bot.summary_status, 'memoryFiles': list_bot_files(stream_bot.id)}, ensure_ascii=False)}\n\n"
+                try:
+                    res = await compact_bot_history(
+                        stream_db,
+                        stream_bot,
+                        keep_tail=0,
+                        model_override=body.model,
+                        instructions=compact_args or None,
+                    )
+                    cp_msg = res.get("checkpointMessage") or {
+                        "id": f"cmp-{int(time.time() * 1000)}",
+                        "senderRole": "system",
+                        "senderName": "Compaction",
+                        "timestamp": "",
+                        "content": res.get("reason", "Компакция не требуется."),
+                    }
+                    yield f"data: {json.dumps({'type': 'done', 'assistantMessage': cp_msg, 'summaryStatus': stream_bot.summary_status, 'memoryFiles': list_bot_files(stream_bot.id)}, ensure_ascii=False)}\n\n"
+                except Exception as exc:
+                    err_text = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+                    yield f"data: {json.dumps({'type': 'error', 'message': err_text}, ensure_ascii=False)}\n\n"
 
-        return StreamingResponse(compact_gen(), media_type="text/event-stream")
+        return StreamingResponse(compact_gen(), media_type="text/event-stream", headers=_SSE_HEADERS)
 
     user_msg = MessageRow(
         id=f"u-{int(time.time() * 1000)}",
@@ -328,175 +384,44 @@ async def send_message_stream(
     bot.status = "working"
     await db.commit()
 
-    # Cleanly stop any previous active run for this bot before starting a new one
-    prev = _ACTIVE_RUNS.pop(bot_id, None)
-    if prev and prev.get("task") and not prev["task"].done():
-        prev["task"].cancel()
-        try:
-            await asyncio.wait_for(asyncio.shield(prev["task"]), timeout=2.0)
-        except (asyncio.CancelledError, asyncio.TimeoutError, Exception):
-            pass
-
-    queues: set[asyncio.Queue[dict[str, Any] | None]] = set()
-    events: list[dict[str, Any]] = []
-    client_q: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
-    queues.add(client_q)
-
-    def _record_event(ev: dict[str, Any]) -> None:
-        et = ev.get("type")
-        # Coalesce consecutive token/reasoning deltas so replay buffer stays compact
-        if et in ("token", "reasoning") and events and events[-1].get("type") == et:
-            events[-1] = {**events[-1], "delta": str(events[-1].get("delta", "")) + str(ev.get("delta", ""))}
-        else:
-            events.append(ev)
-
-    def _broadcast(ev: dict[str, Any] | None) -> None:
-        if ev is not None:
-            _record_event(ev)
-        for q in list(queues):
-            try:
-                q.put_nowait(ev)
-            except Exception:
-                pass
-
-    async def _background_runner() -> None:
-        try:
-            async with async_session_factory() as stream_db:
-                stream_bot = await stream_db.get(BotRow, bot_id)
-                if not stream_bot:
-                    _broadcast({"type": "error", "message": "Bot not found"})
-                    return
-                try:
-                    if stream_bot.kind == "group":
-                        async for payload in stream_room_turn(
-                            stream_db,
-                            stream_bot,
-                            user_text=body.content,
-                            reasoning_effort=body.reasoningEffort,
-                        ):
-                            _broadcast(payload)
-                    else:
-                        effective_text = body.content
-                        if effective_text.strip().lower().startswith("/goal"):
-                            goal_desc = effective_text.strip()[5:].strip()
-                            if goal_desc:
-                                effective_text = (
-                                    f"[SLASH COMMAND /goal] The user is setting a formal Goal for you: \"{goal_desc}\".\n"
-                                    "1. Immediately call `set_bot_goal` with a clear title and concrete comma-separated acceptance criteria.\n"
-                                    "2. Begin executing the goal thoroughly until all criteria are genuinely satisfied.\n"
-                                    "3. Call `evaluate_goal_with_judge` with your verified evidence before concluding."
-                                )
-                        async for payload in stream_bot_turn(
-                            stream_db,
-                            stream_bot,
-                            user_text=effective_text,
-                            model_override=body.model,
-                            reasoning_effort=body.reasoningEffort,
-                        ):
-                            _broadcast(payload)
-                except asyncio.CancelledError:
-                    stream_bot.status = "idle"
-                    await stream_db.commit()
-                    raise
-                except Exception as exc:
-                    stream_bot.status = "error"
-                    await stream_db.commit()
-                    err_text = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
-                    _broadcast({"type": "error", "message": err_text})
-        finally:
-            _broadcast(None)
-            cur = _ACTIVE_RUNS.get(bot_id)
-            if cur and cur.get("queues") is queues:
-                _ACTIVE_RUNS.pop(bot_id, None)
-
-    task = asyncio.create_task(_background_runner())
-    _ACTIVE_RUNS[bot_id] = {"task": task, "queues": queues, "events": events}
-
-    async def event_gen():
-        try:
-            while True:
-                try:
-                    ev = await asyncio.wait_for(client_q.get(), timeout=15.0)
-                except asyncio.TimeoutError:
-                    # Keepalive comment prevents Cloudflare/nginx idle timeouts during long tool calls
-                    yield ": ping\n\n"
-                    continue
-                if ev is None:
-                    break
-                yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
-        finally:
-            # Detach this HTTP client ONLY; background task keeps running until completion or /stop
-            queues.discard(client_q)
-
+    run = await start_background_run(
+        bot_id,
+        body.content,
+        model=body.model,
+        reasoning_effort=body.reasoningEffort,
+    )
     return StreamingResponse(
-        event_gen(),
+        subscribe(run, replay=True),
         media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        headers=_SSE_HEADERS,
     )
 
 
 @router.get("/{bot_id}/stream")
 async def attach_bot_stream(bot_id: str) -> StreamingResponse:
     """Re-attach to an in-progress background bot run: replays buffered thinking/tools/tokens then streams live."""
-    run = _ACTIVE_RUNS.get(bot_id)
-    if not run or (run.get("task") and run["task"].done()):
+    run = get_run(bot_id)
+    if not run:
         async def idle_gen():
             yield f"data: {json.dumps({'type': 'idle'})}\n\n"
 
-        return StreamingResponse(
-            idle_gen(),
-            media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-        )
-
-    sub_q: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
-    # Snapshot buffered events synchronously before subscribing to live queue (single-threaded asyncio loop)
-    snapshot = list(run["events"])
-    run["queues"].add(sub_q)
-
-    async def reattach_gen():
-        try:
-            for ev in snapshot:
-                yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
-            while True:
-                try:
-                    ev = await asyncio.wait_for(sub_q.get(), timeout=15.0)
-                except asyncio.TimeoutError:
-                    yield ": ping\n\n"
-                    continue
-                if ev is None:
-                    break
-                yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
-        finally:
-            run["queues"].discard(sub_q)
+        return StreamingResponse(idle_gen(), media_type="text/event-stream", headers=_SSE_HEADERS)
 
     return StreamingResponse(
-        reattach_gen(),
+        subscribe(run, replay=True),
         media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        headers=_SSE_HEADERS,
     )
 
 
 @router.post("/{bot_id}/stop")
 async def stop_bot_run(bot_id: str, db: AsyncSession = Depends(get_db)) -> dict:
     """Explicitly cancel an active background generation for this bot immediately."""
-    run = _ACTIVE_RUNS.pop(bot_id, None)
+    cancelled = await stop_run(bot_id)
     bot = await db.get(BotRow, bot_id)
     if bot and bot.status == "working":
         bot.status = "idle"
         await db.commit()
-    cancelled = False
-    if run:
-        # Close all attached SSE subscribers immediately
-        for q in list(run.get("queues") or ()):
-            try:
-                q.put_nowait(None)
-            except Exception:
-                pass
-        task = run.get("task")
-        if task and not task.done():
-            task.cancel()
-            cancelled = True
     return {"ok": True, "cancelled": cancelled}
 
 
