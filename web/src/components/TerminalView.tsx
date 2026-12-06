@@ -61,6 +61,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
+  const wsRef = useRef<WebSocket | null>(null);
   const controlRef = useRef(session.control);
   const statusRef = useRef(session.status);
   const onExitRef = useRef(onExitSession);
@@ -137,6 +138,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
       )}?bot_id=${encodeURIComponent(botId)}`;
       try {
         ws = new WebSocket(wsUrl);
+        wsRef.current = ws;
         ws.onopen = () => {
           wsConnected = true;
           ws?.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
@@ -308,6 +310,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
       } catch {
         // ignore
       }
+      if (wsRef.current === ws) wsRef.current = null;
       term.dispose();
       termRef.current = null;
     };
@@ -323,6 +326,11 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
 
     term.options.cursorBlink = session.control === 'user' && session.status === 'live';
     term.options.cursorStyle = session.control === 'user' ? 'block' : 'underline';
+
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'control', control: session.control }));
+    }
 
     if (session.control === 'user' && session.status === 'live') {
       bufferRef.current = '';
@@ -342,6 +350,12 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
     prevSigintRef.current = sigintSignal;
     const term = termRef.current;
     if (!term || session.status !== 'live') return;
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send('\x03');
+      if (session.control === 'user') term.focus();
+      return;
+    }
     bufferRef.current = '';
     const prompt = formatPrompt(session.user, session.host);
     term.write('^C\r\n' + (session.control === 'user' ? prompt : ''));

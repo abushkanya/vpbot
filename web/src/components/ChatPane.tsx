@@ -72,6 +72,7 @@ interface ChatPaneProps {
   ) => void;
   onCancelSecret: (botId: string, messageId: string) => void;
   onUpdateGoal: (botId: string, goal: BotGoal | undefined) => void;
+  onLoadMoreMessages?: (botId: string) => Promise<void>;
   onOpenDocument: (doc: OpenedDocument) => void;
   onOpenBrowserInspector: () => void;
 }
@@ -401,6 +402,40 @@ const ActivePlanStrip: React.FC<{
             </span>
           </div>
         </button>
+      </div>
+    </div>
+  );
+};
+
+const ActiveSubagentsStrip: React.FC<{
+  subagents: BotEntity['subagents'];
+  containerClass: string;
+}> = ({ subagents, containerClass }) => {
+  if (!subagents || subagents.length === 0) return null;
+  const active = subagents.filter((s) => s.status !== 'done');
+  const shown = active.length > 0 ? active : subagents.slice(-2);
+  return (
+    <div className="px-3 lg:px-4 pt-1 shrink-0">
+      <div className={`${containerClass} flex items-center gap-1.5 flex-wrap text-[11px]`}>
+        {shown.map((s) => (
+          <span
+            key={s.id}
+            title={s.task}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border ${
+              s.status === 'running'
+                ? 'border-zinc-300 bg-zinc-50 text-zinc-800'
+                : 'border-zinc-200/80 bg-white text-zinc-500'
+            }`}
+          >
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${
+                s.status === 'running' ? 'bg-amber-500 animate-pulse' : 'bg-emerald-500'
+              }`}
+            />
+            <span className="font-medium">{s.name}</span>
+            <span className="text-zinc-400 truncate max-w-[180px]">{s.task}</span>
+          </span>
+        ))}
       </div>
     </div>
   );
@@ -1220,9 +1255,11 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   onSubmitSecret,
   onCancelSecret,
   onUpdateGoal,
+  onLoadMoreMessages,
   onOpenDocument,
   onOpenBrowserInspector,
 }) => {
+  const [loadingOlder, setLoadingOlder] = useState(false);
   const [input, setInput] = useState('');
   const [slashIdx, setSlashIdx] = useState(0);
   const [slashDismissed, setSlashDismissed] = useState(false);
@@ -1852,6 +1889,25 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
           onScroll={handleScroll}
           className="flex-1 overflow-y-auto overscroll-contain [touch-action:pan-y] px-3 lg:px-5 py-4 lg:py-6"
         >
+          {bot.hasMoreMessages && onLoadMoreMessages && (
+            <div className={`${containerClass} pb-4 flex justify-center`}>
+              <button
+                type="button"
+                disabled={loadingOlder}
+                onClick={async () => {
+                  setLoadingOlder(true);
+                  try {
+                    await onLoadMoreMessages(bot.id);
+                  } finally {
+                    setLoadingOlder(false);
+                  }
+                }}
+                className="px-3 py-1 rounded-full border border-zinc-200 bg-white hover:bg-zinc-50 disabled:opacity-50 text-[11px] text-zinc-600 cursor-pointer transition-colors"
+              >
+                {loadingOlder ? 'Загружаю…' : 'Загрузить более ранние сообщения'}
+              </button>
+            </div>
+          )}
           {(() => {
             const virtualItems = rowVirtualizer.getVirtualItems();
             const paddingTop =
@@ -1961,12 +2017,13 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
         </div>
       )}
 
-      {/* Active Goal or Active Plan Strip above composer */}
+      {/* Active Goal, Subagents, or Plan Strip above composer */}
       <ActiveGoalStrip
         goal={bot.goal}
         containerClass={containerClass}
         onUpdateGoal={(g) => onUpdateGoal(bot.id, g)}
       />
+      <ActiveSubagentsStrip subagents={bot.subagents} containerClass={containerClass} />
       <ActivePlanStrip plan={bot.plan} containerClass={containerClass} />
 
       {/* Compact Stacked Composer (Textarea top, Controls bottom) */}

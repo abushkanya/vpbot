@@ -1,64 +1,66 @@
-import React, { useMemo, useState } from 'react';
-import { Check, CheckCircle2, Copy, Loader2, Sparkles, Terminal, X } from 'lucide-react';
+import React, { useState } from 'react';
+import {
+  AlertCircle,
+  Check,
+  CheckCircle2,
+  Copy,
+  Loader2,
+  Sparkles,
+  Terminal,
+  X,
+} from 'lucide-react';
 import type { ServerNode } from '../types';
+import { api } from '../lib/api';
 
 interface AddServerModalProps {
-  onAdd: (srv: Omit<ServerNode, 'id' | 'status' | 'cpu' | 'ram' | 'disk'>) => void;
+  publicUrl?: string;
+  onServerCreated: (srv: ServerNode) => void;
+  onServerUpdated: (srv: ServerNode) => void;
   onConfigureWithBot: (hostName: string, hostAddr: string) => void;
   onClose: () => void;
 }
 
 type Mode = 'ssh' | 'reverse';
 
-function randomToken(len: number) {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
-  let out = '';
-  for (let i = 0; i < len; i++) {
-    out += chars[(i * 17 + Date.now() + Math.floor(Math.random() * 1000)) % chars.length];
-  }
-  return out;
-}
-
 export const AddServerModal: React.FC<AddServerModalProps> = ({
-  onAdd,
+  publicUrl = '',
+  onServerCreated,
+  onServerUpdated,
   onConfigureWithBot,
   onClose,
 }) => {
   const [mode, setMode] = useState<Mode>('ssh');
 
-  // SSH 3-step wizard state
+  // SSH 3-step wizard state (backed by real /api/servers/ssh/prepare + /verify)
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [alias, setAlias] = useState('');
   const [host, setHost] = useState('');
   const [port, setPort] = useState('22');
   const [user, setUser] = useState('root');
+  const [preparing, setPreparing] = useState(false);
   const [checking, setChecking] = useState(false);
+  const [sshError, setSshError] = useState<string | null>(null);
+  const [preparedServer, setPreparedServer] = useState<ServerNode | null>(null);
+  const [sshInstallCmd, setSshInstallCmd] = useState('');
+  const [verifyDetail, setVerifyDetail] = useState('');
   const [copiedCmd, setCopiedCmd] = useState(false);
 
-  // Reverse connect (Windows / NAT) state
+  // Reverse connect (Windows / NAT) state (backed by /api/servers/reverse)
   const [revStep, setRevStep] = useState<1 | 2>(1);
   const [revAlias, setRevAlias] = useState('');
   const [revOs, setRevOs] = useState<'win' | 'unix'>('win');
-  const [revConnected, setRevConnected] = useState(false);
+  const [revCreating, setRevCreating] = useState(false);
+  const [revToken, setRevToken] = useState('');
+  const [revError, setRevError] = useState<string | null>(null);
 
-  const generatedPubKey = useMemo(
-    () => `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI${randomToken(38)} vpbot@${alias.trim() || 'host'}`,
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [step === 2]
-  );
-
-  const revToken = useMemo(
-    () => `vpb_${randomToken(24)}`,
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [revStep === 2]
-  );
-
-  const sshInstallCmd = `mkdir -p ~/.ssh && chmod 700 ~/.ssh && echo "${generatedPubKey}" >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys`;
+  const originBase = (
+    publicUrl || (typeof window !== 'undefined' ? window.location.origin : 'http://localhost:8000')
+  ).replace(/\/+$/, '');
 
   const reverseCmd =
     revOs === 'win'
-      ? `irm "https://vpbot.dev/connect/win?token=${revToken}" | iex`
-      : `curl -sSL "https://vpbot.dev/connect/sh?token=${revToken}" | sh`;
+      ? `irm "${originBase}/connect/win?token=${revToken}" | iex`
+      : `curl -sSL "${originBase}/connect/sh?token=${revToken}" | sh`;
 
   const copyText = (text: string) => {
     navigator.clipboard.writeText(text);
@@ -66,49 +68,67 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
     setTimeout(() => setCopiedCmd(false), 1400);
   };
 
-  const handleSshStep1 = (e: React.FormEvent) => {
+  const handleSshStep1 = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!alias.trim() || !host.trim()) return;
-    setStep(2);
-  };
-
-  const handleVerifySsh = () => {
-    setChecking(true);
-    setTimeout(() => {
-      setChecking(false);
-      onAdd({
+    if (!alias.trim() || !host.trim() || preparing) return;
+    setSshError(null);
+    setPreparing(true);
+    try {
+      const res = await api.prepareSshServer({
         name: alias.trim(),
         host: host.trim(),
         port: Number(port) || 22,
         user: user.trim() || 'root',
-        connectionType: 'ssh',
-        shell: 'bash',
-        telemetryConfigured: false,
-        specs: 'SSH ed25519 · ключ в базе',
-        tags: ['ssh'],
       });
-      setStep(3);
-    }, 700);
+      setPreparedServer(res.server);
+      setSshInstallCmd(res.installCommand);
+      onServerCreated(res.server);
+      setStep(2);
+    } catch (err) {
+      setSshError(err instanceof Error ? err.message : 'Не удалось сгенерировать SSH-ключ');
+    } finally {
+      setPreparing(false);
+    }
   };
 
-  const handleRevStep1 = (e: React.FormEvent) => {
+  const handleVerifySsh = async () => {
+    if (!preparedServer || checking) return;
+    setSshError(null);
+    setChecking(true);
+    try {
+      const res = await api.verifySshServer(preparedServer.id);
+      onServerUpdated(res.server);
+      if (res.ok) {
+        setVerifyDetail(res.detail || 'ed25519 handshake OK');
+        setStep(3);
+      } else {
+        setSshError(res.detail || 'Не удалось подключиться по SSH — проверь authorized_keys и порт.');
+      }
+    } catch (err) {
+      setSshError(err instanceof Error ? err.message : 'Ошибка проверки SSH-подключения');
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const handleRevStep1 = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!revAlias.trim()) return;
-    setRevStep(2);
-  };
-
-  const handleSimulateRevConnect = () => {
-    setRevConnected(true);
-    onAdd({
-      name: revAlias.trim(),
-      host: 'reverse-wss (NAT)',
-      user: revOs === 'win' ? 'desktop' : 'user',
-      connectionType: 'reverse',
-      shell: revOs === 'win' ? 'pwsh' : 'bash',
-      telemetryConfigured: false,
-      specs: revOs === 'win' ? 'Windows · PowerShell (временный)' : 'Linux/macOS · reverse (временный)',
-      tags: ['reverse', revOs === 'win' ? 'pwsh' : 'sh'],
-    });
+    if (!revAlias.trim() || revCreating) return;
+    setRevError(null);
+    setRevCreating(true);
+    try {
+      const res = await api.createReverseServer({
+        name: revAlias.trim(),
+        os: revOs,
+      });
+      setRevToken(res.token);
+      onServerCreated(res.server);
+      setRevStep(2);
+    } catch (err) {
+      setRevError(err instanceof Error ? err.message : 'Не удалось создать reverse-хост');
+    } finally {
+      setRevCreating(false);
+    }
   };
 
   return (
@@ -188,6 +208,13 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
               </span>
             </div>
 
+            {sshError && (
+              <div className="px-3 py-2 rounded-lg bg-red-50 border border-red-200 text-[11.5px] text-red-700 flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span className="break-words">{sshError}</span>
+              </div>
+            )}
+
             {step === 1 && (
               <form onSubmit={handleSshStep1} className="space-y-3">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -243,9 +270,11 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
                   </button>
                   <button
                     type="submit"
-                    className="px-4 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white font-medium cursor-pointer"
+                    disabled={preparing}
+                    className="px-4 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 disabled:opacity-60 text-white font-medium flex items-center gap-1.5 cursor-pointer"
                   >
-                    Сгенерировать ключ →
+                    {preparing && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    {preparing ? 'Генерирую…' : 'Сгенерировать ключ →'}
                   </button>
                 </div>
               </form>
@@ -255,7 +284,7 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
               <div className="space-y-3.5">
                 <div className="text-zinc-600 leading-relaxed">
                   Приватный ключ <span className="font-mono text-zinc-900">ed25519</span> создан и
-                  сохранён в базе. Выполни эту команду на{' '}
+                  зашифрован в базе. Выполни эту команду на{' '}
                   <span className="font-mono text-zinc-900">
                     {user}@{host}:{port}
                   </span>
@@ -281,10 +310,10 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
                 <div className="pt-1 flex items-center justify-between">
                   <button
                     type="button"
-                    onClick={() => setStep(1)}
+                    onClick={onClose}
                     className="px-3 py-1.5 rounded-lg text-zinc-500 hover:bg-zinc-100 cursor-pointer"
                   >
-                    ← Назад
+                    Закрыть (проверю позже)
                   </button>
                   <button
                     type="button"
@@ -308,7 +337,7 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
                       Успех! Хост «{alias}» подключён
                     </div>
                     <div className="font-mono text-[11px] text-zinc-500">
-                      {user}@{host}:{port} · ed25519 handshake OK
+                      {user}@{host}:{port} · {verifyDetail} (host key закреплён TOFU)
                     </div>
                   </div>
                 </div>
@@ -341,6 +370,13 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
         {/* REVERSE CONNECT WIZARD (Windows / NAT) */}
         {mode === 'reverse' && (
           <div className="p-5 space-y-4">
+            {revError && (
+              <div className="px-3 py-2 rounded-lg bg-red-50 border border-red-200 text-[11.5px] text-red-700 flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span className="break-words">{revError}</span>
+              </div>
+            )}
+
             {revStep === 1 ? (
               <form onSubmit={handleRevStep1} className="space-y-3.5">
                 <div>
@@ -409,17 +445,19 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
                   </button>
                   <button
                     type="submit"
-                    className="px-4 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white font-medium cursor-pointer"
+                    disabled={revCreating}
+                    className="px-4 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 disabled:opacity-60 text-white font-medium flex items-center gap-1.5 cursor-pointer"
                   >
-                    Получить команду →
+                    {revCreating && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    {revCreating ? 'Создаю…' : 'Получить токен →'}
                   </button>
                 </div>
               </form>
             ) : (
               <div className="space-y-3.5">
                 <div className="text-zinc-600 leading-relaxed">
-                  Выполни на <span className="font-mono text-zinc-900">{revAlias}</span> — машина
-                  подключится к VPS по обратному каналу. Закроешь терминал — доступ исчезнет.
+                  Хост <span className="font-mono text-zinc-900">{revAlias}</span> сохранён в базе с
+                  одноразовым токеном. Команда для обратного коннекта:
                 </div>
 
                 <div className="rounded-xl border border-zinc-200 bg-zinc-950 text-zinc-100 p-3 font-mono text-[11px] leading-relaxed break-all relative">
@@ -439,37 +477,18 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
                 </div>
 
                 <div className="flex items-center justify-between pt-1">
-                  {revConnected ? (
-                    <span className="flex items-center gap-1.5 text-emerald-600 font-medium">
-                      <CheckCircle2 className="w-4 h-4" />
-                      Подключено ({revOs === 'win' ? 'pwsh' : 'sh'})
-                    </span>
-                  ) : (
-                    <span className="flex items-center gap-1.5 text-zinc-400">
-                      <Terminal className="w-3.5 h-3.5" />
-                      Ожидание обратного коннекта…
-                    </span>
-                  )}
+                  <span className="flex items-center gap-1.5 text-zinc-400">
+                    <Terminal className="w-3.5 h-3.5" />
+                    Токен сохранён (статус: offline до подключения агента)
+                  </span>
 
-                  <div className="flex items-center gap-2">
-                    {!revConnected ? (
-                      <button
-                        type="button"
-                        onClick={handleSimulateRevConnect}
-                        className="px-3.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white font-medium cursor-pointer"
-                      >
-                        Симулировать коннект
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={onClose}
-                        className="px-4 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white font-medium cursor-pointer"
-                      >
-                        Готово
-                      </button>
-                    )}
-                  </div>
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="px-4 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white font-medium cursor-pointer"
+                  >
+                    Готово
+                  </button>
                 </div>
               </div>
             )}

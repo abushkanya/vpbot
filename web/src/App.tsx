@@ -452,6 +452,11 @@ export function App() {
             )
           );
         },
+        onPlan: (plan) => {
+          setBots((prev) =>
+            prev.map((b) => (b.id === botId ? { ...b, plan } : b))
+          );
+        },
         onDone: (payload) => {
           delete streamControllersRef.current[botId];
           const targetId = activeStreamId;
@@ -1071,6 +1076,11 @@ export function App() {
             )
           );
         },
+        onPlan: (plan) => {
+          setBots((prev) =>
+            prev.map((b) => (b.id === botId ? { ...b, plan } : b))
+          );
+        },
         onApproval: (approval) => {
           const targetId = activeStreamId;
           if (!targetId) return;
@@ -1320,13 +1330,24 @@ export function App() {
               );
               return {
                 ...b,
-                status: stillPending ? 'waiting_approval' : 'idle',
+                status: res.continued
+                  ? 'working'
+                  : stillPending
+                  ? 'waiting_approval'
+                  : 'idle',
                 messages: res.resultMessage
                   ? [...updatedMsgs, res.resultMessage]
                   : updatedMsgs,
               };
             })
           );
+          if (res.continued) {
+            const snap = bots.find((b) => b.id === botId);
+            reattachBotStream(
+              botId,
+              snap ? { name: snap.name, model: snap.model, kind: snap.kind } : undefined
+            );
+          }
         })
         .catch(() => {
           setBots((prev) =>
@@ -1422,6 +1443,9 @@ export function App() {
         b.id === botId ? { ...b, browser: { ...b.browser, engine } } : b
       )
     );
+    if (backendOnline) {
+      api.patchBot(botId, { browserEngine: engine }).catch(() => {});
+    }
   };
 
   const handleOpenBrowser = (botId: string, engine: BrowserSession['engine']) => {
@@ -1508,17 +1532,7 @@ export function App() {
     const trimmed = rawUrl.trim();
     if (!trimmed) return;
     const url = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
-    if (backendOnline) {
-      api
-        .navigateBrowser(botId, url)
-        .then((br) =>
-          setBots((prev) =>
-            prev.map((b) => (b.id === botId ? { ...b, browser: { ...b.browser, ...br } } : b))
-          )
-        )
-        .catch(() => {});
-      return;
-    }
+    // BrowserPane already calls api.navigateBrowser; keep App state in sync without a duplicate POST
     setBots((prev) =>
       prev.map((b) =>
         b.id === botId
@@ -1720,7 +1734,9 @@ export function App() {
                 ? {
                     ...b,
                     status: 'idle',
-                    messages: [...b.messages, res.assistantMessage],
+                    messages: res.assistantMessage
+                      ? [...b.messages, res.assistantMessage]
+                      : b.messages,
                   }
                 : b
             )
@@ -1734,36 +1750,12 @@ export function App() {
     }
   };
 
-  const handleAddServer = (
-    srv: Omit<ServerNode, 'id' | 'status' | 'cpu' | 'ram' | 'disk'>
-  ) => {
-    if (backendOnline) {
-      api
-        .prepareSshServer({
-          name: srv.name,
-          host: srv.host,
-          port: srv.port ?? 22,
-          user: srv.user || 'root',
-        })
-        .then((res) => {
-          setServers((prev) =>
-            prev.some((s) => s.id === res.server.id) ? prev : [...prev, res.server]
-          );
-        })
-        .catch(() => {});
-      return;
-    }
-    setServers((prev) => [
-      ...prev,
-      {
-        ...srv,
-        id: `srv-${Date.now()}`,
-        status: 'online',
-        cpu: 8,
-        ram: 21,
-        disk: 15,
-      },
-    ]);
+  const handleServerCreated = (srv: ServerNode) => {
+    setServers((prev) => (prev.some((s) => s.id === srv.id) ? prev : [...prev, srv]));
+  };
+
+  const handleServerUpdated = (srv: ServerNode) => {
+    setServers((prev) => prev.map((s) => (s.id === srv.id ? srv : s)));
   };
 
   const handleAddProvider = (name: string, baseUrl: string, apiKey: string) => {
@@ -1911,6 +1903,8 @@ export function App() {
               );
               const note = res.saved
                 ? `Секрет сохранён в Сейфе (\`${res.ref ?? 'vault'}\`, доступ выдан боту; исходное значение скрыто от модели).`
+                : res.ephemeral
+                ? `Одноразовые данные приняты в память сессии (\`${res.ref ?? 'vault'}\`, TTL 15 мин, не сохранялись в БД и скрыты от модели).`
                 : 'Данные приняты (не сохранялись в Сейф).';
               return {
                 ...b,
@@ -1927,17 +1921,21 @@ export function App() {
               };
             })
           );
-          api
-            .bootstrap()
-            .then((fresh) => {
-              setVault(fresh.vault);
-            })
-            .catch(() => {});
           if (res.saved) {
+            api
+              .bootstrap()
+              .then((fresh) => {
+                setVault(fresh.vault);
+              })
+              .catch(() => {});
+          }
+          if (res.saved || res.ephemeral) {
             const refLabel = res.ref ? ` (\`${res.ref}\`)` : '';
             void handleSendMessage(
               botId,
-              `Секрет${refLabel} передан в Сейф и доступ выдан. Продолжай задачу.`,
+              res.saved
+                ? `Секрет${refLabel} передан в Сейф и доступ выдан. Продолжай задачу.`
+                : `Одноразовый секрет${refLabel} передан в память сессии (доступен через \`vault_fill_browser\`). Продолжай задачу.`,
               false
             );
           }
@@ -2076,6 +2074,9 @@ export function App() {
   };
 
   const handleCloseConsoleSession = (botId: string, sessionId: string) => {
+    const target = bots
+      .find((b) => b.id === botId)
+      ?.consoleSessions.find((s) => s.id === sessionId);
     setBots((prev) =>
       prev.map((b) =>
         b.id === botId
@@ -2086,6 +2087,9 @@ export function App() {
           : b
       )
     );
+    if (backendOnline && target?.serverId) {
+      api.closeConsoleSession(botId, target.serverId).catch(() => {});
+    }
   };
 
   const handleToggleConsoleControl = (
@@ -2093,6 +2097,9 @@ export function App() {
     sessionId: string,
     control: 'agent' | 'user'
   ) => {
+    const target = bots
+      .find((b) => b.id === botId)
+      ?.consoleSessions.find((s) => s.id === sessionId);
     setBots((prev) =>
       prev.map((b) =>
         b.id === botId
@@ -2105,6 +2112,9 @@ export function App() {
           : b
       )
     );
+    if (backendOnline && target?.serverId) {
+      api.setConsoleControl(botId, target.serverId, control).catch(() => {});
+    }
   };
 
   const handleMarkConsoleExited = (botId: string, sessionId: string) => {
@@ -2268,11 +2278,33 @@ export function App() {
                 onRejectAction={handleRejectAction}
                 onSubmitSecret={handleSubmitSecret}
                 onCancelSecret={handleCancelSecret}
-                onUpdateGoal={(botId, goal) =>
+                onUpdateGoal={(botId, goal) => {
                   setBots((prev) =>
                     prev.map((b) => (b.id === botId ? { ...b, goal } : b))
-                  )
-                }
+                  );
+                  if (backendOnline) {
+                    api.patchBot(botId, { goal: goal ?? null }).catch(() => {});
+                  }
+                }}
+                onLoadMoreMessages={async (botId) => {
+                  if (!backendOnline) return;
+                  const target = bots.find((b) => b.id === botId);
+                  const oldestId = target?.messages[0]?.id;
+                  if (!oldestId) return;
+                  const res = await api.getBotMessages(botId, oldestId, 80);
+                  setBots((prev) =>
+                    prev.map((b) => {
+                      if (b.id !== botId) return b;
+                      const seen = new Set(b.messages.map((m) => m.id));
+                      const older = res.messages.filter((m) => !seen.has(m.id));
+                      return {
+                        ...b,
+                        messages: [...older, ...b.messages],
+                        hasMoreMessages: res.hasMore,
+                      };
+                    })
+                  );
+                }}
                 onOpenDocument={(doc) => setOpenedDoc(doc)}
                 onOpenBrowserInspector={() => {
                   setInspectorOpen(true);
@@ -2357,13 +2389,14 @@ export function App() {
                     onToggleBotServer={handleToggleBotServer}
                     onToggleBotMcp={handleToggleBotMcp}
                     onToggleBotVault={handleToggleBotVault}
-                    onToggleTrigger={(id) =>
+                    onToggleTrigger={(id) => {
                       setTriggers((prev) =>
                         prev.map((t) =>
                           t.id === id ? { ...t, enabled: !t.enabled } : t
                         )
-                      )
-                    }
+                      );
+                      if (backendOnline) api.toggleTrigger(id).catch(() => {});
+                    }}
                     onRunTriggerNow={handleRunTriggerNow}
                     onOpenConsoleSession={handleOpenConsoleSession}
                     onCloseConsoleSession={handleCloseConsoleSession}
@@ -2378,6 +2411,7 @@ export function App() {
                         }
                         return next;
                       });
+                      if (backendOnline) api.deleteBot(botId).catch(() => {});
                     }}
                     onClose={() => setInspectorOpen(false)}
                   />
@@ -2455,9 +2489,10 @@ export function App() {
                   )
                 )
               }
-              onRemoveApp={(id) =>
-                setApps((prev) => prev.filter((a) => a.id !== id))
-              }
+              onRemoveApp={(id) => {
+                setApps((prev) => prev.filter((a) => a.id !== id));
+                if (backendOnline) api.deleteApp(id).catch(() => {});
+              }}
               onToggleMcp={(id) => {
                 setMcps((prev) =>
                   prev.map((m) =>
@@ -2488,6 +2523,18 @@ export function App() {
                     )
                     .catch(() => {});
                 }
+              }}
+              onTestMcp={async (id) => {
+                if (!backendOnline) return;
+                const res = await api.testMcp(id);
+                setMcps((prev) =>
+                  prev.map((m) =>
+                    m.id === id
+                      ? { ...m, status: res.status, toolsCount: res.toolsCount }
+                      : m
+                  )
+                );
+                if (res.error) throw new Error(res.error);
               }}
               onRemoveMcp={(id) => {
                 setMcps((prev) => prev.filter((m) => m.id !== id));
@@ -2712,19 +2759,42 @@ export function App() {
           onRemoveProviderModel={handleRemoveProviderModel}
           onRefreshProviderModels={handleRefreshProviderModels}
           onUpdateProviderReasoning={handleUpdateProviderReasoning}
-          onAddVaultSecret={(sec) =>
+          onAddVaultSecret={(sec) => {
+            if (backendOnline) {
+              api
+                .addVaultSecret({
+                  ref: sec.ref,
+                  kind: sec.kind,
+                  domains: sec.domains,
+                  fields: sec.fields,
+                  payload: sec.payload,
+                })
+                .then((created) => setVault((prev) => [created, ...prev]))
+                .catch(() => {});
+              return;
+            }
             setVault((prev) => [
-              { ...sec, id: `sec-${Date.now()}`, updatedAt: 'Сейчас' },
+              {
+                id: `sec-${Date.now()}`,
+                ref: sec.ref,
+                kind: sec.kind,
+                domains: sec.domains,
+                fields: sec.fields,
+                updatedAt: 'Сейчас',
+              },
               ...prev,
-            ])
-          }
-          onRemoveVaultSecret={(id) =>
-            setVault((prev) => prev.filter((s) => s.id !== id))
-          }
-          onAddServer={handleAddServer}
-          onRemoveServer={(id) =>
-            setServers((prev) => prev.filter((s) => s.id !== id))
-          }
+            ]);
+          }}
+          onRemoveVaultSecret={(id) => {
+            setVault((prev) => prev.filter((s) => s.id !== id));
+            if (backendOnline) api.removeVaultSecret(id).catch(() => {});
+          }}
+          onServerCreated={handleServerCreated}
+          onServerUpdated={handleServerUpdated}
+          onRemoveServer={(id) => {
+            setServers((prev) => prev.filter((s) => s.id !== id));
+            if (backendOnline) api.deleteServer(id).catch(() => {});
+          }}
           onConfigureServerWithBot={(hostName, hostAddr) => {
             const mainId = bots.find((b) => b.isOrchestrator || b.id === 'main')?.id ?? 'main';
             setActiveBotId(mainId);

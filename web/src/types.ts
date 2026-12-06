@@ -264,7 +264,13 @@ export interface BrowserTabItem {
 export interface BrowserSession {
   active: boolean;
   control?: 'agent' | 'user';
-  engine: 'patchright-chromium' | 'camoufox' | 'chromium-cdp';
+  engine:
+    | 'chromium-stealth'
+    | 'chromium-standard'
+    | 'firefox'
+    | 'patchright-chromium'
+    | 'camoufox'
+    | 'chromium-cdp';
   url: string;
   title: string;
   resolution: string;
@@ -361,6 +367,7 @@ export interface BotEntity {
   serverIds: string[];
   vaultIds?: string[];
   messages: ChatMessage[];
+  hasMoreMessages?: boolean;
   plan: PlanStep[];
   subagents: SubagentRun[];
   memoryFiles: MemoryFile[];
@@ -408,6 +415,7 @@ export interface TriggerRule {
   botName: string;
   prompt: string;
   enabled: boolean;
+  webhookSecret?: string | null;
   lastRun: string;
   lastStatus: 'ok' | 'alert' | 'running';
 }

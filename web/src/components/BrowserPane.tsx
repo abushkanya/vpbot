@@ -38,6 +38,12 @@ function makeDefaultTabs(browser: BrowserSession): BrowserTabItem[] {
   ];
 }
 
+const normalizeEngine = (eng: BrowserSession['engine']): 'chromium-stealth' | 'chromium-standard' | 'firefox' => {
+  if (eng === 'chromium-standard' || eng === 'chromium-cdp') return 'chromium-standard';
+  if (eng === 'firefox' || eng === 'camoufox') return 'firefox';
+  return 'chromium-stealth';
+};
+
 export const BrowserPane: React.FC<BrowserPaneProps> = ({
   bot,
   onChangeEngine,
@@ -217,11 +223,15 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
     const normalized = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
 
     setLoading(true);
-    onNavigate(normalized);
     api
       .navigateBrowser(bot.id, normalized)
-      .then((next) => applyBrowserUpdate(next))
-      .catch(() => {})
+      .then((next) => {
+        applyBrowserUpdate(next);
+        onNavigate(next.url || normalized);
+      })
+      .catch(() => {
+        onNavigate(normalized);
+      })
       .finally(() => setLoading(false));
   };
 
@@ -399,19 +409,23 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
 
         <div className="mt-4 flex items-center gap-1.5">
           <Select
-            value={browser.engine}
+            value={normalizeEngine(browser.engine)}
             options={[
-              { value: 'patchright-chromium', label: 'patchright-chromium' },
-              { value: 'camoufox', label: 'camoufox' },
-              { value: 'chromium-cdp', label: 'chromium-cdp' },
+              { value: 'chromium-stealth', label: 'chromium-stealth' },
+              { value: 'chromium-standard', label: 'chromium-standard' },
+              { value: 'firefox', label: 'firefox' },
             ]}
-            onChange={(v) => onChangeEngine(v as BrowserSession['engine'])}
+            onChange={(v) => {
+              const nextEng = v as BrowserSession['engine'];
+              setLiveBrowser((prev) => ({ ...prev, engine: nextEng }));
+              onChangeEngine(nextEng);
+            }}
             mono
             className="h-8"
           />
           <button
             type="button"
-            onClick={() => onOpen(browser.engine)}
+            onClick={() => onOpen(normalizeEngine(browser.engine))}
             className="h-8 px-3 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-medium transition-colors cursor-pointer"
           >
             Запустить
@@ -661,14 +675,15 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
                   </div>
                   <div className="space-y-0.5">
                     {(
-                      ['patchright-chromium', 'camoufox', 'chromium-cdp'] as const
+                      ['chromium-stealth', 'chromium-standard', 'firefox'] as const
                     ).map((eng) => {
-                      const active = browser.engine === eng;
+                      const active = normalizeEngine(browser.engine) === eng;
                       return (
                         <button
                           key={eng}
                           type="button"
                           onClick={() => {
+                            setLiveBrowser((prev) => ({ ...prev, engine: eng }));
                             onChangeEngine(eng);
                             setShowMoreMenu(false);
                           }}

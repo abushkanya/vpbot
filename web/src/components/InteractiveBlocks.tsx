@@ -356,7 +356,8 @@ const FolderBlock: React.FC<{
 const ActionCardBlock: React.FC<{
   block: Extract<InteractiveBlock, { type: 'action_card' }>;
   onOpenDocument?: (doc: OpenedDocument) => void;
-}> = ({ block, onOpenDocument }) => {
+  onSendReply?: (text: string) => void;
+}> = ({ block, onOpenDocument, onSendReply }) => {
   const iconEl = () => {
     switch (block.icon) {
       case 'plane':
@@ -372,7 +373,11 @@ const ActionCardBlock: React.FC<{
     }
   };
 
-  const isLocalPdf = block.url?.endsWith('.pdf') || block.url?.includes('arxiv.org');
+  const isLocalPdf = Boolean(
+    block.url &&
+      (block.url.toLowerCase().endsWith('.pdf') || block.url.includes('/uploads/')) &&
+      block.url.toLowerCase().includes('.pdf')
+  );
 
   return (
     <div className="rounded-xl border border-zinc-200 bg-white px-3.5 py-3 flex items-center justify-between gap-3 text-xs">
@@ -390,14 +395,14 @@ const ActionCardBlock: React.FC<{
         </div>
       </div>
 
-      {isLocalPdf && onOpenDocument ? (
+      {isLocalPdf && block.url && onOpenDocument ? (
         <button
           type="button"
           onClick={() =>
             onOpenDocument({
               kind: 'pdf',
-              title: 'attention.pdf',
-              url: '/attention.pdf',
+              title: block.title || block.url!.split('/').pop() || 'document.pdf',
+              url: block.url!,
             })
           }
           className="px-3 py-1.5 rounded-lg border border-zinc-200 hover:bg-zinc-50 text-zinc-800 font-medium shrink-0 cursor-pointer transition-colors"
@@ -417,6 +422,7 @@ const ActionCardBlock: React.FC<{
       ) : (
         <button
           type="button"
+          onClick={() => onSendReply?.(block.actionLabel)}
           className="px-3 py-1.5 rounded-lg border border-zinc-200 hover:bg-zinc-50 text-zinc-800 font-medium shrink-0 cursor-pointer transition-colors"
         >
           {block.actionLabel}
@@ -736,6 +742,7 @@ export const InteractiveBlocks: React.FC<InteractiveBlocksProps> = ({
                 key={block.id}
                 block={block}
                 onOpenDocument={onOpenDocument}
+                onSendReply={onSendReply}
               />
             );
           case 'servers':

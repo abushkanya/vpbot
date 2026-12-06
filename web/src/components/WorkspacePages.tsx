@@ -7,6 +7,7 @@ import {
   Pencil,
   Play,
   Plus,
+  RefreshCw,
   Search,
   Square,
   Trash2,
@@ -19,7 +20,7 @@ import type {
   PublishedApp,
   TriggerRule,
 } from '../types';
-import { AddMcpModal } from './AddMcpModal';
+import { AddMcpModal, type AddMcpPayload } from './AddMcpModal';
 import { Select } from './Select';
 import { api } from '../lib/api';
 
@@ -42,8 +43,9 @@ interface WorkspacePagesProps {
   onToggleAppStatus: (id: string) => void;
   onRemoveApp: (id: string) => void;
   onToggleMcp: (id: string) => void;
-  onAddMcp: (mcp: Omit<McpServer, 'id' | 'toolsCount' | 'status'>) => void;
+  onAddMcp: (mcp: AddMcpPayload) => void;
   onUpdateMcp: (id: string, patch: { name?: string; description?: string }) => void;
+  onTestMcp: (id: string) => Promise<void>;
   onRemoveMcp: (id: string) => void;
 }
 
@@ -65,12 +67,14 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
   onToggleMcp,
   onAddMcp,
   onUpdateMcp,
+  onTestMcp,
   onRemoveMcp,
 }) => {
   const [mcpQuery, setMcpQuery] = useState('');
   const [mcpFilter, setMcpFilter] = useState<'all' | 'enabled'>('all');
   const [showAddMcpModal, setShowAddMcpModal] = useState(false);
   const [oauthBusyId, setOauthBusyId] = useState<string | null>(null);
+  const [testingMcpId, setTestingMcpId] = useState<string | null>(null);
   const [oauthError, setOauthError] = useState<string | null>(null);
   const [editingMcpId, setEditingMcpId] = useState<string | null>(null);
   const [editingMcpDesc, setEditingMcpDesc] = useState('');
@@ -88,13 +92,14 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
   const [expandedTriggers, setExpandedTriggers] = useState<Record<string, boolean>>({});
   const [copiedWebhookId, setCopiedWebhookId] = useState<string | null>(null);
 
-  const buildWebhookFullUrl = (schedule: string) => {
+  const buildWebhookFullUrl = (schedule: string, webhookSecret?: string | null) => {
     let s = schedule.trim().replace(/^(POST|GET|PUT|PATCH)\s+/i, '').trim();
-    if (/^https?:\/\//i.test(s)) return s;
+    const suffix = webhookSecret ? `?token=${encodeURIComponent(webhookSecret)}` : '';
+    if (/^https?:\/\//i.test(s)) return s.includes('?') ? s : `${s}${suffix}`;
     s = s.replace(/^\/+/, '');
     if (!s.toLowerCase().startsWith('hooks/')) s = `hooks/${s}`;
     const base = (publicUrl || (typeof window !== 'undefined' ? window.location.origin : '')).replace(/\/+$/, '');
-    return `${base}/${s}`;
+    return `${base}/${s}${suffix}`;
   };
 
   const openCreateTriggerModal = () => {
@@ -245,12 +250,14 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
                         {trg.type === 'webhook' && (
                           <div className="flex items-center gap-1.5 flex-wrap">
                             <code className="text-[11px] font-mono px-2 py-0.5 rounded bg-zinc-100 text-zinc-700 break-all">
-                              {buildWebhookFullUrl(trg.schedule)}
+                              {buildWebhookFullUrl(trg.schedule, trg.webhookSecret)}
                             </code>
                             <button
                               type="button"
                               onClick={() => {
-                                navigator.clipboard.writeText(buildWebhookFullUrl(trg.schedule));
+                                navigator.clipboard.writeText(
+                                  buildWebhookFullUrl(trg.schedule, trg.webhookSecret)
+                                );
                                 setCopiedWebhookId(trg.id);
                                 setTimeout(
                                   () => setCopiedWebhookId((prev) => (prev === trg.id ? null : prev)),
@@ -366,7 +373,7 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
 
                     <div className="flex items-center gap-2 shrink-0">
                       <a
-                        href={`https://${app.domain}`}
+                        href={`${app.ssl ? 'https://' : 'http://'}${app.domain}`}
                         target="_blank"
                         rel="noreferrer"
                         className="px-2.5 py-1.5 rounded-lg border border-zinc-200 hover:bg-zinc-50 text-xs text-zinc-700 flex items-center gap-1"
@@ -577,6 +584,29 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
                         )}
                         <button
                           type="button"
+                          disabled={testingMcpId === mcp.id}
+                          onClick={async () => {
+                            setOauthError(null);
+                            setTestingMcpId(mcp.id);
+                            try {
+                              await onTestMcp(mcp.id);
+                            } catch (err) {
+                              setOauthError(
+                                err instanceof Error ? err.message : 'Не удалось проверить MCP сервер.'
+                              );
+                            } finally {
+                              setTestingMcpId(null);
+                            }
+                          }}
+                          title="Проверить подключение и обновить список инструментов"
+                          className="p-1 text-zinc-400 hover:text-zinc-900 disabled:opacity-50 cursor-pointer shrink-0"
+                        >
+                          <RefreshCw
+                            className={`w-3.5 h-3.5 ${testingMcpId === mcp.id ? 'animate-spin' : ''}`}
+                          />
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => {
                             setEditingMcpId(mcp.id);
                             setEditingMcpDesc(mcp.description || '');
@@ -612,6 +642,7 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
 
       {showAddMcpModal && (
         <AddMcpModal
+          publicUrl={publicUrl}
           onClose={() => setShowAddMcpModal(false)}
           onAdd={onAddMcp}
         />

@@ -3,14 +3,20 @@ import { ExternalLink, KeyRound, Plus, Terminal, Trash2, X } from 'lucide-react'
 import type { McpServer } from '../types';
 import { Select } from './Select';
 
+export type AddMcpPayload = Omit<McpServer, 'id' | 'toolsCount' | 'status'> & {
+  headers?: Record<string, string>;
+  env?: Record<string, string>;
+};
+
 interface AddMcpModalProps {
+  publicUrl?: string;
   onClose: () => void;
-  onAdd: (mcp: Omit<McpServer, 'id' | 'toolsCount' | 'status'>) => void;
+  onAdd: (mcp: AddMcpPayload) => void;
 }
 
 type ModalTab = 'remote' | 'stdio' | 'json';
 
-export const AddMcpModal: React.FC<AddMcpModalProps> = ({ onClose, onAdd }) => {
+export const AddMcpModal: React.FC<AddMcpModalProps> = ({ publicUrl = '', onClose, onAdd }) => {
   const [tab, setTab] = useState<ModalTab>('remote');
 
   // Remote (Streamable HTTP / SSE)
@@ -47,6 +53,14 @@ export const AddMcpModal: React.FC<AddMcpModalProps> = ({ onClose, onAdd }) => {
   const handleSubmitRemote = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !url.trim()) return;
+    const hdrMap: Record<string, string> = {};
+    if (authType === 'headers') {
+      for (const h of headers) {
+        if (h.key.trim() && h.value.trim()) {
+          hdrMap[h.key.trim()] = h.value.trim();
+        }
+      }
+    }
     onAdd({
       name: name.trim(),
       description:
@@ -57,6 +71,7 @@ export const AddMcpModal: React.FC<AddMcpModalProps> = ({ onClose, onAdd }) => {
       transport,
       authType,
       endpoint: url.trim(),
+      headers: Object.keys(hdrMap).length > 0 ? hdrMap : undefined,
       enabled: true,
     });
     onClose();
@@ -65,6 +80,12 @@ export const AddMcpModal: React.FC<AddMcpModalProps> = ({ onClose, onAdd }) => {
   const handleSubmitStdio = (e: React.FormEvent) => {
     e.preventDefault();
     if (!stdioName.trim() || !command.trim()) return;
+    const envMap: Record<string, string> = {};
+    for (const ev of envVars) {
+      if (ev.key.trim()) {
+        envMap[ev.key.trim()] = ev.value;
+      }
+    }
     onAdd({
       name: stdioName.trim(),
       description: 'Локальный stdio-процесс на VPS',
@@ -72,6 +93,7 @@ export const AddMcpModal: React.FC<AddMcpModalProps> = ({ onClose, onAdd }) => {
       transport: 'stdio',
       authType: 'env',
       endpoint: `${command.trim()} ${args.trim()}`.trim(),
+      env: Object.keys(envMap).length > 0 ? envMap : undefined,
       enabled: true,
     });
     onClose();
@@ -88,18 +110,27 @@ export const AddMcpModal: React.FC<AddMcpModalProps> = ({ onClose, onAdd }) => {
         return;
       }
       for (const [key, cfg] of entries) {
-        const c = cfg as { url?: string; command?: string; args?: string[] };
+        const c = cfg as {
+          url?: string;
+          command?: string;
+          args?: string[];
+          headers?: Record<string, string>;
+          env?: Record<string, string>;
+        };
         if (c.url) {
+          const hasHdrs = c.headers && Object.keys(c.headers).length > 0;
           onAdd({
             name: key,
             description: 'Импортировано из JSON (Streamable HTTP)',
             category: 'Продуктивность',
             transport: 'http',
-            authType: 'oauth',
+            authType: hasHdrs ? 'headers' : 'oauth',
             endpoint: c.url,
+            headers: hasHdrs ? c.headers : undefined,
             enabled: true,
           });
         } else if (c.command) {
+          const hasEnv = c.env && Object.keys(c.env).length > 0;
           onAdd({
             name: key,
             description: 'Импортировано из JSON (stdio)',
@@ -107,6 +138,7 @@ export const AddMcpModal: React.FC<AddMcpModalProps> = ({ onClose, onAdd }) => {
             transport: 'stdio',
             authType: 'env',
             endpoint: [c.command, ...(c.args ?? [])].join(' '),
+            env: hasEnv ? c.env : undefined,
             enabled: true,
           });
         }
@@ -233,8 +265,13 @@ export const AddMcpModal: React.FC<AddMcpModalProps> = ({ onClose, onAdd }) => {
                     <p>
                       Бэкенд сам запросит <code className="font-mono">/.well-known/oauth-protected-resource</code>, зарегистрирует клиент (DCR) и откроет окно входа на сервисе.
                     </p>
-                    <div className="font-mono text-[10.5px] text-zinc-400">
-                      Redirect URI: https://vpbot.dev/api/mcp/oauth/callback
+                    <div className="font-mono text-[10.5px] text-zinc-400 break-all">
+                      Redirect URI:{' '}
+                      {(
+                        publicUrl ||
+                        (typeof window !== 'undefined' ? window.location.origin : 'http://localhost:8000')
+                      ).replace(/\/+$/, '')}
+                      /api/mcp/oauth/callback
                     </div>
                   </div>
                 )}

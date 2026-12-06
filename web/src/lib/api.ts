@@ -63,6 +63,7 @@ async function _consumeSseBody(
     onBlock?: (block: NonNullable<BotEntity['messages'][number]['blocks']>[number]) => void;
     onApproval?: (approval: NonNullable<BotEntity['messages'][number]['approval']>) => void;
     onSecretRequest?: (req: NonNullable<BotEntity['messages'][number]['secretRequest']>) => void;
+    onPlan?: (plan: BotEntity['plan']) => void;
     onTurnStart?: (payload: {
       messageId: string;
       senderBotId: string;
@@ -123,6 +124,8 @@ async function _consumeSseBody(
             opts.onApproval?.(ev.approval);
           } else if (ev.type === 'secret_request' && ev.secretRequest) {
             opts.onSecretRequest?.(ev.secretRequest);
+          } else if (ev.type === 'plan' && Array.isArray(ev.plan)) {
+            opts.onPlan?.(ev.plan);
           } else if (ev.type === 'done') {
             opts.onDone(ev);
           } else if (ev.type === 'error') {
@@ -297,7 +300,12 @@ export const api = {
       body: JSON.stringify({ content, isVoice, model }),
     }),
 
-  addMcp: (body: Omit<McpServer, 'id' | 'toolsCount' | 'status'>) =>
+  addMcp: (
+    body: Omit<McpServer, 'id' | 'toolsCount' | 'status'> & {
+      headers?: Record<string, string>;
+      env?: Record<string, string>;
+    }
+  ) =>
     req<McpServer & { tools?: unknown[]; error?: string | null }>('/api/mcp', {
       method: 'POST',
       body: JSON.stringify(body),
@@ -319,7 +327,10 @@ export const api = {
     }),
 
   testMcp: (mcpId: string) =>
-    req(`/api/mcp/${mcpId}/test`, { method: 'POST' }),
+    req<{ status: McpServer['status']; toolsCount: number; tools?: unknown[]; error?: string | null }>(
+      `/api/mcp/${mcpId}/test`,
+      { method: 'POST' }
+    ),
 
   startMcpOAuth: (mcpId: string, clientId?: string) =>
     req<{ authorizationUrl: string; state: string }>(`/api/mcp/${mcpId}/oauth/start`, {
@@ -341,6 +352,7 @@ export const api = {
       onBlock?: (block: NonNullable<BotEntity['messages'][number]['blocks']>[number]) => void;
       onApproval?: (approval: NonNullable<BotEntity['messages'][number]['approval']>) => void;
       onSecretRequest?: (req: NonNullable<BotEntity['messages'][number]['secretRequest']>) => void;
+      onPlan?: (plan: BotEntity['plan']) => void;
       onTurnStart?: (payload: {
         messageId: string;
         senderBotId: string;
@@ -408,6 +420,7 @@ export const api = {
       onBlock?: (block: NonNullable<BotEntity['messages'][number]['blocks']>[number]) => void;
       onApproval?: (approval: NonNullable<BotEntity['messages'][number]['approval']>) => void;
       onSecretRequest?: (req: NonNullable<BotEntity['messages'][number]['secretRequest']>) => void;
+      onPlan?: (plan: BotEntity['plan']) => void;
       onTurnStart?: (payload: {
         messageId: string;
         senderBotId: string;
@@ -539,6 +552,26 @@ export const api = {
   getConsoleSessions: (botId: string) =>
     req<BotEntity['consoleSessions']>(`/api/bots/${botId}/console/sessions`),
 
+  setConsoleControl: (botId: string, serverId: string, control: 'agent' | 'user') =>
+    req<{ ok: boolean; control: 'agent' | 'user' }>(
+      `/api/bots/${encodeURIComponent(botId)}/console/sessions/${encodeURIComponent(serverId)}/control`,
+      { method: 'POST', body: JSON.stringify({ control }) }
+    ),
+
+  closeConsoleSession: (botId: string, serverId: string) =>
+    req<{ ok: boolean; closed: boolean }>(
+      `/api/bots/${encodeURIComponent(botId)}/console/sessions/${encodeURIComponent(serverId)}`,
+      { method: 'DELETE' }
+    ),
+
+  getBotMessages: (botId: string, beforeId?: string, limit = 80) => {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (beforeId) params.set('before_id', beforeId);
+    return req<{ messages: BotEntity['messages']; hasMore: boolean }>(
+      `/api/bots/${encodeURIComponent(botId)}/messages?${params.toString()}`
+    );
+  },
+
   // Live Playwright Browser endpoints
   getBrowser: (botId: string) => req<BotEntity['browser']>(`/api/bots/${botId}/browser`),
 
@@ -629,6 +662,7 @@ export const api = {
     req<{
       approval: NonNullable<BotEntity['messages'][number]['approval']>;
       resultMessage?: BotEntity['messages'][number] | null;
+      continued?: boolean;
     }>(`/api/bots/${botId}/messages/${encodeURIComponent(messageId)}/approval`, {
       method: 'POST',
       body: JSON.stringify({ decision, editedCommand }),
@@ -644,6 +678,7 @@ export const api = {
     req<{
       secretRequest: NonNullable<BotEntity['messages'][number]['secretRequest']>;
       saved: boolean;
+      ephemeral?: boolean;
       ref?: string;
     }>(`/api/bots/${botId}/messages/${encodeURIComponent(messageId)}/secret`, {
       method: 'POST',

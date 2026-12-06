@@ -68,9 +68,12 @@ interface SettingsModalProps {
     providerId: string,
     config: ProviderReasoningConfig
   ) => void;
-  onAddVaultSecret: (secret: Omit<VaultSecret, 'id' | 'updatedAt'>) => void;
+  onAddVaultSecret: (
+    secret: Omit<VaultSecret, 'id' | 'updatedAt'> & { payload: Record<string, string> }
+  ) => void;
   onRemoveVaultSecret: (id: string) => void;
-  onAddServer: (srv: Omit<ServerNode, 'id' | 'status' | 'cpu' | 'ram' | 'disk'>) => void;
+  onServerCreated: (srv: ServerNode) => void;
+  onServerUpdated: (srv: ServerNode) => void;
   onRemoveServer: (id: string) => void;
   onConfigureServerWithBot: (hostName: string, hostAddr: string) => void;
   onClose: () => void;
@@ -124,7 +127,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onUpdateProviderReasoning,
   onAddVaultSecret,
   onRemoveVaultSecret,
-  onAddServer,
+  onServerCreated,
+  onServerUpdated,
   onRemoveServer,
   onConfigureServerWithBot,
   onClose,
@@ -205,9 +209,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     reader.readAsDataURL(file);
     e.target.value = '';
   };
-  const [whisperEndpoint, setWhisperEndpoint] = useState(
-    'https://api.groq.com/openai/v1/audio/transcriptions'
-  );
 
   const nav: { id: SettingsTab; label: string }[] = [
     { id: 'profile', label: 'Профиль' },
@@ -225,16 +226,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       .split(',')
       .map((d) => d.trim())
       .filter(Boolean);
+    const keyField = secRef.trim().toUpperCase();
+    const fields =
+      secKind === 'login'
+        ? ['login', 'password']
+        : secKind === 'ssh_key'
+        ? ['private_key']
+        : [keyField];
+    const payload: Record<string, string> =
+      secKind === 'login'
+        ? { login: secLogin.trim(), password: secSecretValue }
+        : secKind === 'ssh_key'
+        ? { private_key: secSecretValue }
+        : { [keyField]: secSecretValue };
     onAddVaultSecret({
       ref: secRef.trim(),
       kind: secKind,
       domains: domains.length > 0 ? domains : ['any'],
-      fields:
-        secKind === 'login'
-          ? ['login', 'password']
-          : secKind === 'ssh_key'
-          ? ['private_key']
-          : [secRef.trim().toUpperCase()],
+      fields,
+      payload,
     });
     setSecRef('');
     setSecDomains('');
@@ -283,7 +293,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             ))}
           </div>
           <div className="px-2.5 text-[11px] text-zinc-400 font-mono">
-            vpbot · PG16
+            vpbot · self-hosted
           </div>
         </div>
 
@@ -465,20 +475,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     ]}
                     onChange={(v) => onChangeFormulaCopyMode(v as FormulaCopyMode)}
                     className="w-full py-2"
-                  />
-                </div>
-
-                <div className="space-y-1.5 pt-3 border-t border-zinc-200/70">
-                  <label className="font-medium text-zinc-900 block">
-                    Голосовой ввод (Whisper ASR)
-                  </label>
-                  <p className="text-[11px] text-zinc-500">
-                    OpenAI-compatible эндпоинт для расшифровки голосовых команд.
-                  </p>
-                  <input
-                    value={whisperEndpoint}
-                    onChange={(e) => setWhisperEndpoint(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-zinc-200 font-mono focus:outline-none focus:border-zinc-400"
                   />
                 </div>
 
@@ -1408,7 +1404,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
       {showAddServerModal && (
         <AddServerModal
-          onAdd={onAddServer}
+          publicUrl={publicUrl}
+          onServerCreated={onServerCreated}
+          onServerUpdated={onServerUpdated}
           onConfigureWithBot={(hostName, hostAddr) => {
             onConfigureServerWithBot(hostName, hostAddr);
             onClose();
