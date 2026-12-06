@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.models import (
+    BotDocumentRow,
     BotRow,
     MessageRow,
     ProviderRow,
@@ -18,7 +19,11 @@ from app.models import (
     UserProfileRow,
 )
 from app.services.vault import vault_crypto
-from app.services.workspace import bot_workspace_dir, write_bot_file
+from app.services.workspace import (
+    bot_workspace_dir,
+    migrate_legacy_bot_files_to_db,
+    write_bot_file,
+)
 
 
 def mask_key(key: str) -> str:
@@ -124,6 +129,7 @@ async def seed_database(db: AsyncSession) -> None:
         await db.flush()
 
         await db.execute(update(MessageRow).where(MessageRow.bot_id == "bot-batya").values(bot_id="main"))
+        await db.execute(update(BotDocumentRow).where(BotDocumentRow.bot_id == "bot-batya").values(bot_id="main"))
         await db.execute(update(TriggerRuleRow).where(TriggerRuleRow.bot_id == "bot-batya").values(bot_id="main"))
         await db.execute(update(UsageEventRow).where(UsageEventRow.bot_id == "bot-batya").values(bot_id="main"))
 
@@ -142,24 +148,6 @@ async def seed_database(db: AsyncSession) -> None:
     existing_bot = (await db.execute(select(BotRow).limit(1))).scalar_one_or_none()
     if not existing_bot:
         main_dir = bot_workspace_dir("main")
-        write_bot_file(
-            "main",
-            "SOUL.md",
-            (
-                "# Main Orchestrator\n\n"
-                "You are the main personal orchestrator in vpbot.\n"
-                "- Answer concisely and practically in the user's language.\n"
-                "- You can manage memory files, configure MCP servers, inspect hosts, "
-                "and run commands when the user asks.\n"
-                "- Always explain risky actions clearly before executing them.\n"
-            ),
-        )
-        write_bot_file(
-            "main",
-            "MEMORY.md",
-            "# Long-Term Memory\n\n- Connected to live vpbot FastAPI + LangChain backend.\n",
-        )
-
         db.add(
             BotRow(
                 id="main",
@@ -181,8 +169,37 @@ async def seed_database(db: AsyncSession) -> None:
                 mcp_ids_json="[]",
                 server_ids_json=json.dumps(["srv-local"]),
                 vault_ids_json="[]",
-                browser_engine="patchright-chromium",
+                browser_engine="chromium-stealth",
             )
+        )
+        await db.flush()
+        await write_bot_file(
+            db,
+            "main",
+            "SOUL.md",
+            (
+                "# Main Orchestrator\n\n"
+                "You are the main personal orchestrator in vpbot.\n"
+                "- Answer concisely and practically in the user's language.\n"
+                "- You can manage memory, configure MCP servers, inspect hosts, "
+                "and run commands when the user asks.\n"
+                "- Always explain risky actions clearly before executing them.\n"
+            ),
+            commit=False,
+        )
+        await write_bot_file(
+            db,
+            "main",
+            "RULES.md",
+            "# Bot Rules\n\n- Follow global RULES.md.\n",
+            commit=False,
+        )
+        await write_bot_file(
+            db,
+            "main",
+            "MEMORY.md",
+            "# Long-Term Memory\n\n- Connected to live vpbot FastAPI + LangChain backend.\n",
+            commit=False,
         )
         db.add(
             MessageRow(
@@ -193,6 +210,9 @@ async def seed_database(db: AsyncSession) -> None:
                 content="Бэкенд подключён. Добавь провайдера в Настройки → Провайдеры и пиши любую задачу.",
             )
         )
+
+    # One-time migration of any legacy *.md files on disk into PostgreSQL bot_documents
+    await migrate_legacy_bot_files_to_db(db)
 
     # Reset any bots left in 'working' state from a previous interrupted server run
     await db.execute(update(BotRow).where(BotRow.status == "working").values(status="idle"))

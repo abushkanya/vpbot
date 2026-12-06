@@ -39,7 +39,7 @@ from app.services.llm import ALL_REASONING_LEVELS, default_reasoning_config, par
 from app.services.pty_hub import pty_hub
 from app.services.runs import list_subagents, pending_delegations
 from app.services.vault import vault_crypto
-from app.services.workspace import list_bot_files
+from app.services.workspace import list_all_bot_files_map
 
 router = APIRouter(prefix="/api", tags=["workspace"])
 
@@ -86,6 +86,7 @@ def serialize_bot(
     bot_map: dict[str, BotRow] | None = None,
     tz_name: str = "Asia/Tokyo",
     has_more_messages: bool = False,
+    memory_files: list[dict[str, str]] | None = None,
 ) -> dict:
     raw_members = json.loads(b.members_json) if b.members_json else None
     hydrated_members = None
@@ -172,7 +173,7 @@ def serialize_bot(
         "hasMoreMessages": has_more_messages,
         "plan": json.loads(b.plan_json) if b.plan_json else [],
         "subagents": list_subagents(b.id),
-        "memoryFiles": list_bot_files(b.id),
+        "memoryFiles": memory_files if memory_files is not None else [],
         "browser": browser_state
         or {
             "active": False,
@@ -227,6 +228,7 @@ async def bootstrap(
 
     bot_map = {b.id: b for b in bots}
     bot_name_map = {b.id: b.name for b in bots}
+    docs_by_bot = await list_all_bot_files_map(db)
     serialized_bots = []
     for b in bots:
         br_state = await browser_manager.get_state(b.id)
@@ -239,6 +241,7 @@ async def bootstrap(
                 bot_map=bot_map,
                 tz_name=(profile.timezone if profile else "") or "Asia/Tokyo",
                 has_more_messages=has_more_by_bot.get(b.id, False),
+                memory_files=docs_by_bot.get(b.id, []),
             )
         )
 

@@ -52,9 +52,6 @@ async def create_bot(body: BotCreateIn, db: AsyncSession = Depends(get_db)) -> d
     bid = f"{'grp' if body.kind == 'group' else 'bot'}-{int(time.time() * 1000)}"
     initials = "".join(w[0].upper() for w in body.name.strip().split()[:2]) or "B"
     ws_dir = bot_workspace_dir(bid)
-    write_bot_file(bid, "SOUL.md", f"# {body.name.strip()}\n\nRole: {body.role.strip()}\n")
-    write_bot_file(bid, "RULES.md", "# Bot Rules\n\n- Follow global RULES.md.\n")
-    write_bot_file(bid, "MEMORY.md", "# Long-Term Memory\n\n")
 
     members_json: str | None = None
     room_responder_json: str | None = None
@@ -105,6 +102,10 @@ async def create_bot(body: BotCreateIn, db: AsyncSession = Depends(get_db)) -> d
         vault_ids_json="[]",
     )
     db.add(row)
+    await db.flush()
+    await write_bot_file(db, bid, "SOUL.md", f"# {body.name.strip()}\n\nRole: {body.role.strip()}\n", commit=False)
+    await write_bot_file(db, bid, "RULES.md", "# Bot Rules\n\n- Follow global RULES.md.\n", commit=False)
+    await write_bot_file(db, bid, "MEMORY.md", "# Long-Term Memory\n\n", commit=False)
     welcome = MessageRow(
         id=f"init-{int(time.time() * 1000)}",
         bot_id=bid,
@@ -116,7 +117,14 @@ async def create_bot(body: BotCreateIn, db: AsyncSession = Depends(get_db)) -> d
     await db.commit()
 
     prov = await db.get(ProviderRow, row.provider_id)
-    return serialize_bot(row, [welcome], prov.name if prov else "Default", bot_map=bot_map)
+    mem_files = await list_bot_files(db, row.id)
+    return serialize_bot(
+        row,
+        [welcome],
+        prov.name if prov else "Default",
+        bot_map=bot_map,
+        memory_files=mem_files,
+    )
 
 
 @router.patch("/{bot_id}")
@@ -226,8 +234,8 @@ async def save_bot_file(
     row = await db.get(BotRow, bot_id)
     if not row:
         raise HTTPException(404, "Bot not found")
-    write_bot_file(bot_id, filename, body.content)
-    return {"files": list_bot_files(bot_id)}
+    await write_bot_file(db, bot_id, filename, body.content)
+    return {"files": await list_bot_files(db, bot_id)}
 
 
 @router.delete("/{bot_id}/files/{filename}")
@@ -239,8 +247,8 @@ async def remove_bot_file(
     row = await db.get(BotRow, bot_id)
     if not row:
         raise HTTPException(404, "Bot not found")
-    delete_bot_file(bot_id, filename)
-    return {"files": list_bot_files(bot_id)}
+    await delete_bot_file(db, bot_id, filename)
+    return {"files": await list_bot_files(db, bot_id)}
 
 
 @router.post("/{bot_id}/access/{kind}/{target_id}/toggle")
@@ -314,7 +322,7 @@ async def send_message(
             },
             "assistantMessage": reply,
             "summaryStatus": bot.summary_status,
-            "memoryFiles": list_bot_files(bot.id),
+            "memoryFiles": await list_bot_files(db, bot.id),
         }
     except Exception as exc:
         bot.status = "error"
@@ -373,7 +381,8 @@ async def send_message_stream(
                 if not stream_bot:
                     return
                 clear_msg = await clear_bot_context(stream_db, stream_bot, model_override=body.model)
-                yield f"data: {json.dumps({'type': 'done', 'assistantMessage': clear_msg, 'summaryStatus': stream_bot.summary_status, 'memoryFiles': list_bot_files(stream_bot.id)}, ensure_ascii=False)}\n\n"
+                mem_files = await list_bot_files(stream_db, stream_bot.id)
+                yield f"data: {json.dumps({'type': 'done', 'assistantMessage': clear_msg, 'summaryStatus': stream_bot.summary_status, 'memoryFiles': mem_files}, ensure_ascii=False)}\n\n"
 
         return StreamingResponse(clear_gen(), media_type="text/event-stream", headers=_SSE_HEADERS)
 
@@ -400,7 +409,8 @@ async def send_message_stream(
                         "timestamp": "",
                         "content": res.get("reason", "Компакция не требуется."),
                     }
-                    yield f"data: {json.dumps({'type': 'done', 'assistantMessage': cp_msg, 'summaryStatus': stream_bot.summary_status, 'memoryFiles': list_bot_files(stream_bot.id)}, ensure_ascii=False)}\n\n"
+                    mem_files = await list_bot_files(stream_db, stream_bot.id)
+                    yield f"data: {json.dumps({'type': 'done', 'assistantMessage': cp_msg, 'summaryStatus': stream_bot.summary_status, 'memoryFiles': mem_files}, ensure_ascii=False)}\n\n"
                 except Exception as exc:
                     err_text = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
                     yield f"data: {json.dumps({'type': 'error', 'message': err_text}, ensure_ascii=False)}\n\n"

@@ -83,7 +83,8 @@ async def _run_local_command(command: str, cwd: str | None = None, timeout: int 
     return proc.returncode or 0, text[:6000]
 
 
-def _build_system_prompt(
+async def _build_system_prompt(
+    db: AsyncSession,
     bot: BotRow,
     profile: UserProfileRow | None,
     allowed_servers: list[ServerHostRow],
@@ -92,11 +93,11 @@ def _build_system_prompt(
     other_bots: list[BotRow] | None = None,
 ) -> str:
     """Assemble a cache-friendly system prompt: stable prefix first, volatile memory & topic index last."""
-    soul = read_bot_file(bot.id, "SOUL.md").strip()
-    bot_rules = read_bot_file(bot.id, "RULES.md").strip()
-    raw_memory = read_bot_file(bot.id, "MEMORY.md").strip()
+    soul = (await read_bot_file(db, bot.id, "SOUL.md")).strip()
+    bot_rules = (await read_bot_file(db, bot.id, "RULES.md")).strip()
+    raw_memory = (await read_bot_file(db, bot.id, "MEMORY.md")).strip()
     memory, _ = prune_expired_lines(raw_memory)
-    topic_index = build_topic_index(bot.id).strip()
+    topic_index = (await build_topic_index(db, bot.id)).strip()
 
     servers_desc = ", ".join(f"{s.name} ({s.connection_type}/{s.shell})" for s in allowed_servers) or "none"
     enabled_mcps = [m for m in attached_mcps if m.enabled]
@@ -295,30 +296,33 @@ async def _build_tools(
         _append_audit_log(bot, message_id, entry)
 
     @tool
-    def list_my_files() -> str:
-        """List markdown memory, rules, and topic files in this bot's workspace."""
+    async def list_my_files() -> str:
+        """List markdown memory, rules, and topic documents stored for this bot."""
         t0 = time.perf_counter()
-        files = list_bot_files(bot.id)
-        out = "\n".join(f"- {f['name']} ({len(f['content'])} bytes)" for f in files) or "No files"
+        async with async_session_factory() as tool_db:
+            files = await list_bot_files(tool_db, bot.id)
+        out = "\n".join(f"- {f['name']} ({len(f['content'])} bytes)" for f in files) or "No documents"
         _log("workspace.list_files", "system", bot.id, out, int((time.perf_counter() - t0) * 1000))
         return out
 
     @tool
-    def read_my_file(filename: str) -> str:
-        """Read a markdown file (SOUL.md, RULES.md, MEMORY.md, or topic file) from this bot's workspace."""
+    async def read_my_file(filename: str) -> str:
+        """Read a markdown document (SOUL.md, RULES.md, MEMORY.md, or topic note) from this bot's storage."""
         t0 = time.perf_counter()
-        content = read_bot_file(bot.id, filename)
-        out = content or f"File {filename} is empty or does not exist."
+        async with async_session_factory() as tool_db:
+            content = await read_bot_file(tool_db, bot.id, filename)
+        out = content or f"Document {filename} is empty or does not exist."
         _log("workspace.read_file", "system", filename, out, int((time.perf_counter() - t0) * 1000))
         return out
 
     @tool
-    def write_my_file(filename: str, content: str) -> str:
-        """Write or update a markdown file (SOUL.md, RULES.md, MEMORY.md, or a topic file) in this bot's workspace. Prefer memory_remember for appending individual facts to MEMORY.md or topic files."""
+    async def write_my_file(filename: str, content: str) -> str:
+        """Write or update a markdown document (SOUL.md, RULES.md, MEMORY.md, or a topic note). Prefer memory_remember for appending individual facts to MEMORY.md or topic notes."""
         t0 = time.perf_counter()
         clean_content = _scrub(content)
         try:
-            info = write_bot_file(bot.id, filename, clean_content, max_kb=bot.memory_limit_kb or 64)
+            async with async_session_factory() as tool_db:
+                info = await write_bot_file(tool_db, bot.id, filename, clean_content, max_kb=bot.memory_limit_kb or 64)
             out = f"Saved {info['name']} ({len(clean_content)} chars)"
             _log("workspace.write_file", "system", filename, out, int((time.perf_counter() - t0) * 1000))
             return out
@@ -328,27 +332,30 @@ async def _build_tools(
             return err
 
     @tool
-    def delete_my_file(filename: str) -> str:
-        """Delete an obsolete topic markdown file from this bot's workspace (SOUL.md, RULES.md, and MEMORY.md are protected and cannot be deleted)."""
+    async def delete_my_file(filename: str) -> str:
+        """Delete an obsolete topic note from this bot's storage (SOUL.md, RULES.md, and MEMORY.md are protected and cannot be deleted)."""
         t0 = time.perf_counter()
-        ok = delete_bot_file(bot.id, filename)
-        out = f"Deleted topic file '{filename}'." if ok else f"Could not delete '{filename}' (not found or protected core file)."
+        async with async_session_factory() as tool_db:
+            ok = await delete_bot_file(tool_db, bot.id, filename)
+        out = f"Deleted topic '{filename}'." if ok else f"Could not delete '{filename}' (not found or protected core document)."
         _log("workspace.delete_file", "system", filename, out, int((time.perf_counter() - t0) * 1000), "done" if ok else "error")
         return out
 
     @tool
-    def memory_remember(fact: str, topic: str = "", aliases: str = "", until: str = "") -> str:
-        """Safely append a dated, deduplicated fact to MEMORY.md (if topic is empty) or a topic file `<topic>.md` (with optional comma-separated aliases for YAML frontmatter and optional `until='YYYY-MM-DD'` auto-expiry). Never overwrites existing memory."""
+    async def memory_remember(fact: str, topic: str = "", aliases: str = "", until: str = "") -> str:
+        """Safely append a dated, deduplicated fact to MEMORY.md (if topic is empty) or a topic note `<topic>.md` (with optional comma-separated aliases for YAML frontmatter and optional `until='YYYY-MM-DD'` auto-expiry). Never overwrites existing memory."""
         t0 = time.perf_counter()
         alias_list = [a.strip() for a in aliases.split(",") if a.strip()] if aliases else []
-        res = append_memory_entry(
-            bot.id,
-            fact=_scrub(fact),
-            topic=topic,
-            aliases=alias_list,
-            until=until,
-            max_kb=bot.memory_limit_kb or 64,
-        )
+        async with async_session_factory() as tool_db:
+            res = await append_memory_entry(
+                tool_db,
+                bot.id,
+                fact=_scrub(fact),
+                topic=topic,
+                aliases=alias_list,
+                until=until,
+                max_kb=bot.memory_limit_kb or 64,
+            )
         dur = int((time.perf_counter() - t0) * 1000)
         if not res.get("ok"):
             err = str(res.get("error", "Failed to save memory."))
@@ -362,10 +369,11 @@ async def _build_tools(
         return out
 
     @tool
-    def memory_forget(query: str, filename: str = "") -> str:
-        """Remove memory lines matching `query` from MEMORY.md and topic files (or a single specified file). Never touches SOUL.md or RULES.md."""
+    async def memory_forget(query: str, filename: str = "") -> str:
+        """Remove memory lines matching `query` from MEMORY.md and topic notes (or a single specified document). Never touches SOUL.md or RULES.md."""
         t0 = time.perf_counter()
-        res = forget_memory_entries(bot.id, query=query, filename=filename)
+        async with async_session_factory() as tool_db:
+            res = await forget_memory_entries(tool_db, bot.id, query=query, filename=filename)
         dur = int((time.perf_counter() - t0) * 1000)
         if res.get("error"):
             _log("memory.forget", "system", query, res["error"], dur, "error")
@@ -375,10 +383,11 @@ async def _build_tools(
         return out
 
     @tool
-    def memory_search(query: str) -> str:
-        """Search across MEMORY.md and all topic files (matching titles, YAML aliases, and content) for a keyword or phrase."""
+    async def memory_search(query: str) -> str:
+        """Search across MEMORY.md and all topic notes (matching titles, YAML aliases, and content) for a keyword or phrase."""
         t0 = time.perf_counter()
-        hits = search_bot_memory(bot.id, query=query)
+        async with async_session_factory() as tool_db:
+            hits = await search_bot_memory(tool_db, bot.id, query=query)
         dur = int((time.perf_counter() - t0) * 1000)
         if not hits:
             out = f"No memory matches for '{query}'."
@@ -1568,9 +1577,6 @@ async def _build_tools(
             bid = f"bot-{int(time.time() * 1000)}"
             ws = Path(workspace_dir).expanduser() if workspace_dir.strip() else bot_workspace_dir(bid)
             ws.mkdir(parents=True, exist_ok=True)
-            write_bot_file(bid, "SOUL.md", soul_md or f"# {name}\n\nRole: {role}\n")
-            write_bot_file(bid, "RULES.md", rules_md or "# Bot Rules\n\n- Follow global RULES.md.\n")
-            write_bot_file(bid, "MEMORY.md", "# Long-Term Memory\n\n")
 
             chosen_shape = avatar_shape.strip().lower()
             if chosen_shape not in _AVATAR_SHAPES:
@@ -1619,6 +1625,10 @@ async def _build_tools(
                     vault_ids_json=json.dumps(vault_ids),
                 )
                 tool_db.add(new_bot)
+                await tool_db.flush()
+                await write_bot_file(tool_db, bid, "SOUL.md", soul_md or f"# {name}\n\nRole: {role}\n", commit=False)
+                await write_bot_file(tool_db, bid, "RULES.md", rules_md or "# Bot Rules\n\n- Follow global RULES.md.\n", commit=False)
+                await write_bot_file(tool_db, bid, "MEMORY.md", "# Long-Term Memory\n\n", commit=False)
                 tool_db.add(
                     MessageRow(
                         id=f"init-{int(time.time() * 1000)}",
@@ -1699,9 +1709,9 @@ async def _build_tools(
                         v_ids = [v.id for v in all_v if v.ref.lower() in wanted or v.id.lower() in wanted]
                         target.vault_ids_json = json.dumps(v_ids)
                 if soul_md.strip():
-                    write_bot_file(target.id, "SOUL.md", soul_md)
+                    await write_bot_file(tool_db, target.id, "SOUL.md", soul_md, commit=False)
                 if rules_md.strip():
-                    write_bot_file(target.id, "RULES.md", rules_md)
+                    await write_bot_file(tool_db, target.id, "RULES.md", rules_md, commit=False)
                 await tool_db.commit()
                 t_name, t_id = target.name, target.id
             out = f"Updated bot '{t_name}' (id={t_id})."
@@ -1739,9 +1749,6 @@ async def _build_tools(
             gid = f"grp-{int(time.time() * 1000)}"
             ws = Path(workspace_dir).expanduser() if workspace_dir.strip() else bot_workspace_dir(gid)
             ws.mkdir(parents=True, exist_ok=True)
-            write_bot_file(gid, "SOUL.md", f"# {name}\n\nGroup room mission: {role}\n")
-            write_bot_file(gid, "RULES.md", "# Room Rules\n\n- Collaborate concisely.\n")
-            write_bot_file(gid, "MEMORY.md", "# Shared Room Memory\n\n")
 
             colors = ["#60A5FA", "#34D399", "#F472B6", "#FBBF24", "#A78BFA"]
             shapes = ["brain", "rocket", "shield", "cat", "star"]
@@ -1798,6 +1805,10 @@ async def _build_tools(
                     vault_ids_json="[]",
                 )
                 tool_db.add(grp)
+                await tool_db.flush()
+                await write_bot_file(tool_db, gid, "SOUL.md", f"# {name}\n\nGroup room mission: {role}\n", commit=False)
+                await write_bot_file(tool_db, gid, "RULES.md", "# Room Rules\n\n- Collaborate concisely.\n", commit=False)
+                await write_bot_file(tool_db, gid, "MEMORY.md", "# Shared Room Memory\n\n", commit=False)
                 tool_db.add(
                     MessageRow(
                         id=f"init-{int(time.time() * 1000)}",
@@ -2080,8 +2091,8 @@ async def _prepare_turn_context(
         all_bots_rows = (await db.execute(select(BotRow))).scalars().all()
         other_bots = [b for b in all_bots_rows if b.id != bot.id]
 
-    system_prompt = _build_system_prompt(
-        bot, profile, allowed_servers, attached_mcps, checkpoint_text, other_bots=other_bots
+    system_prompt = await _build_system_prompt(
+        db, bot, profile, allowed_servers, attached_mcps, checkpoint_text, other_bots=other_bots
     )
     if room_system_extra:
         system_prompt = f"{system_prompt}\n{room_system_extra}"
@@ -2486,6 +2497,8 @@ async def stream_bot_turn(
             bot.summary_status = _clean_summary(reply_text)
         saved = True
 
+        async with async_session_factory() as doc_db:
+            fresh_memory_files = await list_bot_files(doc_db, target_chat_id)
         yield {
             "type": "done",
             "assistantMessage": {
@@ -2507,7 +2520,7 @@ async def stream_bot_turn(
                 "completedPlan": pending_ui.get("completedPlan"),
             },
             "summaryStatus": bot.summary_status,
-            "memoryFiles": list_bot_files(target_chat_id),
+            "memoryFiles": fresh_memory_files,
         }
     finally:
         # Update the already-created MessageRow cleanly on Stop/abort (or remove it if truly empty)

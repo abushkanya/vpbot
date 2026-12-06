@@ -252,7 +252,7 @@ async def stream_room_turn(
                 "content": sys_msg.content,
             },
             "summaryStatus": room.summary_status,
-            "memoryFiles": list_bot_files(room.id),
+            "memoryFiles": await list_bot_files(db, room.id),
         }
         return
 
@@ -284,7 +284,7 @@ async def stream_room_turn(
             "type": "done",
             "assistantMessage": None,
             "summaryStatus": room.summary_status,
-            "memoryFiles": list_bot_files(room.id),
+            "memoryFiles": await list_bot_files(db, room.id),
         }
         return
 
@@ -372,7 +372,7 @@ async def stream_room_turn(
             "type": "done",
             "assistantMessage": last_assistant_msg,
             "summaryStatus": final_summary,
-            "memoryFiles": list_bot_files(room.id),
+            "memoryFiles": await list_bot_files(db, room.id),
         }
     finally:
         room_row = await db.get(BotRow, room.id)

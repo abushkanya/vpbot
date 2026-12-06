@@ -1,30 +1,42 @@
-"""Filesystem management for per-bot markdown files (SOUL.md, RULES.md, MEMORY.md, topic files).
+"""PostgreSQL storage for per-bot markdown documents (SOUL.md, RULES.md, MEMORY.md, topic notes).
 
-Modeled after OpenMausBot's memory-store.ts & memory-topics.ts:
-- YAML frontmatter (`title`, `description`, `aliases`) on topic files.
-- Rich topic index for the system prompt.
-- Safe append/dedupe/expiry (`[until YYYY-MM-DD]`) and targeted forget without overwriting files.
-- Memory search across MEMORY.md and all topic files (including aliases).
-- Atomic writes and per-bot `memory_limit_kb` enforcement.
+Features:
+- Stored in PostgreSQL (`bot_documents` table) rather than on disk, so bots cannot accidentally delete their own persona/rules/memory via shell commands.
+- YAML frontmatter (`title`, `description`, `aliases`) on topic notes.
+- Compact topic index for the system prompt.
+- Safe append/dedupe/expiry (`[until YYYY-MM-DD]`) and targeted forget without overwriting docs.
+- Memory search across MEMORY.md and all topic notes (including aliases).
+- Per-bot `memory_limit_kb` enforcement and one-time legacy disk migration.
 """
 
 from datetime import datetime
-import os
 from pathlib import Path
 import re
 from typing import Any
 
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.config import settings
+from app.models import BotDocumentRow, BotRow, utcnow
 
 CORE_FILES = {"SOUL.MD", "RULES.MD", "MEMORY.MD"}
+_CORE_CANONICAL = {
+    "SOUL.MD": "SOUL.md",
+    "RULES.MD": "RULES.md",
+    "MEMORY.MD": "MEMORY.md",
+}
+_CORE_ORDER = {"SOUL.md": 0, "RULES.md": 1, "MEMORY.md": 2}
 _UNTIL_RE = re.compile(r"\[until\s+(\d{4}-\d{2}-\d{2})\]", re.IGNORECASE)
 
 
 def sanitize_filename(name: str) -> str:
     clean = Path(name).name.strip()
+    if not clean:
+        clean = "notes.md"
     if not clean.lower().endswith(".md"):
         clean = f"{clean}.md"
-    return clean
+    return _CORE_CANONICAL.get(clean.upper(), clean)
 
 
 def sanitize_topic_name(raw: str) -> str:
@@ -36,16 +48,21 @@ def sanitize_topic_name(raw: str) -> str:
 
 
 def bot_workspace_dir(bot_id: str) -> Path:
+    """Working directory on disk for uploads, artifacts, and shell cwd (NOT for SOUL/RULES/MEMORY)."""
     safe_id = "".join(ch for ch in bot_id if ch.isalnum() or ch in ("-", "_")) or "bot"
     path = settings.bots_dir / safe_id
     path.mkdir(parents=True, exist_ok=True)
     return path
 
 
-def _write_atomic(target: Path, content: str) -> None:
-    tmp = target.with_suffix(target.suffix + ".tmp")
-    tmp.write_text(content, encoding="utf-8")
-    os.replace(tmp, target)
+def serialize_bot_document(doc: BotDocumentRow) -> dict[str, str]:
+    updated = doc.updated_at.strftime("%H:%M") if doc.updated_at else ""
+    return {
+        "name": doc.name,
+        "path": f"db://{doc.bot_id}/{doc.name}",
+        "updatedAt": updated,
+        "content": doc.content or "",
+    }
 
 
 def parse_topic_header(text: str) -> dict[str, Any]:
@@ -101,69 +118,102 @@ def prune_expired_lines(text: str, today: str | None = None) -> tuple[str, int]:
     return "\n".join(kept), removed
 
 
-def list_bot_files(bot_id: str) -> list[dict[str, str]]:
-    root = bot_workspace_dir(bot_id)
-    order = {"SOUL.md": 0, "RULES.md": 1, "MEMORY.md": 2}
-    files: list[dict[str, str]] = []
-    for p in sorted(root.glob("*.md"), key=lambda x: (order.get(x.name, 99), x.name)):
-        stat = p.stat()
-        updated = datetime.fromtimestamp(stat.st_mtime).strftime("%H:%M")
-        files.append(
-            {
-                "name": p.name,
-                "path": str(p),
-                "updatedAt": updated,
-                "content": p.read_text(encoding="utf-8", errors="replace"),
-            }
-        )
-    return files
+def _sort_docs(docs: list[BotDocumentRow]) -> list[BotDocumentRow]:
+    return sorted(docs, key=lambda d: (_CORE_ORDER.get(d.name, 99), d.name))
 
 
-def build_topic_index(bot_id: str, max_chars: int = 2000) -> str:
-    """Build a compact OpenMausBot-style index of topic .md files (title, description, aliases)."""
-    root = bot_workspace_dir(bot_id)
+async def list_bot_files(db: AsyncSession, bot_id: str) -> list[dict[str, str]]:
+    rows = (
+        await db.execute(select(BotDocumentRow).where(BotDocumentRow.bot_id == bot_id))
+    ).scalars().all()
+    return [serialize_bot_document(r) for r in _sort_docs(list(rows))]
+
+
+async def list_all_bot_files_map(db: AsyncSession) -> dict[str, list[dict[str, str]]]:
+    """Bulk-load all bot documents in a single query for /api/bootstrap."""
+    rows = (await db.execute(select(BotDocumentRow))).scalars().all()
+    grouped: dict[str, list[BotDocumentRow]] = {}
+    for r in rows:
+        grouped.setdefault(r.bot_id, []).append(r)
+    return {
+        bid: [serialize_bot_document(d) for d in _sort_docs(docs)]
+        for bid, docs in grouped.items()
+    }
+
+
+async def build_topic_index(db: AsyncSession, bot_id: str, max_chars: int = 2000) -> str:
+    """Build a compact index of topic notes stored in PostgreSQL (title, description, aliases)."""
+    rows = (
+        await db.execute(select(BotDocumentRow).where(BotDocumentRow.bot_id == bot_id))
+    ).scalars().all()
     lines: list[str] = []
     total = 0
-    for p in sorted(root.glob("*.md"), key=lambda x: x.name):
-        if p.name.upper() in CORE_FILES:
+    for doc in sorted(rows, key=lambda d: d.name):
+        if doc.name.upper() in CORE_FILES:
             continue
-        text = p.read_text(encoding="utf-8", errors="replace")
-        hdr = parse_topic_header(text)
+        hdr = parse_topic_header(doc.content or "")
         about = " — ".join(x for x in (hdr["title"], hdr["description"]) if x)
         also = f" (also: {', '.join(hdr['aliases'])})" if hdr["aliases"] else ""
-        entry = f"- {p.name}" + (f" — {about}" if about else "") + also
+        entry = f"- {doc.name}" + (f" — {about}" if about else "") + also
         if total + len(entry) + 1 > max_chars:
-            lines.append("- ...(more topic files available via list_my_files / memory_search)")
+            lines.append("- ...(more topics available via memory_action(action='list_topics' | 'search'))")
             break
         lines.append(entry)
         total += len(entry) + 1
     return "\n".join(lines)
 
 
-def read_bot_file(bot_id: str, filename: str) -> str:
-    root = bot_workspace_dir(bot_id)
-    target = root / sanitize_filename(filename)
-    if not target.exists():
-        return ""
-    return target.read_text(encoding="utf-8", errors="replace")
+async def read_bot_file(db: AsyncSession, bot_id: str, filename: str) -> str:
+    safe_name = sanitize_filename(filename)
+    doc = (
+        await db.execute(
+            select(BotDocumentRow).where(
+                BotDocumentRow.bot_id == bot_id,
+                BotDocumentRow.name == safe_name,
+            )
+        )
+    ).scalar_one_or_none()
+    return (doc.content or "") if doc else ""
 
 
-def write_bot_file(bot_id: str, filename: str, content: str, max_kb: int = 0) -> dict[str, str]:
-    root = bot_workspace_dir(bot_id)
+async def write_bot_file(
+    db: AsyncSession,
+    bot_id: str,
+    filename: str,
+    content: str,
+    max_kb: int = 0,
+    *,
+    commit: bool = True,
+) -> dict[str, str]:
     safe_name = sanitize_filename(filename)
     if max_kb and len(content.encode("utf-8")) > max_kb * 1024:
-        raise ValueError(f"File '{safe_name}' exceeds bot memory limit ({max_kb} KB).")
-    target = root / safe_name
-    _write_atomic(target, content)
-    return {
-        "name": safe_name,
-        "path": str(target),
-        "updatedAt": datetime.now().strftime("%H:%M"),
-        "content": content,
-    }
+        raise ValueError(f"Document '{safe_name}' exceeds bot memory limit ({max_kb} KB).")
+
+    doc = (
+        await db.execute(
+            select(BotDocumentRow).where(
+                BotDocumentRow.bot_id == bot_id,
+                BotDocumentRow.name == safe_name,
+            )
+        )
+    ).scalar_one_or_none()
+    now = utcnow()
+    if doc is None:
+        doc = BotDocumentRow(bot_id=bot_id, name=safe_name, content=content, updated_at=now)
+        db.add(doc)
+    else:
+        doc.content = content
+        doc.updated_at = now
+
+    if commit:
+        await db.commit()
+    else:
+        await db.flush()
+    return serialize_bot_document(doc)
 
 
-def append_memory_entry(
+async def append_memory_entry(
+    db: AsyncSession,
     bot_id: str,
     fact: str,
     topic: str = "",
@@ -171,19 +221,15 @@ def append_memory_entry(
     until: str = "",
     max_kb: int = 64,
 ) -> dict[str, Any]:
-    """Safely append a deduplicated dated memory bullet to MEMORY.md or a topic file."""
+    """Safely append a deduplicated dated memory bullet to MEMORY.md or a topic note in PostgreSQL."""
     clean_fact = " ".join(fact.split()).strip()[:500]
     if not clean_fact:
         return {"ok": False, "error": "Empty fact."}
 
     fname = sanitize_topic_name(topic) if topic.strip() else "MEMORY.md"
-    root = bot_workspace_dir(bot_id)
-    target = root / fname
-
-    existing = target.read_text(encoding="utf-8", errors="replace") if target.exists() else ""
+    existing = await read_bot_file(db, bot_id, fname)
     existing, pruned = prune_expired_lines(existing)
 
-    # Deduplicate against existing lines
     needle = clean_fact.lower()
     if any(needle in ln.lower() for ln in existing.splitlines()):
         return {"ok": True, "duplicate": True, "filename": fname, "pruned": pruned}
@@ -206,83 +252,145 @@ def append_memory_entry(
     if max_kb and len(next_text.encode("utf-8")) > max_kb * 1024:
         return {
             "ok": False,
-            "error": f"'{fname}' would exceed memory limit ({max_kb} KB). Move older details to a topic file or forget stale items.",
+            "error": f"'{fname}' would exceed memory limit ({max_kb} KB). Move older details to a topic note or forget stale items.",
         }
 
-    _write_atomic(target, next_text)
+    await write_bot_file(db, bot_id, fname, next_text, max_kb=max_kb, commit=True)
     return {"ok": True, "duplicate": False, "filename": fname, "line": bullet, "pruned": pruned}
 
 
-def forget_memory_entries(bot_id: str, query: str, filename: str = "") -> dict[str, Any]:
-    """Remove lines matching `query` from MEMORY.md / topic files (never touches SOUL.md or RULES.md)."""
+async def forget_memory_entries(
+    db: AsyncSession,
+    bot_id: str,
+    query: str,
+    filename: str = "",
+) -> dict[str, Any]:
+    """Remove lines matching `query` from MEMORY.md / topic notes (never touches SOUL.md or RULES.md)."""
     needle = query.strip().lower()
     if not needle:
         return {"removed": 0, "files": []}
-    root = bot_workspace_dir(bot_id)
     protected = {"SOUL.MD", "RULES.MD"}
 
-    candidates: list[Path] = []
+    rows = (
+        await db.execute(select(BotDocumentRow).where(BotDocumentRow.bot_id == bot_id))
+    ).scalars().all()
+
+    candidates: list[BotDocumentRow] = []
     if filename.strip():
         safe = sanitize_filename(filename)
         if safe.upper() in protected:
-            return {"removed": 0, "files": [], "error": f"Cannot forget from protected file {safe}."}
-        p = root / safe
-        if p.exists():
-            candidates.append(p)
+            return {"removed": 0, "files": [], "error": f"Cannot forget from protected document {safe}."}
+        matched = next((r for r in rows if r.name == safe), None)
+        if matched:
+            candidates.append(matched)
     else:
-        for p in sorted(root.glob("*.md")):
-            if p.name.upper() not in protected:
-                candidates.append(p)
+        candidates = [r for r in sorted(rows, key=lambda d: d.name) if r.name.upper() not in protected]
 
     total_removed = 0
     touched: list[str] = []
-    for p in candidates:
-        raw = p.read_text(encoding="utf-8", errors="replace")
-        lines = raw.splitlines()
+    now = utcnow()
+    for doc in candidates:
+        lines = (doc.content or "").splitlines()
         kept = [ln for ln in lines if needle not in ln.lower()]
         diff = len(lines) - len(kept)
         if diff > 0:
-            _write_atomic(p, "\n".join(kept).rstrip() + "\n")
+            doc.content = "\n".join(kept).rstrip() + "\n"
+            doc.updated_at = now
             total_removed += diff
-            touched.append(p.name)
+            touched.append(doc.name)
+    if touched:
+        await db.commit()
     return {"removed": total_removed, "files": touched}
 
 
-def search_bot_memory(bot_id: str, query: str, max_hits: int = 12) -> list[dict[str, str]]:
-    """Search across MEMORY.md and all topic files (matching filename, frontmatter aliases, and body)."""
+async def search_bot_memory(
+    db: AsyncSession,
+    bot_id: str,
+    query: str,
+    max_hits: int = 12,
+) -> list[dict[str, str]]:
+    """Search across MEMORY.md and all topic notes in PostgreSQL (filename, frontmatter aliases, and body)."""
     terms = [t.lower() for t in re.split(r"\s+", query.strip()) if len(t) >= 2]
     if not terms:
         return []
-    root = bot_workspace_dir(bot_id)
+    rows = (
+        await db.execute(select(BotDocumentRow).where(BotDocumentRow.bot_id == bot_id))
+    ).scalars().all()
+    ordered = sorted(rows, key=lambda d: (0 if d.name == "MEMORY.md" else 1, d.name))
     hits: list[dict[str, str]] = []
-    for p in sorted(root.glob("*.md"), key=lambda x: (0 if x.name == "MEMORY.md" else 1, x.name)):
-        if p.name.upper() in ("SOUL.MD", "RULES.MD"):
+    for doc in ordered:
+        if doc.name.upper() in ("SOUL.MD", "RULES.MD"):
             continue
-        text = p.read_text(encoding="utf-8", errors="replace")
-        text, _ = prune_expired_lines(text)
+        text, _ = prune_expired_lines(doc.content or "")
         hdr = parse_topic_header(text)
-        meta_blob = f"{p.name} {hdr['title']} {hdr['description']} {' '.join(hdr['aliases'])}".lower()
+        meta_blob = f"{doc.name} {hdr['title']} {hdr['description']} {' '.join(hdr['aliases'])}".lower()
         meta_match = any(t in meta_blob for t in terms)
         matched_lines = [ln.strip() for ln in text.splitlines() if ln.strip() and any(t in ln.lower() for t in terms)]
         if matched_lines:
             for ln in matched_lines[:4]:
-                hits.append({"file": p.name, "snippet": ln[:240]})
+                hits.append({"file": doc.name, "snippet": ln[:240]})
                 if len(hits) >= max_hits:
                     return hits
         elif meta_match:
-            hits.append({"file": p.name, "snippet": f"[topic match] {hdr['title'] or p.name}"})
+            hits.append({"file": doc.name, "snippet": f"[topic match] {hdr['title'] or doc.name}"})
             if len(hits) >= max_hits:
                 return hits
     return hits
 
 
-def delete_bot_file(bot_id: str, filename: str) -> bool:
-    root = bot_workspace_dir(bot_id)
+async def delete_bot_file(
+    db: AsyncSession,
+    bot_id: str,
+    filename: str,
+    *,
+    commit: bool = True,
+) -> bool:
     safe_name = sanitize_filename(filename)
     if safe_name.upper() in CORE_FILES:
         return False
-    target = root / safe_name
-    if target.exists():
-        target.unlink()
-        return True
-    return False
+    res = await db.execute(
+        delete(BotDocumentRow).where(
+            BotDocumentRow.bot_id == bot_id,
+            BotDocumentRow.name == safe_name,
+        )
+    )
+    if commit:
+        await db.commit()
+    return bool(res.rowcount and res.rowcount > 0)
+
+
+async def migrate_legacy_bot_files_to_db(db: AsyncSession) -> int:
+    """One-time idempotent import of any existing *.md files from bot workspace folders into PostgreSQL."""
+    bots = (await db.execute(select(BotRow))).scalars().all()
+    if not bots:
+        return 0
+    existing_pairs = {
+        (r.bot_id, r.name)
+        for r in (await db.execute(select(BotDocumentRow))).scalars().all()
+    }
+    imported = 0
+    now = utcnow()
+    for b in bots:
+        candidate_dirs: list[Path] = []
+        safe_id = "".join(ch for ch in b.id if ch.isalnum() or ch in ("-", "_")) or "bot"
+        default_dir = settings.bots_dir / safe_id
+        if default_dir.is_dir():
+            candidate_dirs.append(default_dir)
+        if b.workspace_dir:
+            ws = Path(b.workspace_dir)
+            if ws.is_dir() and ws.resolve() != default_dir.resolve():
+                candidate_dirs.append(ws)
+        for d in candidate_dirs:
+            for p in sorted(d.glob("*.md")):
+                if not p.is_file():
+                    continue
+                safe_name = sanitize_filename(p.name)
+                if (b.id, safe_name) in existing_pairs:
+                    continue
+                content = p.read_text(encoding="utf-8", errors="replace")
+                db.add(BotDocumentRow(bot_id=b.id, name=safe_name, content=content, updated_at=now))
+                existing_pairs.add((b.id, safe_name))
+                imported += 1
+    if imported:
+        await db.flush()
+    return imported
