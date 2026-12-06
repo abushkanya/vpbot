@@ -73,9 +73,9 @@ def _goal_rewrite(text: str) -> str:
         if goal_desc:
             return (
                 f"[SLASH COMMAND /goal] The user is setting a formal Goal for you: \"{goal_desc}\".\n"
-                "1. Immediately call `set_bot_goal` with a clear title and concrete comma-separated acceptance criteria.\n"
+                "1. Immediately call `bot_action(action='set_goal', title=..., criteria_csv=...)` with a clear title and concrete comma-separated acceptance criteria.\n"
                 "2. Begin executing the goal thoroughly until all criteria are genuinely satisfied.\n"
-                "3. Call `evaluate_goal_with_judge` with your verified evidence before concluding."
+                "3. Call `bot_action(action='evaluate_goal', content=...)` with your verified evidence before concluding."
             )
     return text
 

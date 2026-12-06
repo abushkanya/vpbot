@@ -28,6 +28,68 @@ from app.services.vault import vault_crypto
 
 _ANSI_RE = re.compile(r"\x1b(?:\[[0-9;?]*[a-zA-Z]|\][^\x07\x1b]*(?:\x07|\x1b\\))")
 
+SPECIAL_KEYS: dict[str, str] = {
+    "ctrl+c": "\x03",
+    "ctrl-c": "\x03",
+    "^c": "\x03",
+    "ctrl+d": "\x04",
+    "ctrl-d": "\x04",
+    "^d": "\x04",
+    "ctrl+z": "\x1a",
+    "ctrl-z": "\x1a",
+    "^z": "\x1a",
+    "ctrl+l": "\x0c",
+    "ctrl-l": "\x0c",
+    "^l": "\x0c",
+    "ctrl+a": "\x01",
+    "ctrl+e": "\x05",
+    "ctrl+k": "\x0b",
+    "ctrl+u": "\x15",
+    "ctrl+w": "\x17",
+    "enter": "\r",
+    "return": "\r",
+    "esc": "\x1b",
+    "escape": "\x1b",
+    "tab": "\t",
+    "backspace": "\x7f",
+    "space": " ",
+    "up": "\x1b[A",
+    "down": "\x1b[B",
+    "right": "\x1b[C",
+    "left": "\x1b[D",
+    "home": "\x1b[H",
+    "end": "\x1b[F",
+    "pgup": "\x1b[5~",
+    "pageup": "\x1b[5~",
+    "pgdn": "\x1b[6~",
+    "pagedown": "\x1b[6~",
+    "delete": "\x1b[3~",
+    "del": "\x1b[3~",
+}
+
+
+def is_safe_control_keys(keys: str) -> bool:
+    """Return True if `keys` consists solely of named terminal control/navigation keys or single characters (e.g. 'ctrl+c', 'q', 'down down enter')."""
+    s = keys.strip()
+    if not s:
+        return True
+    low = s.lower()
+    if low in SPECIAL_KEYS or len(s) == 1:
+        return True
+    parts = s.split()
+    return len(parts) <= 12 and all(p.lower() in SPECIAL_KEYS or len(p) == 1 for p in parts)
+
+
+def resolve_key_sequence(keys: str) -> str:
+    """Translate named terminal keys (e.g. 'ctrl+c', 'esc', 'down enter') or literal chars into raw terminal bytes."""
+    low = keys.strip().lower()
+    if low in SPECIAL_KEYS:
+        return SPECIAL_KEYS[low]
+    parts = keys.strip().split()
+    if len(parts) > 1 and all(p.lower() in SPECIAL_KEYS or len(p) == 1 for p in parts):
+        return "".join(SPECIAL_KEYS.get(p.lower(), p) for p in parts)
+    return keys
+
 
 def _strip_ansi(text: str) -> str:
     return _ANSI_RE.sub("", text).replace("\r", "")
@@ -314,6 +376,25 @@ class PtyHub:
         payload = command if command.endswith("\n") else (command + "\n")
         sess.write_raw(payload, from_user=False)
         wait_s = max(0.3, min(8.0, float(wait_seconds)))
+        await asyncio.sleep(wait_s)
+        new_raw = "".join(list(sess.raw_chunks)[before_idx:])
+        clean = _strip_ansi(new_raw).strip()
+        return clean[:5000] if clean else "(no new output yet)"
+
+    async def send_keys(
+        self,
+        bot_id: str,
+        server: ServerHostRow,
+        keys: str,
+        wait_seconds: float = 0.8,
+    ) -> str:
+        sess = self.get(bot_id, server.id)
+        if not sess:
+            return "(no active interactive PTY session — call console_open first)"
+        before_idx = len(sess.raw_chunks)
+        seq = resolve_key_sequence(keys)
+        sess.write_raw(seq, from_user=False)
+        wait_s = max(0.2, min(8.0, float(wait_seconds)))
         await asyncio.sleep(wait_s)
         new_raw = "".join(list(sess.raw_chunks)[before_idx:])
         clean = _strip_ansi(new_raw).strip()

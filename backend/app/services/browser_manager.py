@@ -119,6 +119,10 @@ Object.defineProperty(navigator, 'languages', { get: () => ['en-US', 'en'] });
 """
 
 
+MAX_AGENT_TABS = 10
+WARN_AGENT_TABS = 5
+
+
 def normalize_browser_engine(raw: str | None) -> str:
     val = (raw or "").strip().lower()
     if val in ("chromium-stealth", "patchright-chromium", ""):
@@ -288,10 +292,35 @@ class BrowserManager:
         inst.control = control
         return await self._snapshot(inst, capture=False)
 
-    async def new_tab(self, bot_id: str, url: str = "https://example.com") -> dict[str, Any]:
+    def tab_count(self, bot_id: str) -> int:
+        inst = self._instances.get(bot_id)
+        if not inst:
+            return 0
+        for tid, p in list(inst.tabs.items()):
+            if p.is_closed():
+                inst.tabs.pop(tid, None)
+        return len(inst.tabs)
+
+    async def new_tab(
+        self,
+        bot_id: str,
+        url: str = "https://example.com",
+        *,
+        max_tabs: int | None = None,
+    ) -> dict[str, Any]:
         inst = self._instances.get(bot_id)
         if not inst:
             return await self.open(bot_id, url=url)
+        for tid, p in list(inst.tabs.items()):
+            if p.is_closed():
+                inst.tabs.pop(tid, None)
+        if max_tabs is not None and len(inst.tabs) >= max_tabs:
+            open_list = ", ".join(inst.tabs.keys())
+            raise RuntimeError(
+                f"Tab limit reached ({len(inst.tabs)}/{max_tabs} tabs open: {open_list}). "
+                "Close an unused tab with browser_action(action='close_tab', tab_id=...) "
+                "or reuse an existing tab with browser_action(action='navigate', url=...)."
+            )
         page = await inst.context.new_page()
         inst.tab_counter += 1
         tid = f"tab-{inst.tab_counter}"
@@ -426,7 +455,7 @@ class BrowserManager:
             title_part = f' ("{after["title"]}")' if after["title"] else ""
             return (
                 f"Page navigated to {after['url']}{title_part}. "
-                "Refs from earlier snapshots no longer apply; call browser_snapshot before acting on refs."
+                "Refs from earlier snapshots no longer apply; call browser_action(action='snapshot') before acting on refs."
             )
         prev_lines = [ln.strip() for ln in before["text"].splitlines() if ln.strip()]
         next_lines = [ln.strip() for ln in after["text"].splitlines() if ln.strip()]
@@ -495,7 +524,7 @@ class BrowserManager:
         resolved = await cdp.send("DOM.resolveNode", {"backendNodeId": backend_node_id})
         obj_id = resolved.get("object", {}).get("objectId")
         if not obj_id:
-            raise RuntimeError("Node is no longer attached to DOM; call browser_snapshot again.")
+            raise RuntimeError("Node is no longer attached to DOM; call browser_action(action='snapshot') again.")
         await cdp.send(
             "Runtime.callFunctionOn",
             {"objectId": obj_id, "functionDeclaration": "function() { this.click(); }"},
@@ -517,7 +546,7 @@ class BrowserManager:
                 finally:
                     await cdp.detach()
             elif _parse_ref(target):
-                return f"Stale ref '{target}'. Call browser_snapshot to get fresh refs."
+                return f"Stale ref '{target}'. Call browser_action(action='snapshot') to get fresh refs."
             else:
                 loc = page.locator(target.strip()).first
                 try:
@@ -553,7 +582,7 @@ class BrowserManager:
                     resolved = await cdp.send("DOM.resolveNode", {"backendNodeId": backend_id})
                     obj_id = resolved.get("object", {}).get("objectId")
                     if not obj_id:
-                        return f"Stale ref '{target}'. Call browser_snapshot again."
+                        return f"Stale ref '{target}'. Call browser_action(action='snapshot') again."
                     tag_res = await cdp.send(
                         "Runtime.callFunctionOn",
                         {
@@ -591,7 +620,7 @@ class BrowserManager:
                     except Exception:
                         pass
             elif _parse_ref(target):
-                return f"Stale ref '{target}'. Call browser_snapshot to get fresh refs."
+                return f"Stale ref '{target}'. Call browser_action(action='snapshot') to get fresh refs."
             else:
                 loc = page.locator(target.strip()).first
                 tag = await loc.evaluate("el => el.tagName.toLowerCase()")
@@ -628,7 +657,7 @@ class BrowserManager:
                     resolved = await cdp.send("DOM.resolveNode", {"backendNodeId": backend_id})
                     obj_id = resolved.get("object", {}).get("objectId")
                     if not obj_id:
-                        return f"Stale ref '{target}'. Call browser_snapshot again."
+                        return f"Stale ref '{target}'. Call browser_action(action='snapshot') again."
                     call = await cdp.send(
                         "Runtime.callFunctionOn",
                         {
@@ -642,7 +671,7 @@ class BrowserManager:
                 finally:
                     await cdp.detach()
             elif _parse_ref(target):
-                return f"Stale ref '{target}'. Call browser_snapshot to get fresh refs."
+                return f"Stale ref '{target}'. Call browser_action(action='snapshot') to get fresh refs."
             else:
                 loc = page.locator(target.strip()).first
                 res = await loc.evaluate(
@@ -881,7 +910,7 @@ class BrowserManager:
                 # Keep both top and bottom (popups/modals/calendars mount at end of body!)
                 half = max_chars // 2 - 40
                 tree = tree[:half] + "\n... (middle truncated) ...\n" + tree[-half:]
-            header = f"URL: {page.url}\nTitle: {title}\nAccessibility tree (pass @eN to browser_click / browser_fill / browser_select):"
+            header = f"URL: {page.url}\nTitle: {title}\nAccessibility tree (pass @eN to browser_action with action='click'|'fill'|'select'|'fill_secret'):"
             return header + "\n" + (tree or "(empty)")
         except Exception as exc:
             return f"Snapshot failed: {type(exc).__name__}: {exc}"
