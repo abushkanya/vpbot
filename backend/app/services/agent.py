@@ -12,7 +12,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from langchain.agents import create_agent
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import tool
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -1852,6 +1852,143 @@ async def _build_tools(
     return tools_list + mcp_tools
 
 
+def _serialize_step_content(raw_content: Any, max_chars: int = 4000) -> str:
+    """Flatten tool/AI message content for storage in llm_steps_json (strips huge base64 images)."""
+    if isinstance(raw_content, str):
+        txt = raw_content
+    elif isinstance(raw_content, list):
+        parts: list[str] = []
+        for item in raw_content:
+            if isinstance(item, dict):
+                if item.get("type") == "text" and item.get("text"):
+                    parts.append(str(item["text"]))
+                elif item.get("type") in ("image_url", "image"):
+                    parts.append("[image captured]")
+                else:
+                    parts.append(json.dumps(item, ensure_ascii=False)[:400])
+            else:
+                parts.append(str(item))
+        txt = "\n".join(parts)
+    else:
+        txt = str(raw_content or "")
+    return txt[:max_chars] + ("…" if len(txt) > max_chars else "")
+
+
+def _append_llm_step(
+    msg: Any,
+    llm_steps: list[dict[str, Any]],
+    scrub_fn: Any = None,
+) -> None:
+    """Record intermediate AIMessage(tool_calls) and ToolMessage objects for native cross-turn replay."""
+    scrub = scrub_fn if callable(scrub_fn) else (lambda s: s)
+    if isinstance(msg, AIMessage):
+        raw_tcs = getattr(msg, "tool_calls", None) or []
+        if not raw_tcs:
+            return
+        norm_tcs: list[dict[str, Any]] = []
+        for tc in raw_tcs:
+            tc_id = str(tc.get("id") or "").strip()
+            tc_name = str(tc.get("name") or "").strip()
+            if not tc_id or not tc_name:
+                continue
+            args_val = tc.get("args") if isinstance(tc.get("args"), dict) else {}
+            try:
+                args_clean = json.loads(scrub(json.dumps(args_val, ensure_ascii=False)))
+            except Exception:
+                args_clean = args_val
+            norm_tcs.append({"id": tc_id, "name": tc_name, "args": args_clean})
+        if norm_tcs:
+            llm_steps.append(
+                {
+                    "role": "ai",
+                    "content": scrub(_serialize_step_content(msg.content, max_chars=2000)),
+                    "tool_calls": norm_tcs,
+                }
+            )
+    elif isinstance(msg, ToolMessage):
+        tc_id = str(getattr(msg, "tool_call_id", "") or "").strip()
+        if not tc_id:
+            return
+        llm_steps.append(
+            {
+                "role": "tool",
+                "tool_call_id": tc_id,
+                "name": str(getattr(msg, "name", "") or "tool"),
+                "content": scrub(_serialize_step_content(msg.content, max_chars=4000)),
+                "status": str(getattr(msg, "status", "") or "success"),
+            }
+        )
+
+
+def _replay_llm_steps(llm_steps_json: str | None) -> list[Any]:
+    """Reconstruct valid native AIMessage(tool_calls) + ToolMessage sequences from persisted llm_steps_json."""
+    if not llm_steps_json:
+        return []
+    try:
+        steps = json.loads(llm_steps_json)
+    except Exception:
+        return []
+    if not isinstance(steps, list) or not steps:
+        return []
+
+    out: list[Any] = []
+    i = 0
+    n = len(steps)
+    while i < n:
+        st = steps[i]
+        if not isinstance(st, dict) or st.get("role") != "ai":
+            i += 1
+            continue
+        raw_tcs = st.get("tool_calls") or []
+        valid_tcs = [
+            {
+                "id": str(tc["id"]),
+                "name": str(tc["name"]),
+                "args": tc.get("args") if isinstance(tc.get("args"), dict) else {},
+                "type": "tool_call",
+            }
+            for tc in raw_tcs
+            if isinstance(tc, dict) and tc.get("id") and tc.get("name")
+        ]
+        if not valid_tcs:
+            i += 1
+            continue
+
+        # Collect immediately following ToolMessages belonging to this assistant tool_calls batch
+        expected_ids = {tc["id"] for tc in valid_tcs}
+        tool_by_id: dict[str, dict[str, Any]] = {}
+        j = i + 1
+        while j < n and isinstance(steps[j], dict) and steps[j].get("role") == "tool":
+            tid = str(steps[j].get("tool_call_id") or "")
+            if tid in expected_ids:
+                tool_by_id[tid] = steps[j]
+            j += 1
+
+        out.append(AIMessage(content=str(st.get("content") or ""), tool_calls=valid_tcs))
+        for tc in valid_tcs:
+            t_rec = tool_by_id.get(tc["id"])
+            if t_rec is not None:
+                out.append(
+                    ToolMessage(
+                        content=str(t_rec.get("content") or ""),
+                        name=str(t_rec.get("name") or tc["name"]),
+                        tool_call_id=tc["id"],
+                    )
+                )
+            else:
+                # Guarantee every tool_call_id has a matching ToolMessage (e.g. if turn was aborted mid-tool)
+                out.append(
+                    ToolMessage(
+                        content="[tool execution was cancelled before completion]",
+                        name=tc["name"],
+                        tool_call_id=tc["id"],
+                        status="error",
+                    )
+                )
+        i = j
+    return out
+
+
 async def _prepare_turn_context(
     db: AsyncSession,
     bot: BotRow,
@@ -1915,6 +2052,13 @@ async def _prepare_turn_context(
 
     lc_messages: list[Any] = []
     user_label = profile.name if profile else "User"
+    # Replay native AIMessage(tool_calls) + ToolMessage for the last 8 assistant turns
+    bot_indices = [
+        i
+        for i, r in enumerate(active_rows)
+        if r.sender_role == "bot" and (room is None or r.sender_name == bot.name)
+    ]
+    recent_step_indices = set(bot_indices[-8:])
     for idx, row in enumerate(active_rows):
         is_latest = idx == len(active_rows) - 1
         if row.sender_role == "user":
@@ -1924,6 +2068,8 @@ async def _prepare_turn_context(
             if room is not None and row.sender_name != bot.name:
                 lc_messages.append(HumanMessage(content=f"[{row.sender_name}]: {row.content}"))
             else:
+                if idx in recent_step_indices and row.llm_steps_json:
+                    lc_messages.extend(_replay_llm_steps(row.llm_steps_json))
                 lc_messages.append(AIMessage(content=row.content))
     if not lc_messages or (room is None and not isinstance(lc_messages[-1], HumanMessage)):
         raw_u = f"[{user_label}]: {user_text}" if room is not None else user_text
@@ -1949,6 +2095,31 @@ def _clean_summary(text: str, limit: int = 60) -> str:
     s = re.sub(r"[*_`#>~]+", "", s)
     s = " ".join(s.split()).strip()
     return s[:limit]
+
+
+async def _load_vault_scrubber(db: AsyncSession):
+    """Build a Vault secret scrubber function for persisted llm_steps_json."""
+    secrets_list: list[str] = []
+    try:
+        for vr in (await db.execute(select(VaultSecretRow))).scalars().all():
+            try:
+                for val in vault_crypto.decrypt_dict(vr.payload_enc).values():
+                    sv = str(val)
+                    if len(sv) >= 6:
+                        secrets_list.append(sv)
+            except Exception:
+                pass
+    except Exception:
+        pass
+
+    def _scrub_step(text: str) -> str:
+        out = text
+        for sv in secrets_list:
+            if sv in out:
+                out = out.replace(sv, "[REDACTED]")
+        return out
+
+    return _scrub_step
 
 
 async def run_bot_turn(
@@ -1988,12 +2159,16 @@ async def run_bot_turn(
     result = await agent.ainvoke({"messages": lc_messages})
     duration_ms = int((time.perf_counter() - t0) * 1000)
     out_messages = result.get("messages", [])
+    new_messages = out_messages[len(lc_messages) :] if len(out_messages) >= len(lc_messages) else out_messages
 
     reply_text = ""
     total_in = 0
     total_out = 0
     total_cached = 0
-    for msg in out_messages:
+    llm_steps: list[dict[str, Any]] = []
+    scrub_step = await _load_vault_scrubber(db)
+    for msg in new_messages:
+        _append_llm_step(msg, llm_steps, scrub_fn=scrub_step)
         if isinstance(msg, AIMessage):
             if isinstance(msg.content, str) and msg.content.strip():
                 reply_text = msg.content
@@ -2016,6 +2191,7 @@ async def run_bot_turn(
         sender_badge=model_id,
         content=reply_text,
         tool_calls_json=json.dumps(tool_log, ensure_ascii=False) if tool_log else None,
+        llm_steps_json=json.dumps(llm_steps, ensure_ascii=False) if llm_steps else None,
         blocks_json=json.dumps(blocks_log, ensure_ascii=False) if blocks_log else None,
     )
     db.add(reply_row)
@@ -2055,6 +2231,7 @@ async def stream_bot_turn(
     target_chat_id = room.id if room is not None else bot.id
     reply_id = f"b-{int(time.time() * 1000)}"
     tool_log: list[dict[str, Any]] = []
+    llm_steps: list[dict[str, Any]] = []
     blocks_log: list[dict[str, Any]] = []
     pending_ui: dict[str, Any] = {"approval": None, "secretRequest": None, "plan": None, "planDirty": False}
     emitted_tools = 0
@@ -2124,6 +2301,7 @@ async def stream_bot_turn(
                 if dur_val is not None:
                     row.duration_ms = dur_val
                 row.tool_calls_json = json.dumps(tool_log, ensure_ascii=False) if tool_log else None
+                row.llm_steps_json = json.dumps(llm_steps, ensure_ascii=False) if llm_steps else None
                 row.segments_json = json.dumps(cleaned, ensure_ascii=False) if cleaned else None
                 row.blocks_json = json.dumps(blocks_log, ensure_ascii=False) if blocks_log else None
                 if pending_ui.get("approval"):
@@ -2162,8 +2340,18 @@ async def stream_bot_turn(
     first_token_t: float | None = None
     saved = False
 
+    _scrub_step = await _load_vault_scrubber(db)
+
     try:
-        async for event in agent.astream({"messages": lc_messages}, stream_mode="messages"):
+        async for mode, event in agent.astream({"messages": lc_messages}, stream_mode=["messages", "updates"]):
+            if mode == "updates":
+                if isinstance(event, dict):
+                    for node_key, upd in event.items():
+                        if node_key in ("model", "tools") and isinstance(upd, dict):
+                            for step_msg in upd.get("messages") or []:
+                                _append_llm_step(step_msg, llm_steps, scrub_fn=_scrub_step)
+                continue
+
             msg = event[0] if isinstance(event, tuple) else event
             meta_ev = event[1] if isinstance(event, tuple) and len(event) > 1 and isinstance(event[1], dict) else {}
             flushed = False

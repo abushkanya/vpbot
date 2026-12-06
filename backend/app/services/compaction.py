@@ -130,7 +130,10 @@ async def load_active_context_messages(
     if len(active_rows) > max_recent:
         active_rows = active_rows[-max_recent:]
 
-    total_chars = len(checkpoint_text or "") + sum(len(r.content or "") for r in active_rows)
+    total_chars = len(checkpoint_text or "") + sum(
+        len(r.content or "") + min(6000, len(r.llm_steps_json or ""))
+        for r in active_rows
+    )
     return checkpoint_text, active_rows, estimate_tokens("x" * total_chars)
 
 
@@ -173,7 +176,25 @@ async def compact_bot_history(
         transcript_parts.append(f"### Previous Checkpoint\n{prev_cp}")
     for r in to_compress:
         role_lbl = "USER" if r.sender_role == "user" else f"ASSISTANT ({r.sender_name})"
-        transcript_parts.append(f"[{role_lbl}]:\n{r.content}")
+        step_lines: list[str] = []
+        if r.sender_role == "bot" and r.llm_steps_json:
+            try:
+                steps = json.loads(r.llm_steps_json)
+                if isinstance(steps, list):
+                    for st in steps:
+                        if not isinstance(st, dict):
+                            continue
+                        if st.get("role") == "ai":
+                            for tc in st.get("tool_calls") or []:
+                                args_s = json.dumps(tc.get("args") or {}, ensure_ascii=False)[:240]
+                                step_lines.append(f"  -> tool_call {tc.get('name')}({args_s})")
+                        elif st.get("role") == "tool":
+                            out_s = " ".join(str(st.get("content") or "").split())[:500]
+                            step_lines.append(f"  <- tool_result {st.get('name')}: {out_s}")
+            except Exception:
+                pass
+        body = (("\n".join(step_lines) + "\n") if step_lines else "") + (r.content or "")
+        transcript_parts.append(f"[{role_lbl}]:\n{body}")
 
     transcript = "\n\n".join(transcript_parts)
     human_parts: list[str] = []

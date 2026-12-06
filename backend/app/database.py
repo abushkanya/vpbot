@@ -62,6 +62,7 @@ async def init_db() -> None:
         f"ALTER TABLE bots ADD COLUMN {if_not_exists}reasoning_effort VARCHAR(16)",
         f"ALTER TABLE bots ADD COLUMN {if_not_exists}plan_json TEXT",
         f"ALTER TABLE messages ADD COLUMN {if_not_exists}meta_json TEXT",
+        f"ALTER TABLE messages ADD COLUMN {if_not_exists}llm_steps_json TEXT",
         f"ALTER TABLE servers ADD COLUMN {if_not_exists}host_key TEXT",
         f"ALTER TABLE triggers ADD COLUMN {if_not_exists}webhook_secret VARCHAR(128)",
     ]
