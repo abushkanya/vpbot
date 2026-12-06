@@ -7,6 +7,3 @@ dist/
 __pycache__/
 .venv/
 backend/data/
-*.db
-*.db-journal
-*.db-wal

@@ -18,17 +18,25 @@ class Settings(BaseSettings):
     host: str = "127.0.0.1"
     port: int = 8000
     data_dir: Path = DEFAULT_DATA_DIR
-    database_url: str = ""
+    database_url: str = "postgresql+asyncpg://vpbot:vpbot_local_password@localhost:5432/vpbot"
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     vpbot_auth_user: str = "admin"
     vpbot_auth_password: str = ""
 
     @property
     def resolved_database_url(self) -> str:
-        if self.database_url:
-            return self.database_url
-        db_path = (self.data_dir / "vpbot.db").resolve()
-        return f"sqlite+aiosqlite:///{db_path.as_posix()}"
+        url = (self.database_url or "").strip()
+        if not url:
+            url = "postgresql+asyncpg://vpbot:vpbot_local_password@localhost:5432/vpbot"
+        if url.startswith("postgres://"):
+            url = "postgresql+asyncpg://" + url[len("postgres://"):]
+        elif url.startswith("postgresql://"):
+            url = "postgresql+asyncpg://" + url[len("postgresql://"):]
+        if not url.startswith("postgresql+asyncpg://"):
+            raise ValueError(
+                "Unsupported DATABASE_URL: vpbot requires PostgreSQL (postgresql+asyncpg://...)"
+            )
+        return url
 
     @property
     def bots_dir(self) -> Path:
