@@ -3,6 +3,7 @@
 import base64
 import json
 import os
+import time
 from typing import Any
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
@@ -51,3 +52,65 @@ class VaultCrypto:
 
 
 vault_crypto = VaultCrypto()
+
+
+class EphemeralSecretStore:
+    """In-memory AES-GCM encrypted one-time secrets scoped to (bot_id, ref) with TTL (never written to DB)."""
+
+    DEFAULT_TTL_SECONDS = 900  # 15 minutes
+
+    def __init__(self) -> None:
+        self._items: dict[tuple[str, str], dict[str, Any]] = {}
+
+    def _prune(self) -> None:
+        now = time.time()
+        expired = [k for k, v in self._items.items() if v.get("expires_at", 0) <= now]
+        for k in expired:
+            self._items.pop(k, None)
+
+    def put(
+        self,
+        bot_id: str,
+        ref: str,
+        values: dict[str, str],
+        domains: list[str] | None = None,
+        ttl_seconds: int = DEFAULT_TTL_SECONDS,
+    ) -> None:
+        self._prune()
+        clean_ref = ref.strip()
+        self._items[(bot_id, clean_ref)] = {
+            "ref": clean_ref,
+            "domains": [d.strip() for d in (domains or []) if d and d.strip()],
+            "fields": list(values.keys()),
+            "payload_enc": vault_crypto.encrypt_dict(values),
+            "expires_at": time.time() + max(60, ttl_seconds),
+        }
+
+    def get_entry(self, bot_id: str, ref: str) -> dict[str, Any] | None:
+        self._prune()
+        entry = self._items.get((bot_id, ref.strip()))
+        if not entry:
+            return None
+        return {
+            "ref": entry["ref"],
+            "domains": list(entry["domains"]),
+            "fields": list(entry["fields"]),
+            "payload": vault_crypto.decrypt_dict(entry["payload_enc"]),
+        }
+
+    def list_for_bot(self, bot_id: str) -> list[dict[str, Any]]:
+        self._prune()
+        out: list[dict[str, Any]] = []
+        for (bid, _), entry in self._items.items():
+            if bid == bot_id:
+                out.append(
+                    {
+                        "ref": entry["ref"],
+                        "domains": list(entry["domains"]),
+                        "fields": list(entry["fields"]),
+                    }
+                )
+        return out
+
+
+ephemeral_secrets = EphemeralSecretStore()

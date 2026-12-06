@@ -4,10 +4,12 @@ import asyncio
 import json
 import platform
 import re
+import secrets
 import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
@@ -37,7 +39,7 @@ from app.services.guard import evaluate_command_safety
 from app.services.llm import build_chat_model, record_usage
 from app.services.mcp_manager import build_langchain_tools_for_mcps, inspect_mcp_server
 from app.services.pty_hub import pty_hub
-from app.services.vault import vault_crypto
+from app.services.vault import ephemeral_secrets, vault_crypto
 from app.services.workspace import (
     append_memory_entry,
     bot_workspace_dir,
@@ -153,7 +155,8 @@ def _build_system_prompt(
         "use `read_my_file` / `write_my_file` / `delete_my_file` ONLY for this bot's local workspace files (`SOUL.md`, per-bot `RULES.md`, topic notes). "
         "Never use `run_command` to inspect or edit vpbot's own database or profile settings.\n"
         "For quick web lookups use `web_search`. For interactive browsing use `browser_*` tools (`browser_open`, `browser_snapshot`, `browser_screenshot`, `browser_click`, `browser_fill`, `browser_select`, `browser_scroll`, `browser_wait`, `browser_eval`) — never call `run_command` to check the date, sleep, or curl websites.\n"
-        "When presenting a flight/ticket, link, structured result card, chart, server telemetry, file tree, form, or asking the user to choose from options, ALWAYS call `show_action_card` or `show_ui_block` to render a real interactive UI card instead of drawing ASCII boxes."
+        "When presenting a flight/ticket, link, structured result card, chart, server telemetry, file tree, form, or asking the user to choose from options, ALWAYS call `show_action_card` or `show_ui_block` to render a real interactive UI card instead of drawing ASCII boxes.\n"
+        "For complex multi-step tasks (3+ distinct steps), call `update_plan` to keep a live progress checklist visible to the user."
     ]
     if bot.kind == "group" and bot.members_json:
         try:
@@ -858,6 +861,7 @@ async def _build_tools(
             endpoint = f"POST /hooks/{clean_slug}"
         else:
             endpoint = f"POST /{clean_slug}"
+        wh_secret = secrets.token_urlsafe(24)
         async with async_session_factory() as tool_db:
             prof = await tool_db.get(UserProfileRow, 1)
             pub_url = (prof.public_url or "").strip().rstrip("/") if prof else ""
@@ -869,14 +873,15 @@ async def _build_tools(
                 bot_id=target_bot_id.strip() or bot.id,
                 prompt=prompt.strip(),
                 enabled=True,
+                webhook_secret=wh_secret,
                 last_run="Никогда",
                 last_status="ok",
             )
             tool_db.add(trg)
             await tool_db.commit()
         slug_only = clean_slug[6:].lstrip("/") if clean_slug.startswith("hooks/") else clean_slug
-        full_url = f"{pub_url}/hooks/{slug_only}" if pub_url else endpoint
-        out = f"Created webhook trigger '{name.strip()}' (id={tid}, endpoint='{endpoint}', url='{full_url}')"
+        full_url = f"{pub_url}/hooks/{slug_only}?token={wh_secret}" if pub_url else f"{endpoint}?token={wh_secret}"
+        out = f"Created webhook trigger '{name.strip()}' (id={tid}, endpoint='{endpoint}', url='{full_url}', header='X-Webhook-Secret: {wh_secret}')"
         _log("trigger.create_webhook", "system", endpoint, out, int((time.perf_counter() - t0) * 1000))
         return out
 
@@ -1014,7 +1019,7 @@ async def _build_tools(
 
     @tool
     async def list_vault_secrets() -> str:
-        """List Vault secret references (refs, domains, field names) permitted for this bot. Raw secret values are never exposed."""
+        """List Vault secret references (refs, domains, field names) permitted for this bot, including active one-time session secrets. Raw secret values are never exposed."""
         t0 = time.perf_counter()
         allowed_vault_ids = set(json.loads(bot.vault_ids_json or "[]"))
         async with async_session_factory() as tool_db:
@@ -1024,25 +1029,50 @@ async def _build_tools(
             f"- {r.ref} (kind={r.kind}, domains={json.loads(r.domains_json or '[]')}, fields={json.loads(r.fields_json or '[]')})"
             for r in permitted
         ]
+        for ep in ephemeral_secrets.list_for_bot(bot.id):
+            lines.append(
+                f"- {ep['ref']} (one-time session secret, domains={ep['domains']}, fields={ep['fields']})"
+            )
         out = "\n".join(lines) if lines else "No Vault secrets are attached to this bot."
         _log("vault.list", "system", "", out[:400], int((time.perf_counter() - t0) * 1000))
         return out
 
     @tool
     async def vault_fill_browser(secret_ref: str, field_name: str, target: str) -> str:
-        """Securely decrypt a permitted Vault secret field server-side and fill it directly into a browser input (@eN or CSS selector) without exposing the secret in chat."""
+        """Securely decrypt a permitted Vault or one-time session secret field server-side and fill it directly into a browser input (@eN or CSS selector) without exposing the secret in chat."""
         t0 = time.perf_counter()
-        allowed_vault_ids = set(json.loads(bot.vault_ids_json or "[]"))
-        async with async_session_factory() as tool_db:
-            row = (
-                await tool_db.execute(select(VaultSecretRow).where(VaultSecretRow.ref == secret_ref.strip()))
-            ).scalar_one_or_none()
-        if not row or row.id not in allowed_vault_ids:
-            err = f"Access denied: Vault secret '{secret_ref}' is not permitted for this bot."
-            _log("vault.fill_browser", "browser", f"{secret_ref}.{field_name} -> {target}", err, 0, "error")
-            return err
-        try:
+        ref_key = secret_ref.strip()
+        payload: dict[str, Any] | None = None
+        allowed_domains: list[str] = []
+
+        ep = ephemeral_secrets.get_entry(bot.id, ref_key)
+        if ep is not None:
+            payload = ep["payload"]
+            allowed_domains = ep["domains"]
+        else:
+            allowed_vault_ids = set(json.loads(bot.vault_ids_json or "[]"))
+            async with async_session_factory() as tool_db:
+                row = (
+                    await tool_db.execute(select(VaultSecretRow).where(VaultSecretRow.ref == ref_key))
+                ).scalar_one_or_none()
+            if not row or row.id not in allowed_vault_ids:
+                err = f"Access denied: Vault secret '{secret_ref}' is not permitted for this bot."
+                _log("vault.fill_browser", "browser", f"{secret_ref}.{field_name} -> {target}", err, 0, "error")
+                return err
             payload = vault_crypto.decrypt_dict(row.payload_enc)
+            allowed_domains = json.loads(row.domains_json or "[]")
+
+        # Enforce domain allowlist if configured (prevents filling credentials on unintended domains)
+        restricted = [d.strip().lower() for d in allowed_domains if d and d.strip().lower() not in ("any", "*")]
+        if restricted:
+            br_state = await browser_manager.get_state(bot.id)
+            cur_host = (urlparse(str(br_state.get("url") or "")).hostname or "").lower()
+            if not cur_host or not any(cur_host == d or cur_host.endswith(f".{d}") for d in restricted):
+                err = f"Domain mismatch: '{secret_ref}' is restricted to {restricted}, current browser host is '{cur_host or 'none'}'."
+                _log("vault.fill_browser", "browser", f"{secret_ref}.{field_name} -> {target}", err, 0, "error")
+                return err
+
+        try:
             val = payload.get(field_name)
             if val is None:
                 return f"Field '{field_name}' not found in '{secret_ref}'. Available: {list(payload.keys())}"
@@ -1138,6 +1168,49 @@ async def _build_tools(
         blocks_log.append(data)
         out = f"Rendered UI block type={data['type']}"
         _log("ui.block", "system", data["type"], out, int((time.perf_counter() - t0) * 1000))
+        return out
+
+    @tool
+    async def update_plan(steps_json: str) -> str:
+        """Update the live task plan checklist shown in the chat UI. Pass a JSON array of objects: [{"title": "...", "status": "pending"|"in_progress"|"done"}]. Pass "[]" to clear."""
+        t0 = time.perf_counter()
+        try:
+            raw = json.loads(steps_json)
+            if not isinstance(raw, list):
+                return "Invalid steps_json: expected a JSON array."
+            normalized: list[dict[str, Any]] = []
+            for idx, item in enumerate(raw[:12]):
+                if not isinstance(item, dict):
+                    continue
+                title = str(item.get("title") or "").strip()
+                if not title:
+                    continue
+                st = str(item.get("status") or "pending").strip().lower()
+                if st not in ("pending", "in_progress", "done"):
+                    st = "pending"
+                step_obj: dict[str, Any] = {
+                    "id": str(item.get("id") or f"p-{idx + 1}"),
+                    "title": title[:160],
+                    "status": st,
+                }
+                if item.get("assignee"):
+                    step_obj["assignee"] = str(item["assignee"])[:60]
+                normalized.append(step_obj)
+        except Exception as exc:
+            return f"Invalid steps_json: {exc}"
+
+        plan_chat_id = reply_chat_id or bot.id
+        async with async_session_factory() as tool_db:
+            b_row = await tool_db.get(BotRow, plan_chat_id)
+            if b_row:
+                b_row.plan_json = json.dumps(normalized, ensure_ascii=False) if normalized else None
+                await tool_db.commit()
+        if pending_ui is not None:
+            pending_ui["plan"] = normalized
+            pending_ui["planDirty"] = True
+        done_n = sum(1 for s in normalized if s["status"] == "done")
+        out = f"Plan updated ({done_n}/{len(normalized)} done)." if normalized else "Plan cleared."
+        _log("plan.update", "system", f"{len(normalized)} steps", out, int((time.perf_counter() - t0) * 1000))
         return out
 
     @tool
@@ -1352,6 +1425,7 @@ async def _build_tools(
         request_secret,
         show_action_card,
         show_ui_block,
+        update_plan,
         set_bot_goal,
         evaluate_goal_with_judge,
         publish_site,
@@ -1982,7 +2056,7 @@ async def stream_bot_turn(
     reply_id = f"b-{int(time.time() * 1000)}"
     tool_log: list[dict[str, Any]] = []
     blocks_log: list[dict[str, Any]] = []
-    pending_ui: dict[str, Any] = {"approval": None, "secretRequest": None}
+    pending_ui: dict[str, Any] = {"approval": None, "secretRequest": None, "plan": None, "planDirty": False}
     emitted_tools = 0
     emitted_blocks = 0
     emitted_approval = False
@@ -2056,6 +2130,8 @@ async def stream_bot_turn(
                     row.approval_json = json.dumps(pending_ui["approval"], ensure_ascii=False)
                 if pending_ui.get("secretRequest"):
                     row.secret_request_json = json.dumps(pending_ui["secretRequest"], ensure_ascii=False)
+                if pending_ui.get("completedPlan"):
+                    row.completed_plan_json = json.dumps(pending_ui["completedPlan"], ensure_ascii=False)
             if mark_idle:
                 b_row = await flush_db.get(BotRow, target_chat_id)
                 if b_row:
@@ -2108,6 +2184,10 @@ async def stream_bot_turn(
             if pending_ui.get("secretRequest") and not emitted_secret:
                 yield {"type": "secret_request", "secretRequest": pending_ui["secretRequest"]}
                 emitted_secret = True
+                flushed = True
+            if pending_ui.get("planDirty"):
+                yield {"type": "plan", "plan": pending_ui.get("plan") or []}
+                pending_ui["planDirty"] = False
                 flushed = True
             if flushed:
                 await _flush_turn_row()
@@ -2174,6 +2254,20 @@ async def stream_bot_turn(
         while emitted_blocks < len(blocks_log):
             yield {"type": "block", "block": blocks_log[emitted_blocks]}
             emitted_blocks += 1
+        if pending_ui.get("planDirty"):
+            yield {"type": "plan", "plan": pending_ui.get("plan") or []}
+            pending_ui["planDirty"] = False
+
+        # If all plan steps are complete at end of turn, archive into completedPlan and clear active plan strip
+        cur_plan = pending_ui.get("plan")
+        if isinstance(cur_plan, list) and cur_plan and all(s.get("status") == "done" for s in cur_plan):
+            pending_ui["completedPlan"] = cur_plan
+            async with async_session_factory() as plan_db:
+                b_row = await plan_db.get(BotRow, target_chat_id)
+                if b_row:
+                    b_row.plan_json = None
+                    await plan_db.commit()
+            yield {"type": "plan", "plan": []}
 
         total_in = sum(v[0] for v in usage_by_call.values())
         total_out = sum(v[1] for v in usage_by_call.values())
@@ -2222,6 +2316,7 @@ async def stream_bot_turn(
                 "blocks": blocks_log or None,
                 "approval": pending_ui.get("approval"),
                 "secretRequest": pending_ui.get("secretRequest"),
+                "completedPlan": pending_ui.get("completedPlan"),
             },
             "summaryStatus": bot.summary_status,
             "memoryFiles": list_bot_files(target_chat_id),

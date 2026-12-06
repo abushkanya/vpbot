@@ -14,7 +14,7 @@ from sqlalchemy import select
 
 from app.database import async_session_factory
 from app.models import BotRow, MessageRow, TriggerRuleRow, UserProfileRow
-from app.services.agent import run_bot_turn
+from app.services.runs import start_background_run
 
 logger = logging.getLogger("vpbot.scheduler")
 
@@ -93,8 +93,13 @@ async def execute_trigger_script(script_path: str, timeout: int = 30) -> tuple[b
     return False, ""
 
 
-async def fire_trigger_for_bot(trigger_id: str, payload: str = "") -> dict | None:
-    """Wake the target bot or group room with the trigger's prompt and optional script/webhook payload."""
+async def fire_trigger_for_bot(
+    trigger_id: str,
+    payload: str = "",
+    *,
+    wait_for_result: bool = False,
+) -> dict | None:
+    """Wake the target bot or group room through the shared detached `runs` engine."""
     async with async_session_factory() as db:
         trg = await db.get(TriggerRuleRow, trigger_id)
         if not trg:
@@ -106,7 +111,7 @@ async def fire_trigger_for_bot(trigger_id: str, payload: str = "") -> dict | Non
         now_dt = now_in_tz(profile.timezone if profile else None)
 
         trg.last_run = now_dt.strftime("%d.%m %H:%M")
-        trg.last_status = "ok"
+        trg.last_status = "running"
 
         sys_note = f"Триггер «{trg.name}» сработал" + (f": {payload[:180]}" if payload else "")
         db.add(
@@ -118,27 +123,44 @@ async def fire_trigger_for_bot(trigger_id: str, payload: str = "") -> dict | Non
                 content=sys_note,
             )
         )
+        bot_id = bot.id
+        full_prompt = trg.prompt if not payload else f"{trg.prompt}\n\nTrigger payload:\n{payload}"
         await db.commit()
 
-        full_prompt = trg.prompt if not payload else f"{trg.prompt}\n\nTrigger payload:\n{payload}"
-        if bot.kind == "group":
-            from app.services.room import stream_room_turn
+    run = await start_background_run(bot_id, full_prompt, wait_if_busy=True)
 
-            last_msg = None
-            async for ev in stream_room_turn(db, bot, full_prompt):
-                if ev.get("type") == "done":
-                    last_msg = ev.get("assistantMessage")
-            return last_msg
-        return await run_bot_turn(db, bot, full_prompt)
+    async def _finalize_status() -> dict | None:
+        try:
+            await asyncio.shield(run["task"])
+        except BaseException:
+            pass
+        status_val = "alert" if run.get("error") else "ok"
+        async with async_session_factory() as fin_db:
+            t_row = await fin_db.get(TriggerRuleRow, trigger_id)
+            if t_row:
+                t_row.last_status = status_val
+                await fin_db.commit()
+        for ev in reversed(run.get("events") or []):
+            if ev.get("type") == "done" and isinstance(ev.get("assistantMessage"), dict):
+                return ev["assistantMessage"]
+        return None
+
+    if wait_for_result:
+        return await _finalize_status()
+
+    asyncio.create_task(_finalize_status())
+    return None
 
 
 class TriggerScheduler:
-    """Lightweight asyncio loop checking cron and script-based event triggers."""
+    """Lightweight non-blocking asyncio loop checking cron and script-based event triggers."""
 
     def __init__(self) -> None:
         self._task: asyncio.Task | None = None
         self._last_checked: dict[str, float] = {}
         self._last_cron_minute: dict[str, str] = {}
+        self._in_flight: set[str] = set()
+        self._bg_tasks: set[asyncio.Task] = set()
 
     def start(self) -> None:
         if self._task is None or self._task.done():
@@ -151,6 +173,24 @@ class TriggerScheduler:
                 await self._task
             except asyncio.CancelledError:
                 pass
+        for t in list(self._bg_tasks):
+            t.cancel()
+        self._bg_tasks.clear()
+
+    def _spawn(self, trigger_id: str, coro) -> None:
+        self._in_flight.add(trigger_id)
+
+        async def _wrapped() -> None:
+            try:
+                await coro
+            except Exception as exc:
+                logger.warning("Trigger %s execution failed: %s", trigger_id, exc)
+            finally:
+                self._in_flight.discard(trigger_id)
+
+        task = asyncio.create_task(_wrapped())
+        self._bg_tasks.add(task)
+        task.add_done_callback(self._bg_tasks.discard)
 
     async def _loop(self) -> None:
         while True:
@@ -173,21 +213,27 @@ class TriggerScheduler:
         minute_key = now_dt.strftime("%Y-%m-%d %H:%M")
 
         for trg in rows:
+            if trg.id in self._in_flight:
+                continue
             if trg.type == "event" and trg.script_path:
                 last = self._last_checked.get(trg.id, 0.0)
                 if now - last < max(30, trg.interval_seconds):
                     continue
                 self._last_checked[trg.id] = now
-                should_fire, payload = await execute_trigger_script(trg.script_path)
-                if should_fire:
-                    await fire_trigger_for_bot(trg.id, payload)
+
+                async def _run_event(t_id: str, sp: str) -> None:
+                    should_fire, payload = await execute_trigger_script(sp)
+                    if should_fire:
+                        await fire_trigger_for_bot(t_id, payload, wait_for_result=True)
+
+                self._spawn(trg.id, _run_event(trg.id, trg.script_path))
             elif trg.type == "cron":
                 if self._last_cron_minute.get(trg.id) == minute_key:
                     continue
                 try:
                     if croniter.match(trg.schedule, now_dt):
                         self._last_cron_minute[trg.id] = minute_key
-                        await fire_trigger_for_bot(trg.id)
+                        self._spawn(trg.id, fire_trigger_for_bot(trg.id, wait_for_result=True))
                 except Exception:
                     continue
 

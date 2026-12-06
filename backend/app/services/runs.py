@@ -19,6 +19,8 @@ logger = logging.getLogger("vpbot.runs")
 _ACTIVE_RUNS: dict[str, dict[str, Any]] = {}
 # chat_id -> number of fire-and-forget delegations whose replies have not been delivered yet
 _PENDING_DELEGATIONS: dict[str, int] = {}
+# chat_id -> list of active/recent delegated subagent runs for UI display
+_SUBAGENT_RUNS: dict[str, list[dict[str, Any]]] = {}
 _BG_TASKS: set[asyncio.Task] = set()
 
 
@@ -31,6 +33,32 @@ def get_run(bot_id: str) -> dict[str, Any] | None:
 
 def pending_delegations(chat_id: str) -> int:
     return _PENDING_DELEGATIONS.get(chat_id, 0)
+
+
+def list_subagents(chat_id: str) -> list[dict[str, Any]]:
+    """Return active and recent delegated subagent runs for `chat_id`."""
+    now = time.time()
+    items = _SUBAGENT_RUNS.get(chat_id, [])
+    # Keep all running/waiting items, plus completed items from the last 10 minutes
+    fresh = [
+        it
+        for it in items
+        if it.get("status") != "done" or (now - float(it.get("_updated_at", 0))) < 600
+    ]
+    if fresh:
+        _SUBAGENT_RUNS[chat_id] = fresh[-12:]
+    else:
+        _SUBAGENT_RUNS.pop(chat_id, None)
+    return [
+        {
+            "id": it["id"],
+            "name": it["name"],
+            "model": it["model"],
+            "task": it["task"],
+            "status": it["status"],
+        }
+        for it in fresh[-8:]
+    ]
 
 
 def _keep(task: asyncio.Task) -> asyncio.Task:
@@ -224,6 +252,7 @@ async def run_delegated_task(
         if not target:
             return f"Bot '{target_id}' not found."
         target_name = target.name
+        target_model = target.model
         db.add(
             MessageRow(
                 id=f"u-del-{int(time.time() * 1000)}",
@@ -236,6 +265,16 @@ async def run_delegated_task(
         target.status = "working"
         await db.commit()
 
+    sub_entry: dict[str, Any] = {
+        "id": f"sub-{int(time.time() * 1000)}-{target_id}",
+        "name": target_name,
+        "model": target_model,
+        "task": " ".join(task.split())[:120],
+        "status": "running",
+        "_updated_at": time.time(),
+    }
+    _SUBAGENT_RUNS.setdefault(reply_chat_id, []).append(sub_entry)
+
     async def _execute() -> tuple[str, bool]:
         run = await start_background_run(
             target_id,
@@ -246,6 +285,9 @@ async def run_delegated_task(
             await asyncio.shield(run["task"])
         except BaseException:
             pass
+        finally:
+            sub_entry["status"] = "done"
+            sub_entry["_updated_at"] = time.time()
         if run.get("result"):
             return str(run["result"]), True
         return f"(ошибка: {run.get('error') or 'бот не ответил'})", False

@@ -1,6 +1,7 @@
 """Workspace bootstrap, profile, providers, vault, servers, triggers, and apps routes."""
 
 import json
+import secrets
 import time
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -33,14 +34,48 @@ from app.schemas import (
     VaultSecretCreateIn,
 )
 from app.seed import mask_key
-from app.services.browser_manager import browser_manager
+from app.services.browser_manager import browser_manager, normalize_browser_engine
 from app.services.llm import ALL_REASONING_LEVELS, default_reasoning_config, parse_reasoning_config
 from app.services.pty_hub import pty_hub
-from app.services.runs import pending_delegations
+from app.services.runs import list_subagents, pending_delegations
 from app.services.vault import vault_crypto
 from app.services.workspace import list_bot_files
 
 router = APIRouter(prefix="/api", tags=["workspace"])
+
+
+def serialize_message_row(m: MessageRow, tz_name: str = "Asia/Tokyo") -> dict:
+    try:
+        user_tz = ZoneInfo(tz_name or "Asia/Tokyo")
+    except Exception:
+        user_tz = timezone.utc
+    dt = m.created_at
+    if dt:
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        ts = dt.astimezone(user_tz).strftime("%H:%M")
+    else:
+        ts = ""
+    return {
+        "id": m.id,
+        "senderRole": m.sender_role,
+        "senderName": m.sender_name,
+        "senderBadge": m.sender_badge,
+        "senderColor": m.sender_color,
+        "timestamp": ts,
+        "content": m.content,
+        "reasoning": m.reasoning,
+        "tokensPerSec": m.tokens_per_sec,
+        "durationMs": m.duration_ms,
+        "toolCalls": json.loads(m.tool_calls_json) if m.tool_calls_json else None,
+        "segments": json.loads(m.segments_json) if m.segments_json else None,
+        "approval": json.loads(m.approval_json) if m.approval_json else None,
+        "secretRequest": json.loads(m.secret_request_json) if m.secret_request_json else None,
+        "blocks": json.loads(m.blocks_json) if m.blocks_json else None,
+        "completedPlan": json.loads(m.completed_plan_json) if m.completed_plan_json else None,
+        "isVoice": m.is_voice,
+        "meta": json.loads(m.meta_json) if m.meta_json else None,
+    }
 
 
 def serialize_bot(
@@ -50,6 +85,7 @@ def serialize_bot(
     browser_state: dict | None = None,
     bot_map: dict[str, BotRow] | None = None,
     tz_name: str = "Asia/Tokyo",
+    has_more_messages: bool = False,
 ) -> dict:
     raw_members = json.loads(b.members_json) if b.members_json else None
     hydrated_members = None
@@ -132,37 +168,16 @@ def serialize_bot(
         "mcpIds": json.loads(b.mcp_ids_json or "[]"),
         "serverIds": json.loads(b.server_ids_json or "[]"),
         "vaultIds": json.loads(b.vault_ids_json or "[]"),
-        "messages": [
-            {
-                "id": m.id,
-                "senderRole": m.sender_role,
-                "senderName": m.sender_name,
-                "senderBadge": m.sender_badge,
-                "senderColor": m.sender_color,
-                "timestamp": _fmt_ts(m.created_at),
-                "content": m.content,
-                "reasoning": m.reasoning,
-                "tokensPerSec": m.tokens_per_sec,
-                "durationMs": m.duration_ms,
-                "toolCalls": json.loads(m.tool_calls_json) if m.tool_calls_json else None,
-                "segments": json.loads(m.segments_json) if m.segments_json else None,
-                "approval": json.loads(m.approval_json) if m.approval_json else None,
-                "secretRequest": json.loads(m.secret_request_json) if m.secret_request_json else None,
-                "blocks": json.loads(m.blocks_json) if m.blocks_json else None,
-                "completedPlan": json.loads(m.completed_plan_json) if m.completed_plan_json else None,
-                "isVoice": m.is_voice,
-                "meta": json.loads(m.meta_json) if m.meta_json else None,
-            }
-            for m in messages
-        ],
-        "plan": [],
-        "subagents": [],
+        "messages": [serialize_message_row(m, tz_name=tz_name) for m in messages],
+        "hasMoreMessages": has_more_messages,
+        "plan": json.loads(b.plan_json) if b.plan_json else [],
+        "subagents": list_subagents(b.id),
         "memoryFiles": list_bot_files(b.id),
         "browser": browser_state
         or {
             "active": False,
             "control": "agent",
-            "engine": b.browser_engine,
+            "engine": normalize_browser_engine(b.browser_engine),
             "url": "about:blank",
             "title": "Браузер не запущен",
             "resolution": "1280×800",
@@ -179,19 +194,30 @@ async def health() -> dict[str, str]:
 
 
 @router.get("/bootstrap")
-async def bootstrap(db: AsyncSession = Depends(get_db)) -> dict:
-    """Return full initial workspace state for the frontend."""
+async def bootstrap(
+    message_limit: int = 120,
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Return initial workspace state with bounded per-bot message history."""
     profile = await db.get(UserProfileRow, 1)
     providers = (await db.execute(select(ProviderRow))).scalars().all()
     provider_map = {p.id: p.name for p in providers}
 
     bots = (await db.execute(select(BotRow).order_by(BotRow.pinned.desc(), BotRow.created_at.asc()))).scalars().all()
-    all_messages = (
-        await db.execute(select(MessageRow).order_by(MessageRow.created_at.asc()))
-    ).scalars().all()
+    lim = max(20, min(500, message_limit))
     msgs_by_bot: dict[str, list[MessageRow]] = {}
-    for m in all_messages:
-        msgs_by_bot.setdefault(m.bot_id, []).append(m)
+    has_more_by_bot: dict[str, bool] = {}
+    for b in bots:
+        recent = (
+            await db.execute(
+                select(MessageRow)
+                .where(MessageRow.bot_id == b.id)
+                .order_by(MessageRow.created_at.desc())
+                .limit(lim + 1)
+            )
+        ).scalars().all()
+        has_more_by_bot[b.id] = len(recent) > lim
+        msgs_by_bot[b.id] = list(reversed(recent[:lim]))
 
     servers = (await db.execute(select(ServerHostRow))).scalars().all()
     mcps = (await db.execute(select(McpServerRow))).scalars().all()
@@ -212,6 +238,7 @@ async def bootstrap(db: AsyncSession = Depends(get_db)) -> dict:
                 browser_state=br_state,
                 bot_map=bot_map,
                 tz_name=(profile.timezone if profile else "") or "Asia/Tokyo",
+                has_more_messages=has_more_by_bot.get(b.id, False),
             )
         )
 
@@ -311,6 +338,7 @@ async def bootstrap(db: AsyncSession = Depends(get_db)) -> dict:
                 "botName": bot_name_map.get(t.bot_id, t.bot_id),
                 "prompt": t.prompt,
                 "enabled": t.enabled,
+                "webhookSecret": t.webhook_secret,
                 "lastRun": t.last_run,
                 "lastStatus": t.last_status,
             }
@@ -635,6 +663,11 @@ async def remove_vault_secret(secret_id: str, db: AsyncSession = Depends(get_db)
 async def create_trigger(body: TriggerCreateIn, db: AsyncSession = Depends(get_db)) -> dict:
     tid = f"trg-{int(time.time() * 1000)}"
     bot = await db.get(BotRow, body.botId)
+    wh_secret = (
+        (body.webhookSecret or "").strip() or secrets.token_urlsafe(24)
+        if body.type == "webhook"
+        else None
+    )
     row = TriggerRuleRow(
         id=tid,
         name=body.name.strip(),
@@ -645,6 +678,7 @@ async def create_trigger(body: TriggerCreateIn, db: AsyncSession = Depends(get_d
         bot_id=body.botId,
         prompt=body.prompt.strip(),
         enabled=body.enabled,
+        webhook_secret=wh_secret,
         last_run="Ещё не запускался",
         last_status="ok",
     )
@@ -659,6 +693,7 @@ async def create_trigger(body: TriggerCreateIn, db: AsyncSession = Depends(get_d
         "botName": bot.name if bot else row.bot_id,
         "prompt": row.prompt,
         "enabled": row.enabled,
+        "webhookSecret": row.webhook_secret,
         "lastRun": row.last_run,
         "lastStatus": row.last_status,
     }
@@ -677,6 +712,8 @@ async def update_trigger(
         row.name = body.name.strip()
     if body.type is not None:
         row.type = body.type
+        if body.type == "webhook" and not row.webhook_secret:
+            row.webhook_secret = secrets.token_urlsafe(24)
     if body.schedule is not None:
         row.schedule = body.schedule.strip()
     if body.scriptPath is not None:
@@ -689,6 +726,8 @@ async def update_trigger(
         row.prompt = body.prompt.strip()
     if body.enabled is not None:
         row.enabled = body.enabled
+    if body.webhookSecret is not None:
+        row.webhook_secret = body.webhookSecret.strip() or None
     await db.commit()
     bot = await db.get(BotRow, row.bot_id)
     return {
@@ -700,6 +739,7 @@ async def update_trigger(
         "botName": bot.name if bot else row.bot_id,
         "prompt": row.prompt,
         "enabled": row.enabled,
+        "webhookSecret": row.webhook_secret,
         "lastRun": row.last_run,
         "lastStatus": row.last_status,
     }
@@ -735,8 +775,8 @@ async def delete_app(app_id: str, db: AsyncSession = Depends(get_db)) -> dict:
 
 @router.post("/triggers/{trigger_id}/run")
 async def run_trigger_now(trigger_id: str, db: AsyncSession = Depends(get_db)) -> dict:
-    """Execute a trigger immediately against its target bot and persist result."""
-    from app.services.agent import run_bot_turn
+    """Execute a trigger immediately through the shared background `runs` engine."""
+    from app.services.scheduler import fire_trigger_for_bot
 
     trg = await db.get(TriggerRuleRow, trigger_id)
     if not trg:
@@ -745,33 +785,9 @@ async def run_trigger_now(trigger_id: str, db: AsyncSession = Depends(get_db)) -
     if not bot:
         raise HTTPException(404, "Target bot not found")
 
-    sys_msg = MessageRow(
-        id=f"trg-run-{int(time.time() * 1000)}",
-        bot_id=bot.id,
-        sender_role="system",
-        sender_name="Trigger",
-        content=f"Запущен триггер «{trg.name}»",
-    )
-    db.add(sys_msg)
-    await db.commit()
-
     try:
-        from app.services.scheduler import now_in_tz
-
-        profile = await db.get(UserProfileRow, 1)
-        now_dt = now_in_tz(profile.timezone if profile else None)
-        if bot.kind == "group":
-            from app.services.room import stream_room_turn
-
-            assistant_msg = None
-            async for ev in stream_room_turn(db, bot, user_text=trg.prompt):
-                if ev.get("type") == "done":
-                    assistant_msg = ev.get("assistantMessage")
-        else:
-            assistant_msg = await run_bot_turn(db, bot, user_text=trg.prompt)
-        trg.last_run = now_dt.strftime("%d.%m %H:%M")
-        trg.last_status = "ok"
-        await db.commit()
+        assistant_msg = await fire_trigger_for_bot(trigger_id, wait_for_result=True)
+        await db.refresh(trg)
         return {
             "ok": True,
             "lastRun": trg.last_run,

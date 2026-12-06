@@ -112,6 +112,24 @@ class BotBrowserInstance:
         return None
 
 
+_STEALTH_INIT_SCRIPT = """
+Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+if (!window.chrome) { window.chrome = { runtime: {} }; }
+Object.defineProperty(navigator, 'languages', { get: () => ['en-US', 'en'] });
+"""
+
+
+def normalize_browser_engine(raw: str | None) -> str:
+    val = (raw or "").strip().lower()
+    if val in ("chromium-stealth", "patchright-chromium", ""):
+        return "chromium-stealth"
+    if val in ("chromium-standard", "chromium-cdp", "chromium"):
+        return "chromium-standard"
+    if val in ("firefox", "camoufox"):
+        return "firefox"
+    return "chromium-stealth"
+
+
 class BrowserManager:
     """Manages on-demand, isolated, multi-tab Chromium sessions per bot with CDP screencast."""
 
@@ -139,56 +157,89 @@ class BrowserManager:
         self,
         bot_id: str,
         url: str = "https://example.com",
-        engine: str = "patchright-chromium",
+        engine: str = "chromium-stealth",
         control: str = "agent",
     ) -> dict[str, Any]:
+        norm_engine = normalize_browser_engine(engine)
         async with self._lock:
             inst = self._instances.get(bot_id)
             if inst and inst.active_page():
-                inst.control = control
-                if url and url != "about:blank":
-                    await self._safe_goto(inst.active_page(), url)
-                return await self._snapshot(inst)
+                # If user requested a different browser engine, recreate context with the new engine
+                if normalize_browser_engine(inst.engine) == norm_engine:
+                    inst.control = control
+                    if url and url != "about:blank":
+                        await self._safe_goto(inst.active_page(), url)
+                    return await self._snapshot(inst)
+                old = self._instances.pop(bot_id, None)
+                if old:
+                    try:
+                        await old.context.close()
+                    except Exception:
+                        pass
 
             pw = await self._ensure_pw()
-            profile_dir = settings.data_dir / "browser_profiles" / "".join(
-                c for c in bot_id if c.isalnum() or c in ("-", "_")
+            safe_id = "".join(c for c in bot_id if c.isalnum() or c in ("-", "_"))
+            profile_dir = settings.data_dir / "browser_profiles" / (
+                f"{safe_id}-firefox" if norm_engine == "firefox" else safe_id
             )
             profile_dir.mkdir(parents=True, exist_ok=True)
 
             import platform as _plat
 
             is_linux = _plat.system().lower() == "linux"
-            launch_kwargs: dict[str, Any] = {
-                "user_data_dir": str(profile_dir),
-                "headless": True,
-                "viewport": {"width": 1280, "height": 800},
-                "locale": "en-US",
-                "user_agent": DESKTOP_USER_AGENT,
-                "ignore_https_errors": True,
-                "args": ["--no-sandbox", "--disable-dev-shm-usage"] if is_linux else [],
-            }
-
-            # Prefer real system Chrome, then Playwright's full Chromium binary, then default.
             context: BrowserContext | None = None
-            for channel in ("chrome", "chromium", None):
+
+            if norm_engine == "firefox":
                 try:
-                    if channel:
-                        context = await pw.chromium.launch_persistent_context(
-                            channel=channel, **launch_kwargs
-                        )
-                    else:
-                        context = await pw.chromium.launch_persistent_context(**launch_kwargs)
-                    break
-                except Exception:
-                    continue
-            if context is None:
-                raise RuntimeError("Failed to launch Chromium browser context")
+                    context = await pw.firefox.launch_persistent_context(
+                        user_data_dir=str(profile_dir),
+                        headless=True,
+                        viewport={"width": 1280, "height": 800},
+                        locale="en-US",
+                        ignore_https_errors=True,
+                    )
+                except Exception as exc:
+                    raise RuntimeError(
+                        f"Playwright Firefox is not installed or failed to launch ({exc}). "
+                        "Install via `playwright install firefox` or switch engine to `chromium-stealth`."
+                    )
+            else:
+                args = ["--no-sandbox", "--disable-dev-shm-usage"] if is_linux else []
+                if norm_engine == "chromium-stealth":
+                    args.append("--disable-blink-features=AutomationControlled")
+                launch_kwargs: dict[str, Any] = {
+                    "user_data_dir": str(profile_dir),
+                    "headless": True,
+                    "viewport": {"width": 1280, "height": 800},
+                    "locale": "en-US",
+                    "user_agent": DESKTOP_USER_AGENT,
+                    "ignore_https_errors": True,
+                    "args": args,
+                }
+                if norm_engine == "chromium-stealth":
+                    launch_kwargs["ignore_default_args"] = ["--enable-automation"]
+
+                # Prefer real system Chrome, then Playwright's full Chromium binary, then default.
+                for channel in ("chrome", "chromium", None):
+                    try:
+                        if channel:
+                            context = await pw.chromium.launch_persistent_context(
+                                channel=channel, **launch_kwargs
+                            )
+                        else:
+                            context = await pw.chromium.launch_persistent_context(**launch_kwargs)
+                        break
+                    except Exception:
+                        continue
+                if context is None:
+                    raise RuntimeError("Failed to launch Chromium browser context")
+                if norm_engine == "chromium-stealth":
+                    await context.add_init_script(_STEALTH_INIT_SCRIPT)
 
             page = context.pages[0] if context.pages else await context.new_page()
             inst = BotBrowserInstance(
                 bot_id=bot_id,
-                engine=engine,
+                engine=norm_engine,
                 context=context,
                 tabs={"tab-1": page},
                 active_tab_id="tab-1",

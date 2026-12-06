@@ -17,11 +17,13 @@ from app.models import BotRow, MessageRow, ProviderRow, ServerHostRow, VaultSecr
 from app.routers.workspace import serialize_bot
 from app.schemas import BotCreateIn, BotPatchIn, ChatSendIn, MemoryFileSaveIn
 from app.services.agent import _append_audit_log, _run_local_command, run_bot_turn
+from app.services.browser_manager import normalize_browser_engine
 from app.services.compaction import clear_bot_context, compact_bot_history
+from app.services.guard import matches_hard_deny
 from app.services.room import serialize_room_members
 from app.services.runs import get_run, start_background_run, stop_run, subscribe
 from app.services.ssh_manager import run_ssh_command
-from app.services.vault import vault_crypto
+from app.services.vault import ephemeral_secrets, vault_crypto
 from app.services.workspace import (
     bot_workspace_dir,
     delete_bot_file,
@@ -147,10 +149,12 @@ async def patch_bot(
         row.memory_limit_kb = body.memoryLimitKb
     if body.status is not None:
         row.status = body.status
-    if body.goal is not None:
-        row.goal_json = json.dumps(body.goal, ensure_ascii=False)
+    if "goal" in body.model_fields_set:
+        row.goal_json = json.dumps(body.goal, ensure_ascii=False) if body.goal is not None else None
+    if "plan" in body.model_fields_set:
+        row.plan_json = json.dumps(body.plan, ensure_ascii=False) if body.plan else None
     if body.browserEngine is not None:
-        row.browser_engine = body.browserEngine
+        row.browser_engine = normalize_browser_engine(body.browserEngine)
     if body.reasoningEffort is not None:
         row.reasoning_effort = body.reasoningEffort or None
     if body.roomBulletin is not None:
@@ -179,6 +183,37 @@ async def delete_bot(bot_id: str, db: AsyncSession = Depends(get_db)) -> dict:
     await db.delete(row)
     await db.commit()
     return {"ok": True}
+
+
+@router.get("/{bot_id}/messages")
+async def list_bot_messages(
+    bot_id: str,
+    before_id: str | None = None,
+    limit: int = 80,
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Return paginated message history for a bot (newest slice or messages older than `before_id`)."""
+    from app.models import UserProfileRow
+    from app.routers.workspace import serialize_message_row
+
+    bot = await db.get(BotRow, bot_id)
+    if not bot:
+        raise HTTPException(404, "Bot not found")
+    lim = max(1, min(300, limit))
+    stmt = select(MessageRow).where(MessageRow.bot_id == bot_id)
+    if before_id:
+        ref_msg = await db.get(MessageRow, before_id)
+        if ref_msg and ref_msg.bot_id == bot_id:
+            stmt = stmt.where(MessageRow.created_at < ref_msg.created_at)
+    rows = (await db.execute(stmt.order_by(MessageRow.created_at.desc()).limit(lim + 1))).scalars().all()
+    has_more = len(rows) > lim
+    page_rows = list(reversed(rows[:lim]))
+    profile = await db.get(UserProfileRow, 1)
+    tz_name = (profile.timezone if profile else "") or "Asia/Tokyo"
+    return {
+        "messages": [serialize_message_row(m, tz_name=tz_name) for m in page_rows],
+        "hasMore": has_more,
+    }
 
 
 @router.put("/{bot_id}/files/{filename}")
@@ -451,12 +486,15 @@ async def resolve_approval(
 
     apr = json.loads(msg.approval_json)
     cmd = (body.editedCommand or apr.get("command") or "").strip()
+    if body.decision == "approved" and cmd and matches_hard_deny(cmd):
+        raise HTTPException(400, "Command blocked by hard safety policy (catastrophic or untrusted piped shell).")
     apr["command"] = cmd
     apr["status"] = "approved" if body.decision == "approved" else "rejected"
     msg.approval_json = json.dumps(apr, ensure_ascii=False)
     bot.status = "idle"
 
     result_msg_dict = None
+    continued = False
     if apr["status"] == "approved" and cmd:
         host_name = str(apr.get("host") or "local")
         allowed_ids = set(json.loads(bot.server_ids_json or "[]"))
@@ -470,10 +508,15 @@ async def resolve_approval(
                     or host_name == s.host
                 )
             ),
-            next((s for s in all_servers if s.id in allowed_ids and s.is_local), None),
+            None,
         )
+        if target is None:
+            raise HTTPException(
+                403,
+                f"Access denied: bot '{bot.name}' is not permitted to execute commands on host '{host_name}'.",
+            )
         t0 = time.perf_counter()
-        if not target or target.is_local:
+        if target.is_local:
             code, output = await _run_local_command(cmd, cwd=bot.workspace_dir)
         else:
             code, output = await run_ssh_command(target, cmd)
@@ -501,6 +544,7 @@ async def resolve_approval(
             content=res_text,
         )
         db.add(out_row)
+        bot.status = "working"
         await db.commit()
         result_msg_dict = {
             "id": out_row.id,
@@ -510,10 +554,18 @@ async def resolve_approval(
             "timestamp": out_row.created_at.strftime("%H:%M") if out_row.created_at else "",
             "content": out_row.content,
         }
+        continuation_prompt = (
+            f"[HITL APPROVED] Пользователь одобрил и выполнил команду на `{target.name}` (`exit {code}`):\n"
+            f"$ {cmd}\n"
+            f"{(output or '(no output)')[:3000]}\n\n"
+            "Продолжай выполнение исходной задачи с учётом этого результата."
+        )
+        await start_background_run(bot.id, continuation_prompt, wait_if_busy=True)
+        continued = True
     else:
         await db.commit()
 
-    return {"approval": apr, "resultMessage": result_msg_dict}
+    return {"approval": apr, "resultMessage": result_msg_dict, "continued": continued}
 
 
 @router.post("/{bot_id}/messages/{message_id}/secret")
@@ -545,6 +597,9 @@ async def submit_secret_prompt(
         await db.execute(select(VaultSecretRow).where(VaultSecretRow.ref == ref))
     ).scalar_one_or_none()
 
+    saved_to_vault = False
+    stored_ephemeral = False
+
     if body.saveToVault and body.values:
         if vault_row:
             vault_row.payload_enc = vault_crypto.encrypt_dict(body.values)
@@ -568,12 +623,22 @@ async def submit_secret_prompt(
         if vault_row.id not in cur_v:
             cur_v.append(vault_row.id)
             bot.vault_ids_json = json.dumps(cur_v)
+        saved_to_vault = True
+    elif body.values:
+        # One-time secret: keep encrypted in ephemeral memory (TTL 15m), never persisted to DB
+        ephemeral_secrets.put(bot.id, ref, body.values, domains=domains)
+        stored_ephemeral = True
 
     sec_req["status"] = "submitted"
     msg.secret_request_json = json.dumps(sec_req, ensure_ascii=False)
     bot.status = "idle"
     await db.commit()
-    return {"secretRequest": sec_req, "saved": True, "ref": ref}
+    return {
+        "secretRequest": sec_req,
+        "saved": saved_to_vault,
+        "ephemeral": stored_ephemeral,
+        "ref": ref,
+    }
 
 
 class UploadFileIn(BaseModel):
