@@ -5,13 +5,17 @@ from collections import deque
 import json
 import platform
 import re
+from typing import Literal
 from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
+from pydantic import BaseModel
 
 import asyncssh
 
+from app.auth import is_websocket_authenticated
 from app.database import async_session_factory
 from app.models import BotRow, ServerHostRow
 from app.services.pty_hub import pty_hub
+from app.services.ssh_manager import build_known_hosts
 from app.services.vault import vault_crypto
 
 router = APIRouter(tags=["console"])
@@ -37,10 +41,28 @@ def get_console_recent(server_id: str, max_lines: int = 50) -> str:
     return "\n".join(list(buf)[-max_lines:])
 
 
+class ConsoleControlIn(BaseModel):
+    control: Literal["agent", "user"]
+
+
 @router.get("/api/bots/{bot_id}/console/sessions")
 async def list_bot_console_sessions(bot_id: str) -> list[dict]:
     """Return all live shared PTY sessions currently open for this bot."""
     return pty_hub.list_for_bot(bot_id)
+
+
+@router.post("/api/bots/{bot_id}/console/sessions/{server_id}/control")
+async def set_bot_console_control(bot_id: str, server_id: str, body: ConsoleControlIn) -> dict:
+    """Switch interactive control (agent <-> user) for a live PTY session."""
+    ok = pty_hub.set_control(bot_id, server_id, body.control)
+    return {"ok": ok, "control": body.control}
+
+
+@router.delete("/api/bots/{bot_id}/console/sessions/{server_id}")
+async def close_bot_console_session(bot_id: str, server_id: str) -> dict:
+    """Terminate and remove a live shared PTY session for this bot."""
+    closed = pty_hub.close_session(bot_id, server_id)
+    return {"ok": True, "closed": closed}
 
 
 @router.websocket("/ws/console/{server_id}")
@@ -50,6 +72,9 @@ async def console_ws(
     bot_id: str = Query(default="main"),
 ) -> None:
     """Bidirectional WebSocket <-> shared PTY bridge for xterm.js."""
+    if not is_websocket_authenticated(ws):
+        await ws.close(code=4401, reason="Authentication required")
+        return
     await ws.accept()
 
     async with async_session_factory() as db:
@@ -101,6 +126,9 @@ async def _attach_shared_pty(
                     msg = json.loads(raw)
                     if msg.get("type") == "resize":
                         sess.resize(int(msg.get("cols", 100)), int(msg.get("rows", 30)))
+                        continue
+                    if msg.get("type") == "control":
+                        sess.control = "user" if msg.get("control") == "user" else "agent"
                         continue
                 except Exception:
                     pass
@@ -315,7 +343,7 @@ async def _bridge_ssh_pty(ws: WebSocket, server: ServerHostRow) -> None:
             port=server.port or 22,
             username=server.username,
             client_keys=[key],
-            known_hosts=None,
+            known_hosts=build_known_hosts(server),
             connect_timeout=12,
         )
     except Exception as exc:

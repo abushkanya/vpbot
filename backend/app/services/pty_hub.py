@@ -4,20 +4,26 @@ import asyncio
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime
-import fcntl
+try:
+    import fcntl
+    import pty
+    import termios
+except ImportError:  # Windows host (non-POSIX)
+    fcntl = None  # type: ignore[assignment]
+    pty = None  # type: ignore[assignment]
+    termios = None  # type: ignore[assignment]
 import os
 import platform
-import pty
 import re
 import signal
 import struct
-import termios
 from typing import Any
 
 import asyncssh
 from fastapi import WebSocket
 
 from app.models import ServerHostRow
+from app.services.ssh_manager import build_known_hosts
 from app.services.vault import vault_crypto
 
 _ANSI_RE = re.compile(r"\x1b(?:\[[0-9;?]*[a-zA-Z]|\][^\x07\x1b]*(?:\x07|\x1b\\))")
@@ -245,7 +251,7 @@ class PtyHub:
             port=server.port or 22,
             username=server.username,
             client_keys=[key],
-            known_hosts=None,
+            known_hosts=build_known_hosts(server),
             connect_timeout=12,
         )
         proc = await conn.create_process(
@@ -318,6 +324,13 @@ class PtyHub:
         if not sess or not sess.clean_lines:
             return "(no active interactive PTY session or output yet)"
         return "\n".join(list(sess.clean_lines)[-max_lines:])
+
+    def set_control(self, bot_id: str, server_id: str, control: str) -> bool:
+        sess = self.get(bot_id, server_id)
+        if not sess:
+            return False
+        sess.control = "user" if control == "user" else "agent"
+        return True
 
     def close_session(self, bot_id: str, server_id: str) -> bool:
         sess = self._sessions.pop((bot_id, server_id), None)

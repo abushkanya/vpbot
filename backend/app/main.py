@@ -16,6 +16,12 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from sqlalchemy import select
 
+from app.auth import (
+    SESSION_COOKIE,
+    SESSION_TTL_SECONDS,
+    create_session_token,
+    is_request_authenticated,
+)
 from app.config import settings
 from app.database import async_session_factory, init_db
 from app.models import TriggerRuleRow
@@ -25,65 +31,7 @@ from app.services.browser_manager import browser_manager
 from app.services.pty_hub import pty_hub
 from app.services.scheduler import fire_trigger_for_bot, normalize_webhook_slug, scheduler
 
-SESSION_COOKIE = "vpbot_session"
-SESSION_TTL_SECONDS = 30 * 24 * 3600  # 30 days
 _LOGIN_ATTEMPTS: dict[str, list[float]] = {}
-
-
-def _session_signing_key() -> bytes:
-    """Derive a stable HMAC signing key from auth password + vault.key so sessions survive restarts."""
-    material = (settings.vpbot_auth_password or "vpbot-dev").encode("utf-8")
-    try:
-        if settings.vault_key_path.exists():
-            material += settings.vault_key_path.read_bytes()
-    except Exception:
-        pass
-    return hashlib.sha256(material).digest()
-
-
-def _create_session_token(username: str) -> str:
-    exp = int(time.time()) + SESSION_TTL_SECONDS
-    payload = f"{username}:{exp}".encode("utf-8")
-    sig = hmac.new(_session_signing_key(), payload, hashlib.sha256).hexdigest()
-    return base64.urlsafe_b64encode(f"{username}:{exp}:{sig}".encode("utf-8")).decode("ascii")
-
-
-def _verify_session_token(token: str) -> str | None:
-    if not token:
-        return None
-    try:
-        raw = base64.urlsafe_b64decode(token.encode("ascii")).decode("utf-8")
-        username, exp_str, sig = raw.rsplit(":", 2)
-        if int(exp_str) < int(time.time()):
-            return None
-        expected = hmac.new(
-            _session_signing_key(), f"{username}:{exp_str}".encode("utf-8"), hashlib.sha256
-        ).hexdigest()
-        if secrets.compare_digest(sig, expected) and secrets.compare_digest(username, settings.vpbot_auth_user):
-            return username
-    except Exception:
-        return None
-    return None
-
-
-def _is_request_authenticated(request: Request) -> bool:
-    pwd = settings.vpbot_auth_password
-    if not pwd:
-        return True
-    # 1. HttpOnly session cookie
-    cookie_tok = request.cookies.get(SESSION_COOKIE, "")
-    if _verify_session_token(cookie_tok):
-        return True
-    # 2. Fallback HTTP Basic Auth (for CLI/scripts)
-    auth = request.headers.get("authorization") or ""
-    if auth.startswith("Basic "):
-        try:
-            decoded = base64.b64decode(auth[6:]).decode("utf-8")
-            u, p = decoded.split(":", 1)
-            return secrets.compare_digest(u, settings.vpbot_auth_user) and secrets.compare_digest(p, pwd)
-        except Exception:
-            return False
-    return False
 
 
 @asynccontextmanager
@@ -124,7 +72,7 @@ async def owner_auth_middleware(request: Request, call_next):
     if pwd and path.startswith("/api/"):
         if path.startswith("/api/auth/") or path in ("/api/health", "/api/mcp/oauth/callback"):
             return await call_next(request)
-        if not _is_request_authenticated(request):
+        if not is_request_authenticated(request):
             return JSONResponse(
                 status_code=401,
                 content={"detail": "Authentication required"},
@@ -140,7 +88,7 @@ class LoginIn(BaseModel):
 @app.get("/api/auth/status")
 async def auth_status(request: Request) -> dict:
     enabled = bool(settings.vpbot_auth_password)
-    authed = _is_request_authenticated(request)
+    authed = is_request_authenticated(request)
     return {
         "authEnabled": enabled,
         "authenticated": authed,
@@ -169,7 +117,7 @@ async def auth_login(body: LoginIn, request: Request) -> Response:
         raise HTTPException(401, "Неверный логин или пароль")
 
     _LOGIN_ATTEMPTS.pop(client_ip, None)
-    token = _create_session_token(settings.vpbot_auth_user)
+    token = create_session_token(settings.vpbot_auth_user)
     resp = JSONResponse({"ok": True, "username": settings.vpbot_auth_user})
     is_https = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
     resp.set_cookie(
@@ -219,9 +167,34 @@ async def receive_webhook(slug: str, request: Request) -> dict:
     if not matched:
         raise HTTPException(404, f"No enabled webhook trigger for '/hooks/{target_slug}'")
 
+    # Verify webhook secret when configured on any matched trigger
+    supplied_secret = (
+        request.headers.get("x-webhook-secret")
+        or (
+            request.headers.get("authorization", "")[7:].strip()
+            if (request.headers.get("authorization") or "").lower().startswith("bearer ")
+            else ""
+        )
+        or request.query_params.get("token", "")
+    ).strip()
+
+    authorized_triggers: list[TriggerRuleRow] = []
+    for trg in matched:
+        expected = (trg.webhook_secret or "").strip()
+        if expected:
+            if supplied_secret and secrets.compare_digest(supplied_secret, expected):
+                authorized_triggers.append(trg)
+        else:
+            authorized_triggers.append(trg)
+
+    if not authorized_triggers:
+        raise HTTPException(401, "Invalid or missing webhook token")
+
     payload_parts: dict[str, object] = {"method": request.method, "slug": target_slug}
     if request.query_params:
-        payload_parts["query"] = dict(request.query_params)
+        clean_q = {k: v for k, v in request.query_params.items() if k.lower() != "token"}
+        if clean_q:
+            payload_parts["query"] = clean_q
 
     if request.method == "POST":
         ctype = (request.headers.get("content-type") or "").lower()
@@ -247,7 +220,7 @@ async def receive_webhook(slug: str, request: Request) -> dict:
 
     payload_str = json.dumps(payload_parts, ensure_ascii=False, indent=2)
     triggered_ids: list[str] = []
-    for trg in matched:
+    for trg in authorized_triggers:
         asyncio.create_task(fire_trigger_for_bot(trg.id, payload_str))
         triggered_ids.append(trg.id)
 

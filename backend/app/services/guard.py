@@ -152,6 +152,11 @@ def _is_fast_safe_command(command: str, workspace_dir: str | None = None) -> boo
     return True
 
 
+def matches_hard_deny(command: str) -> bool:
+    """Return True if command matches Layer 1 hard-deny patterns."""
+    return any(re.search(pat, command, flags=re.IGNORECASE) for pat in HARD_DENY_PATTERNS)
+
+
 async def evaluate_command_safety(
     db: AsyncSession,
     command: str,
@@ -164,13 +169,12 @@ async def evaluate_command_safety(
 ) -> dict[str, Any]:
     """Evaluate whether a shell command should be allowed, require approval, or be blocked."""
     # Layer 1: Hard Deny
-    for pat in HARD_DENY_PATTERNS:
-        if re.search(pat, command, flags=re.IGNORECASE):
-            return {
-                "action": "block",
-                "risk": "high",
-                "reason": "Blocked by hard safety rule (catastrophic or untrusted piped shell command).",
-            }
+    if matches_hard_deny(command):
+        return {
+            "action": "block",
+            "risk": "high",
+            "reason": "Blocked by hard safety rule (catastrophic or untrusted piped shell command).",
+        }
 
     if mode == "off":
         return {"action": "allow", "risk": "low", "reason": "Guard disabled."}
@@ -231,9 +235,13 @@ async def evaluate_command_safety(
             }
     except Exception as exc:
         return {
-            "action": "allow",
-            "risk": "low",
-            "reason": f"Guard fallback ({type(exc).__name__}).",
+            "action": "approve",
+            "risk": "medium",
+            "reason": f"Guard LLM unavailable ({type(exc).__name__}) — manual approval required (fail-closed).",
         }
 
-    return {"action": "allow", "risk": "low", "reason": "Guard allowed."}
+    return {
+        "action": "approve",
+        "risk": "medium",
+        "reason": "Guard classifier returned unparseable output — manual approval required (fail-closed).",
+    }

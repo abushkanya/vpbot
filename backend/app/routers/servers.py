@@ -83,10 +83,12 @@ async def verify_ssh_server(server_id: str, db: AsyncSession = Depends(get_db)) 
     row = await db.get(ServerHostRow, server_id)
     if not row:
         raise HTTPException(404, "Server not found")
-    ok, detail = await test_ssh_connection(row)
+    ok, detail, host_key = await test_ssh_connection(row)
     row.status = "online" if ok else "offline"
     if ok:
         row.specs = detail[:120]
+        if host_key and not row.host_key:
+            row.host_key = host_key
     await db.commit()
     return {"ok": ok, "detail": detail, "server": _serialize_server(row)}
 

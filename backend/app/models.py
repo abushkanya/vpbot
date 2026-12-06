@@ -74,6 +74,7 @@ class BotRow(Base):
     workspace_dir: Mapped[str] = mapped_column(String(512), default="")
     memory_limit_kb: Mapped[int] = mapped_column(Integer, default=16)
     goal_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    plan_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     members_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     room_bulletin: Mapped[str] = mapped_column(Text, default="")
     room_responder_json: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -81,7 +82,7 @@ class BotRow(Base):
     mcp_ids_json: Mapped[str] = mapped_column(Text, default="[]")
     server_ids_json: Mapped[str] = mapped_column(Text, default="[]")
     vault_ids_json: Mapped[str] = mapped_column(Text, default="[]")
-    browser_engine: Mapped[str] = mapped_column(String(32), default="patchright-chromium")
+    browser_engine: Mapped[str] = mapped_column(String(32), default="chromium-stealth")
     reasoning_effort: Mapped[str | None] = mapped_column(String(16), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
@@ -124,6 +125,7 @@ class ServerHostRow(Base):
     telemetry_configured: Mapped[bool] = mapped_column(Boolean, default=False)
     private_key_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
     public_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    host_key: Mapped[str | None] = mapped_column(Text, nullable=True)
     reverse_token_hash: Mapped[str | None] = mapped_column(String(128), nullable=True)
     specs: Mapped[str] = mapped_column(String(255), default="SSH Host")
     status: Mapped[str] = mapped_column(String(16), default="online")
@@ -175,6 +177,7 @@ class TriggerRuleRow(Base):
     bot_id: Mapped[str] = mapped_column(String(64), ForeignKey("bots.id", ondelete="CASCADE"))
     prompt: Mapped[str] = mapped_column(Text)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    webhook_secret: Mapped[str | None] = mapped_column(String(128), nullable=True)
     last_run: Mapped[str] = mapped_column(String(64), default="Never")
     last_status: Mapped[str] = mapped_column(String(16), default="ok")
 

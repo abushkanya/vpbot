@@ -88,6 +88,7 @@ class BotPatchIn(BaseModel):
     memoryLimitKb: int | None = None
     status: str | None = None
     goal: dict[str, Any] | None = None
+    plan: list[dict[str, Any]] | None = None
     browserEngine: str | None = None
     reasoningEffort: str | None = None
     memberIds: list[str] | None = None
@@ -145,6 +146,7 @@ class TriggerCreateIn(BaseModel):
     botId: str
     prompt: str
     enabled: bool = True
+    webhookSecret: str | None = None
 
 
 class TriggerPatchIn(BaseModel):
@@ -156,3 +158,4 @@ class TriggerPatchIn(BaseModel):
     botId: str | None = None
     prompt: str | None = None
     enabled: bool | None = None
+    webhookSecret: str | None = None

@@ -1,10 +1,7 @@
-"""SSH key generation (ed25519), one-shot command execution, and shared PTY session manager."""
+"""SSH key generation (ed25519), TOFU host-key verification, and one-shot SSH execution."""
 
-import asyncio
 import hashlib
 import secrets
-from dataclasses import dataclass, field
-from datetime import datetime
 from typing import Any
 
 import asyncssh
@@ -49,23 +46,51 @@ def _load_asyncssh_key(server: ServerHostRow) -> asyncssh.SSHKey:
     return asyncssh.import_private_key(pem)
 
 
-async def test_ssh_connection(server: ServerHostRow, timeout: int = 10) -> tuple[bool, str]:
-    """Verify SSH connectivity using the server's stored ed25519 private key."""
+def build_known_hosts(server: ServerHostRow) -> Any:
+    """Return an asyncssh known_hosts object pinned to the server's TOFU host key, or None if not yet pinned."""
+    raw_key = (getattr(server, "host_key", None) or "").strip()
+    if not raw_key:
+        return None
+    port = server.port or 22
+    host_entry = f"[{server.host}]:{port}" if port != 22 else server.host
+    try:
+        return asyncssh.import_known_hosts(f"{host_entry} {raw_key}\n")
+    except Exception:
+        return None
+
+
+def _extract_server_host_key(conn: asyncssh.SSHClientConnection) -> str | None:
+    try:
+        hk = conn.get_server_host_key()
+        if hk is None:
+            return None
+        return hk.export_public_key("openssh").decode("ascii").strip()
+    except Exception:
+        return None
+
+
+async def test_ssh_connection(server: ServerHostRow, timeout: int = 10) -> tuple[bool, str, str | None]:
+    """Verify SSH connectivity using the stored ed25519 key and TOFU host-key pinning.
+
+    Returns (ok, detail, host_key_openssh).
+    """
     try:
         key = _load_asyncssh_key(server)
+        kh = build_known_hosts(server)
         async with asyncssh.connect(
             server.host,
             port=server.port or 22,
             username=server.username,
             client_keys=[key],
-            known_hosts=None,
+            known_hosts=kh,
             connect_timeout=timeout,
         ) as conn:
+            captured_hk = _extract_server_host_key(conn)
             res = await conn.run("uname -srm || hostname", check=False, timeout=timeout)
             info = (res.stdout or "").strip() or "SSH handshake OK"
-            return True, info
+            return True, info, captured_hk
     except Exception as exc:
-        return False, str(exc)
+        return False, str(exc), None
 
 
 async def run_ssh_command(
@@ -76,12 +101,13 @@ async def run_ssh_command(
     """Run a one-shot command on a remote host over SSH and close immediately."""
     try:
         key = _load_asyncssh_key(server)
+        kh = build_known_hosts(server)
         async with asyncssh.connect(
             server.host,
             port=server.port or 22,
             username=server.username,
             client_keys=[key],
-            known_hosts=None,
+            known_hosts=kh,
             connect_timeout=12,
         ) as conn:
             res = await conn.run(command, check=False, timeout=timeout)
@@ -89,73 +115,3 @@ async def run_ssh_command(
             return int(res.exit_status or 0), combined[:8000]
     except Exception as exc:
         return 1, f"SSH error: {exc}"
-
-
-@dataclass
-class LivePtySession:
-    id: str
-    bot_id: str
-    title: str
-    host: str
-    user: str
-    status: str = "live"  # live | exited
-    control: str = "user"  # agent | user
-    started_at: str = field(default_factory=lambda: datetime.now().strftime("%H:%M"))
-    buffer: list[str] = field(default_factory=list)
-    _conn: Any = None
-    _proc: Any = None
-
-    def append_output(self, chunk: str) -> None:
-        self.buffer.append(chunk)
-        if len(self.buffer) > 500:
-            self.buffer = self.buffer[-400:]
-
-
-class PtySessionHub:
-    """Tracks active on-demand interactive PTY sessions per bot."""
-
-    def __init__(self) -> None:
-        self._sessions: dict[str, LivePtySession] = {}
-
-    def list_for_bot(self, bot_id: str) -> list[dict[str, Any]]:
-        out = []
-        for s in self._sessions.values():
-            if s.bot_id == bot_id:
-                out.append(
-                    {
-                        "id": s.id,
-                        "title": s.title,
-                        "host": s.host,
-                        "user": s.user,
-                        "status": s.status,
-                        "control": s.control,
-                        "startedAt": s.started_at,
-                        "lines": [
-                            {"id": f"l-{i}", "text": line, "type": "out"}
-                            for i, line in enumerate(s.buffer[-120:])
-                        ],
-                    }
-                )
-        return out
-
-    def get(self, session_id: str) -> LivePtySession | None:
-        return self._sessions.get(session_id)
-
-    async def close(self, session_id: str) -> None:
-        sess = self._sessions.pop(session_id, None)
-        if not sess:
-            return
-        sess.status = "exited"
-        try:
-            if sess._proc is not None:
-                sess._proc.close()
-        except Exception:
-            pass
-        try:
-            if sess._conn is not None:
-                sess._conn.close()
-        except Exception:
-            pass
-
-
-pty_hub = PtySessionHub()

@@ -4,6 +4,7 @@ from typing import Literal
 from fastapi import APIRouter, WebSocket
 from pydantic import BaseModel
 
+from app.auth import is_websocket_authenticated
 from app.services.browser_manager import browser_manager
 
 router = APIRouter(tags=["browser"])
@@ -11,7 +12,7 @@ router = APIRouter(tags=["browser"])
 
 class BrowserOpenIn(BaseModel):
     url: str = "https://example.com"
-    engine: str = "patchright-chromium"
+    engine: str = "chromium-stealth"
     control: Literal["agent", "user"] = "user"
 
 
@@ -98,4 +99,7 @@ async def type_browser(bot_id: str, body: BrowserTypeIn) -> dict:
 
 @router.websocket("/ws/browser/{bot_id}")
 async def browser_ws(websocket: WebSocket, bot_id: str) -> None:
+    if not is_websocket_authenticated(websocket):
+        await websocket.close(code=4401, reason="Authentication required")
+        return
     await browser_manager.stream_screencast(bot_id, websocket)
