@@ -121,30 +121,56 @@ function preprocessMathAndCurrency(raw: string): string {
 
       // Escape currency dollars:
       // 1) Already escaped \$ stays \$
-      // 2) Any $ immediately followed by a digit (e.g. $15, $118, $0.44, $6,500)
-      //    UNLESS it's a tight math expression like $2x+1$ or $10^6$ (contains math chars/letters before closing $ without prose)
+      // 2) Any unescaped $ immediately followed by a digit (e.g. $15, ~$1-3/1000, $0.5, $6,500)
+      //    UNLESS it's a tight, genuine math expression like $2x+1$, $10^6$, $3\times 10^8$, $1+1=2$
       text = text.replace(
         /(^|[^\\])\$(?=\d)/g,
         (match, prefix, offset, full) => {
           const rest = full.slice(offset + match.length);
           const nextDollar = rest.indexOf('$');
-          if (nextDollar !== -1) {
+          if (nextDollar !== -1 && rest[nextDollar - 1] !== '\\') {
             const inner = rest.slice(0, nextDollar);
-            // Only treat as inline math if short, single-line, contains a real math operator/latex/variable,
-            // and does NOT look like currency range ("15 - ", "118**, прямой...")
+            const afterClose = rest[nextDollar + 1] ?? '';
+            const withoutLatexCmds = inner.replace(/\\[a-zA-Z]+/g, '');
+            const hasProseWord = /(?:^|[^a-zA-Z0-9\\])[a-zA-Z]{2,}\b/.test(withoutLatexCmds);
+            // Only treat as inline math if short, single-line, closing $ is NOT starting another price ($0.5),
+            // has no prose words/punctuation or trailing currency prefixes (~, =, :, whitespace),
+            // and actually contains a math operator/command/variable.
             const looksLikeMath =
               inner.length > 0 &&
               inner.length <= 40 &&
+              !/\d/.test(afterClose) &&
               !/\n/.test(inner) &&
               !/[а-яА-ЯёЁ]/.test(inner) &&
+              !/[\s~≈:=(\[,–—]$/.test(inner) &&
+              !/[,;:]\s/.test(inner) &&
+              !hasProseWord &&
               !/^\d[\d.,\s–—-]*$/.test(inner) &&
-              /[a-zA-Z\\^_=<>]/.test(inner) &&
-              !/\s$/.test(inner);
+              /[a-zA-Z\\^_=<>]/.test(inner);
             if (looksLikeMath) {
               return match;
             }
           }
           return `${prefix}\\$`;
+        }
+      );
+
+      // Escape shell env variables like $HOME, $PATH, $API_KEY when they would pair with another $ across prose
+      text = text.replace(
+        /(^|[^\\])\$(?=[A-Z_][A-Z0-9_]{1,}\b)/g,
+        (match, prefix, offset, full) => {
+          const rest = full.slice(offset + match.length);
+          const nextDollar = rest.indexOf('$');
+          if (nextDollar === -1 || rest[nextDollar - 1] === '\\') {
+            return `${prefix}\\$`;
+          }
+          const inner = rest.slice(0, nextDollar);
+          const afterClose = rest[nextDollar + 1] ?? '';
+          // If the next $ immediately starts another identifier/digit or follows whitespace, this is prose ($HOME and $PATH)
+          if (/[\s~≈:=(\[,–—]$/.test(inner) || /[A-Za-z0-9_]/.test(afterClose)) {
+            return `${prefix}\\$`;
+          }
+          return match;
         }
       );
 
