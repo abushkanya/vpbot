@@ -1831,18 +1831,39 @@ export function App() {
     }
   };
 
-  const handleRefreshProviderModels = (providerId: string) => {
-    if (!backendOnline) return;
-    api
-      .refreshProviderModels(providerId)
-      .then((res) => {
-        if (res.models && res.models.length > 0) {
-          setProviders((prev) =>
-            prev.map((p) => (p.id === providerId ? { ...p, models: res.models } : p))
-          );
-        }
-      })
-      .catch(() => {});
+  const handleRefreshProviderModels = async (providerId: string) => {
+    if (!backendOnline) {
+      return {
+        models: [],
+        live: false,
+        count: 0,
+        error: 'Бэкенд недоступен',
+      };
+    }
+    try {
+      const res = await api.refreshProviderModels(providerId);
+      if (res.live && res.models && res.models.length > 0) {
+        setProviders((prev) =>
+          prev.map((p) =>
+            p.id === providerId
+              ? {
+                  ...p,
+                  models: res.models,
+                  ...(res.latencyMs != null ? { latencyMs: res.latencyMs } : {}),
+                }
+              : p
+          )
+        );
+      }
+      return res;
+    } catch (err) {
+      return {
+        models: [],
+        live: false,
+        count: 0,
+        error: err instanceof Error ? err.message : 'Не удалось обновить список моделей',
+      };
+    }
   };
 
   const handleUpdateProviderReasoning = (

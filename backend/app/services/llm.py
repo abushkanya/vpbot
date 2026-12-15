@@ -2,6 +2,8 @@
 
 import json
 from typing import Any
+from langchain_core.language_models import LanguageModelInput
+from langchain_core.messages import AIMessage, HumanMessage
 from langchain_openai import ChatOpenAI
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,7 +14,7 @@ from app.services.vault import vault_crypto
 
 
 class ReasoningChatOpenAI(ChatOpenAI):
-    """ChatOpenAI subclass that preserves DeepSeek / OpenAI-compatible delta.reasoning_content."""
+    """ChatOpenAI subclass that preserves and passes back DeepSeek / OpenAI-compatible reasoning_content."""
 
     def _convert_chunk_to_generation_chunk(
         self,
@@ -31,6 +33,61 @@ class ReasoningChatOpenAI(ChatOpenAI):
                 if isinstance(rc, str) and rc:
                     gen_chunk.message.additional_kwargs["reasoning_content"] = rc
         return gen_chunk
+
+    def _create_chat_result(
+        self,
+        response: dict | Any,
+        generation_info: dict | None = None,
+    ):
+        result = super()._create_chat_result(response, generation_info)
+        if isinstance(response, dict):
+            choices = response.get("choices") or []
+        elif hasattr(response, "model_dump"):
+            choices = response.model_dump(warnings=False).get("choices") or []
+        else:
+            choices = []
+        for gen, choice in zip(result.generations, choices):
+            if not isinstance(choice, dict):
+                continue
+            msg = choice.get("message") or {}
+            if not isinstance(msg, dict):
+                continue
+            rc = msg.get("reasoning_content") or msg.get("reasoning")
+            if isinstance(rc, str) and rc:
+                gen.message.additional_kwargs["reasoning_content"] = rc
+        return result
+
+    def _get_request_payload(
+        self,
+        input_: LanguageModelInput,
+        *,
+        stop: list[str] | None = None,
+        **kwargs: Any,
+    ) -> dict:
+        payload = super()._get_request_payload(input_, stop=stop, **kwargs)
+        wire_messages = payload.get("messages")
+        if not isinstance(wire_messages, list):
+            return payload
+
+        messages = self._convert_input(input_).to_messages()
+        if len(wire_messages) != len(messages):
+            return payload
+
+        # Only pass reasoning_content back for assistant tool-call sub-turns within the
+        # current user turn (after the last HumanMessage), matching DeepSeek / thinking API rules.
+        last_human_idx = -1
+        for i, m in enumerate(messages):
+            if isinstance(m, HumanMessage):
+                last_human_idx = i
+
+        for i, (m, wire) in enumerate(zip(messages, wire_messages)):
+            if i <= last_human_idx or not isinstance(m, AIMessage) or not isinstance(wire, dict):
+                continue
+            rc = (m.additional_kwargs or {}).get("reasoning_content")
+            if isinstance(rc, str) and rc:
+                wire["reasoning_content"] = rc
+
+        return payload
 
 
 ALL_REASONING_LEVELS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")

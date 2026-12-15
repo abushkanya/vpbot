@@ -442,21 +442,90 @@ async def patch_system_settings(
     }
 
 
-async def _fetch_remote_models(base_url: str, api_key: str = "") -> list[str]:
-    """Fetch live model IDs from an OpenAI-compatible GET {base_url}/models endpoint."""
+async def _fetch_remote_models_detailed(
+    base_url: str,
+    api_key: str = "",
+) -> tuple[list[str], str | None, int | None]:
+    """Fetch live model IDs from an OpenAI-compatible GET {base_url}/models endpoint.
+
+    Returns (model_ids, error_message, latency_ms).
+    """
     import httpx
 
-    url = f"{base_url.strip().rstrip('/')}/models"
-    headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+    clean_base = (base_url or "").strip().rstrip("/")
+    if not clean_base:
+        return [], "Не указан Base URL провайдера", None
+    url = clean_base if clean_base.endswith("/models") else f"{clean_base}/models"
+    headers: dict[str, str] = {"Accept": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+
+    started = time.perf_counter()
     try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
+        async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
             resp = await client.get(url, headers=headers)
-            resp.raise_for_status()
-            data = resp.json()
-        ids = [str(m["id"]) for m in (data.get("data") or []) if isinstance(m, dict) and m.get("id")]
-        return sorted(set(ids))
+        latency_ms = max(1, int((time.perf_counter() - started) * 1000))
+    except httpx.TimeoutException:
+        return [], "Таймаут запроса к /models (15с)", None
+    except httpx.RequestError as exc:
+        return [], f"Ошибка сети: {exc}", None
+    except Exception as exc:
+        return [], f"{type(exc).__name__}: {exc}", None
+
+    if resp.status_code >= 400:
+        detail = ""
+        try:
+            err_json = resp.json()
+            if isinstance(err_json, dict):
+                err_obj = err_json.get("error")
+                if isinstance(err_obj, dict) and err_obj.get("message"):
+                    detail = str(err_obj["message"])
+                elif isinstance(err_obj, str) and err_obj:
+                    detail = err_obj
+                elif err_json.get("detail"):
+                    detail = str(err_json["detail"])
+                elif err_json.get("message"):
+                    detail = str(err_json["message"])
+        except Exception:
+            pass
+        if not detail:
+            detail = (resp.text or "").strip().replace("\n", " ")[:140]
+        msg = f"HTTP {resp.status_code}: {detail}" if detail else f"HTTP {resp.status_code}"
+        return [], msg, latency_ms
+
+    try:
+        data = resp.json()
     except Exception:
-        return []
+        return [], "Ответ /models не является валидным JSON", latency_ms
+
+    raw_items: list = []
+    if isinstance(data, dict):
+        if isinstance(data.get("data"), list):
+            raw_items = data["data"]
+        elif isinstance(data.get("models"), list):
+            raw_items = data["models"]
+    elif isinstance(data, list):
+        raw_items = data
+
+    ids: list[str] = []
+    for item in raw_items:
+        if isinstance(item, dict):
+            mid = item.get("id") or item.get("name")
+            if mid:
+                ids.append(str(mid).strip())
+        elif isinstance(item, str) and item.strip():
+            ids.append(item.strip())
+
+    unique_ids = sorted(set(m for m in ids if m))
+    if not unique_ids:
+        return [], "Эндпоинт /models вернул пустой список моделей", latency_ms
+    return unique_ids, None, latency_ms
+
+
+async def _fetch_remote_models(base_url: str, api_key: str = "") -> list[str]:
+    """Fetch live model IDs from an OpenAI-compatible GET {base_url}/models endpoint."""
+    ids, _err, _latency = await _fetch_remote_models_detailed(base_url, api_key)
+    return ids
 
 
 @router.post("/providers")
@@ -561,23 +630,53 @@ async def refresh_provider_models(provider_id: str, db: AsyncSession = Depends(g
     row = await db.get(ProviderRow, provider_id)
     if not row:
         raise HTTPException(404, "Provider not found")
+    existing = json.loads(row.models_json or "[]")
     api_key = ""
     if row.api_key_enc:
         try:
             api_key = vault_crypto.decrypt_text(row.api_key_enc)
         except Exception:
-            api_key = ""
+            return {
+                "models": existing,
+                "live": False,
+                "count": len(existing),
+                "added": 0,
+                "removed": 0,
+                "latencyMs": row.latency_ms,
+                "error": "Не удалось расшифровать сохранённый API-ключ — сохраните его заново",
+            }
 
-    live_ids = await _fetch_remote_models(row.base_url, api_key)
-    existing = json.loads(row.models_json or "[]")
-    if not live_ids:
-        return {"models": existing, "live": False, "count": len(existing)}
+    live_ids, error, latency_ms = await _fetch_remote_models_detailed(row.base_url, api_key)
+    if error or not live_ids:
+        return {
+            "models": existing,
+            "live": False,
+            "count": len(existing),
+            "added": 0,
+            "removed": 0,
+            "latencyMs": row.latency_ms,
+            "error": error or "Эндпоинт /models вернул пустой список моделей",
+        }
 
     enabled_map = {m["id"]: bool(m.get("enabled", True)) for m in existing}
+    old_ids = set(enabled_map.keys())
+    new_ids = set(live_ids)
+    added = len(new_ids - old_ids)
+    removed = len(old_ids - new_ids)
     merged = [{"id": mid, "enabled": enabled_map.get(mid, True)} for mid in live_ids]
     row.models_json = json.dumps(merged)
+    if latency_ms is not None:
+        row.latency_ms = latency_ms
     await db.commit()
-    return {"models": merged, "live": True, "count": len(merged)}
+    return {
+        "models": merged,
+        "live": True,
+        "count": len(merged),
+        "added": added,
+        "removed": removed,
+        "latencyMs": row.latency_ms,
+        "error": None,
+    }
 
 
 @router.post("/providers/{provider_id}/models")

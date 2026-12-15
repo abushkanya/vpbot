@@ -229,10 +229,15 @@ export const api = {
     }),
 
   refreshProviderModels: (providerId: string) =>
-    req<{ models: { id: string; enabled: boolean }[]; live: boolean; count: number }>(
-      `/api/providers/${providerId}/models/refresh`,
-      { method: 'POST' }
-    ),
+    req<{
+      models: { id: string; enabled: boolean }[];
+      live: boolean;
+      count: number;
+      added?: number;
+      removed?: number;
+      latencyMs?: number;
+      error?: string | null;
+    }>(`/api/providers/${providerId}/models/refresh`, { method: 'POST' }),
 
   updateProviderReasoning: (
     providerId: string,

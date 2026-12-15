@@ -63,7 +63,15 @@ interface SettingsModalProps {
   onToggleProviderModel: (providerId: string, modelId: string) => void;
   onAddProviderModel: (providerId: string, modelId: string) => void;
   onRemoveProviderModel: (providerId: string, modelId: string) => void;
-  onRefreshProviderModels: (providerId: string) => void;
+  onRefreshProviderModels: (providerId: string) => Promise<{
+    models: { id: string; enabled: boolean }[];
+    live: boolean;
+    count: number;
+    added?: number;
+    removed?: number;
+    latencyMs?: number;
+    error?: string | null;
+  }>;
   onUpdateProviderReasoning: (
     providerId: string,
     config: ProviderReasoningConfig
@@ -192,6 +200,65 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   // Edit models per provider
   const [editingProvId, setEditingProvId] = useState<string | null>(null);
   const [newModelInput, setNewModelInput] = useState('');
+  const [refreshingProvIds, setRefreshingProvIds] = useState<Record<string, boolean>>({});
+  const [refreshStatusByProv, setRefreshStatusByProv] = useState<
+    Record<string, { ok: boolean; text: string }>
+  >({});
+  const refreshTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+
+  useEffect(() => {
+    const timers = refreshTimersRef.current;
+    return () => {
+      Object.values(timers).forEach((t) => clearTimeout(t));
+    };
+  }, []);
+
+  const handleRefreshProvider = async (providerId: string) => {
+    if (refreshingProvIds[providerId]) return;
+    if (refreshTimersRef.current[providerId]) {
+      clearTimeout(refreshTimersRef.current[providerId]);
+      delete refreshTimersRef.current[providerId];
+    }
+    setRefreshingProvIds((prev) => ({ ...prev, [providerId]: true }));
+    setRefreshStatusByProv((prev) => {
+      const next = { ...prev };
+      delete next[providerId];
+      return next;
+    });
+    try {
+      const res = await onRefreshProviderModels(providerId);
+      if (res.live) {
+        const added = res.added ?? 0;
+        const removed = res.removed ?? 0;
+        const diffParts: string[] = [];
+        if (added > 0) diffParts.push(`+${added}`);
+        if (removed > 0) diffParts.push(`-${removed}`);
+        const text =
+          diffParts.length > 0
+            ? `Обновлено (${diffParts.join(', ')}) · всего ${res.count}`
+            : `Без изменений · ${res.count}`;
+        setRefreshStatusByProv((prev) => ({ ...prev, [providerId]: { ok: true, text } }));
+        refreshTimersRef.current[providerId] = setTimeout(() => {
+          setRefreshStatusByProv((prev) => {
+            const next = { ...prev };
+            delete next[providerId];
+            return next;
+          });
+          delete refreshTimersRef.current[providerId];
+        }, 5000);
+      } else {
+        setRefreshStatusByProv((prev) => ({
+          ...prev,
+          [providerId]: {
+            ok: false,
+            text: res.error || 'Не удалось загрузить список моделей с /models',
+          },
+        }));
+      }
+    } finally {
+      setRefreshingProvIds((prev) => ({ ...prev, [providerId]: false }));
+    }
+  };
 
   // Servers & General
   const [showAddServerModal, setShowAddServerModal] = useState(false);
@@ -937,6 +1004,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="space-y-3">
                   {providers.map((p) => {
                     const isEditing = editingProvId === p.id;
+                    const isRefreshing = Boolean(refreshingProvIds[p.id]);
+                    const refreshStatus = refreshStatusByProv[p.id];
                     return (
                       <div
                         key={p.id}
@@ -957,12 +1026,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           <div className="flex items-center gap-1 shrink-0">
                             <button
                               type="button"
-                              onClick={() => onRefreshProviderModels(p.id)}
+                              disabled={isRefreshing}
+                              onClick={() => handleRefreshProvider(p.id)}
                               title="Загрузить актуальный список моделей с /models"
-                              className="px-2 py-1 rounded-lg text-[11px] text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 flex items-center gap-1 transition-colors cursor-pointer"
+                              className="px-2 py-1 rounded-lg text-[11px] text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 disabled:opacity-60 disabled:cursor-wait flex items-center gap-1 transition-colors cursor-pointer"
                             >
-                              <RefreshCw className="w-3 h-3" />
-                              <span>Обновить</span>
+                              <RefreshCw
+                                className={`w-3 h-3 ${isRefreshing ? 'animate-spin' : ''}`}
+                              />
+                              <span>{isRefreshing ? 'Обновление…' : 'Обновить'}</span>
                             </button>
                             <button
                               onClick={() => {
@@ -996,6 +1068,34 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             </button>
                           </div>
                         </div>
+
+                        {refreshStatus && (
+                          <div
+                            className={`px-2.5 py-1.5 rounded-lg text-[11px] flex items-center justify-between gap-2 ${
+                              refreshStatus.ok
+                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/70'
+                                : 'bg-red-50 text-red-700 border border-red-200/70'
+                            }`}
+                          >
+                            <span className="break-words min-w-0">{refreshStatus.text}</span>
+                            {!refreshStatus.ok && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setRefreshStatusByProv((prev) => {
+                                    const next = { ...prev };
+                                    delete next[p.id];
+                                    return next;
+                                  })
+                                }
+                                className="p-0.5 text-red-400 hover:text-red-700 cursor-pointer shrink-0"
+                                title="Скрыть"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            )}
+                          </div>
+                        )}
 
                         {/* Models checklist */}
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1">
