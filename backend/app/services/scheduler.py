@@ -113,7 +113,7 @@ async def fire_trigger_for_bot(
         trg.last_run = now_dt.strftime("%d.%m %H:%M")
         trg.last_status = "running"
 
-        sys_note = f"Триггер «{trg.name}» сработал" + (f": {payload[:180]}" if payload else "")
+        sys_note = f"Trigger «{trg.name}» fired" + (f": {payload[:180]}" if payload else "")
         db.add(
             MessageRow(
                 id=f"trg-{int(time.time() * 1000)}",

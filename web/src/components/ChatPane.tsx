@@ -39,6 +39,7 @@ import { BotAvatar, GroupAvatarCluster } from './BotAvatar';
 import { MarkdownMessage } from './MarkdownMessage';
 import { InteractiveBlocks } from './InteractiveBlocks';
 import { api } from '../lib/api';
+import { translate, useI18n } from '../lib/i18n';
 
 interface ChatPaneProps {
   bot: BotEntity;
@@ -81,6 +82,7 @@ const QuietToolRow: React.FC<{ tc: ToolCall; onOpenBrowser?: () => void }> = ({
   tc,
   onOpenBrowser,
 }) => {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
 
   return (
@@ -105,7 +107,7 @@ const QuietToolRow: React.FC<{ tc: ToolCall; onOpenBrowser?: () => void }> = ({
             onClick={onOpenBrowser}
             className="text-[11px] text-zinc-400 hover:text-zinc-900 underline underline-offset-2 ml-1 cursor-pointer"
           >
-            экран
+            {t('chat.screen')}
           </button>
         )}
       </div>
@@ -125,6 +127,7 @@ const InlineApproval: React.FC<{
   onApprove: (editedCmd?: string) => void;
   onReject: () => void;
 }> = ({ approval, onApprove, onReject }) => {
+  const { t } = useI18n();
   const [editing, setEditing] = useState(false);
   const [cmd, setCmd] = useState(approval.command);
 
@@ -161,24 +164,24 @@ const InlineApproval: React.FC<{
             onClick={() => onApprove(cmd)}
             className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-medium transition-colors cursor-pointer"
           >
-            Разрешить
+            {t('chat.approve')}
           </button>
           <button
             onClick={() => setEditing((v) => !v)}
             className="px-2.5 py-1.5 rounded-lg text-zinc-600 hover:bg-zinc-200/60 text-xs transition-colors cursor-pointer"
           >
-            {editing ? 'Готово' : 'Править'}
+            {editing ? t('common.done') : t('chat.editCommand')}
           </button>
           <button
             onClick={onReject}
             className="px-2.5 py-1.5 rounded-lg text-zinc-500 hover:text-red-600 hover:bg-red-50 text-xs transition-colors cursor-pointer ml-auto"
           >
-            Отклонить
+            {t('chat.reject')}
           </button>
         </div>
       ) : (
         <div className="text-[11px] text-zinc-500">
-          {approval.status === 'approved' ? 'Выполнено' : 'Отклонено'}
+          {approval.status === 'approved' ? t('chat.approvedDone') : t('chat.rejectedDone')}
         </div>
       )}
     </div>
@@ -190,6 +193,7 @@ const InlineSecretPrompt: React.FC<{
   onSubmit: (saveToVault: boolean, values: Record<string, string>) => void;
   onCancel: () => void;
 }> = ({ req, onSubmit, onCancel }) => {
+  const { t } = useI18n();
   const [values, setValues] = useState<Record<string, string>>({});
   const [saveToVault, setSaveToVault] = useState(true);
 
@@ -237,7 +241,7 @@ const InlineSecretPrompt: React.FC<{
               onChange={(e) => setSaveToVault(e.target.checked)}
               className="accent-zinc-900 w-3.5 h-3.5 cursor-pointer"
             />
-            <span>Сохранить в Сейф</span>
+            <span>{t('chat.saveToVault')}</span>
           </label>
 
           <div className="flex items-center gap-2 pt-0.5">
@@ -245,22 +249,22 @@ const InlineSecretPrompt: React.FC<{
               type="submit"
               className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-medium transition-colors cursor-pointer"
             >
-              Передать напрямую
+              {t('chat.sendDirectly')}
             </button>
             <button
               type="button"
               onClick={onCancel}
               className="px-2.5 py-1.5 rounded-lg text-zinc-500 hover:bg-zinc-200/60 text-xs transition-colors cursor-pointer"
             >
-              Отмена
+              {t('common.cancel')}
             </button>
           </div>
         </form>
       ) : (
         <div className="text-[11px] text-zinc-500">
           {req.status === 'submitted'
-            ? 'Передано в защищённый Сейф (скрыто от модели)'
-            : 'Отменено'}
+            ? t('chat.secretSubmitted')
+            : t('chat.secretCancelled')}
         </div>
       )}
     </div>
@@ -268,6 +272,7 @@ const InlineSecretPrompt: React.FC<{
 };
 
 const CompletedPlanCard: React.FC<{ steps: PlanStep[] }> = ({ steps }) => {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
 
   return (
@@ -283,13 +288,13 @@ const CompletedPlanCard: React.FC<{ steps: PlanStep[] }> = ({ steps }) => {
           ) : (
             <ChevronRight className="w-3.5 h-3.5 text-zinc-400" />
           )}
-          <span>План выполнен</span>
+          <span>{t('chat.planCompleted')}</span>
           <span className="font-mono text-[11px] text-zinc-400 font-normal">
             {steps.length}/{steps.length}
           </span>
         </span>
         <span className="text-[11px] text-emerald-700 flex items-center gap-1">
-          <Check className="w-3 h-3" /> готово
+          <Check className="w-3 h-3" /> {t('chat.planDoneBadge')}
         </span>
       </button>
 
@@ -311,6 +316,7 @@ const ActivePlanStrip: React.FC<{
   plan: PlanStep[];
   containerClass: string;
 }> = ({ plan, containerClass }) => {
+  const { t } = useI18n();
   const [expanded, setExpanded] = useState(false);
 
   const hasIncomplete = plan.some((p) => p.status !== 'done');
@@ -334,7 +340,7 @@ const ActivePlanStrip: React.FC<{
         {expanded && (
           <div className="absolute bottom-full left-0 right-0 mb-1.5 rounded-xl bg-white border border-zinc-200 shadow-lg p-3 z-20 text-xs space-y-2">
             <div className="flex items-center justify-between text-[11px] text-zinc-400">
-              <span className="font-medium text-zinc-700">План выполнения</span>
+              <span className="font-medium text-zinc-700">{t('chat.executionPlan')}</span>
               <span className="font-mono tabular-nums">
                 {doneCount} / {plan.length}
               </span>
@@ -446,6 +452,7 @@ const ActiveGoalStrip: React.FC<{
   containerClass: string;
   onUpdateGoal: (goal: BotGoal | undefined) => void;
 }> = ({ goal, containerClass, onUpdateGoal }) => {
+  const { t } = useI18n();
   const [modalOpen, setModalOpen] = useState(false);
   const [draftTitle, setDraftTitle] = useState('');
   const [draftDesc, setDraftDesc] = useState('');
@@ -497,7 +504,7 @@ const ActiveGoalStrip: React.FC<{
         >
           <div className="min-w-0 flex items-center gap-2">
             <Target className="w-3.5 h-3.5 text-zinc-700 shrink-0" />
-            <span className="text-xs font-semibold text-zinc-900 shrink-0">Цель:</span>
+            <span className="text-xs font-semibold text-zinc-900 shrink-0">{t('chat.goalPrefix')}</span>
             <span
               className={`text-xs font-medium truncate ${
                 goal.status === 'active' ? 'vp-shimmer-text' : 'text-zinc-400'
@@ -507,7 +514,7 @@ const ActiveGoalStrip: React.FC<{
             </span>
           </div>
           <span className="font-mono text-[10.5px] text-zinc-400 shrink-0 tabular-nums">
-            {goal.status === 'paused' ? 'пауза · ' : ''}
+            {goal.status === 'paused' ? t('chat.pausedPrefix') : ''}
             {doneCount}/{goal.criteria.length}
           </span>
         </button>
@@ -528,7 +535,7 @@ const ActiveGoalStrip: React.FC<{
                 <div className="flex items-center gap-2 min-w-0">
                   <Target className="w-4 h-4 text-zinc-900 shrink-0" />
                   <h2 className="text-sm font-semibold text-zinc-900 truncate">
-                    Цель агента
+                    {t('chat.agentGoal')}
                   </h2>
                   <span className="text-[11px] text-zinc-400 font-mono">
                     {doneCount}/{draftCriteria.length}
@@ -545,7 +552,7 @@ const ActiveGoalStrip: React.FC<{
 
               <div className="p-5 space-y-4 max-h-[70vh] overflow-y-auto">
                 <div className="space-y-1">
-                  <label className="text-[11px] text-zinc-400 block">Название цели</label>
+                  <label className="text-[11px] text-zinc-400 block">{t('chat.goalTitle')}</label>
                   <input
                     value={draftTitle}
                     onChange={(e) => setDraftTitle(e.target.value)}
@@ -555,7 +562,7 @@ const ActiveGoalStrip: React.FC<{
                 </div>
 
                 <div className="space-y-1">
-                  <label className="text-[11px] text-zinc-400 block">Описание</label>
+                  <label className="text-[11px] text-zinc-400 block">{t('chat.goalDescription')}</label>
                   <textarea
                     value={draftDesc}
                     onChange={(e) => setDraftDesc(e.target.value)}
@@ -566,7 +573,7 @@ const ActiveGoalStrip: React.FC<{
 
                 <div className="space-y-2 pt-2 border-t border-zinc-100">
                   <div className="text-[11px] font-medium text-zinc-400">
-                    Критерии достижения (агент работает, пока все не выполнены)
+                    {t('chat.goalCriteria')}
                   </div>
                   <div className="space-y-1.5">
                     {draftCriteria.map((c) => (
@@ -621,7 +628,7 @@ const ActiveGoalStrip: React.FC<{
                           addCriterion();
                         }
                       }}
-                      placeholder="Добавить критерий…"
+                      placeholder={t('chat.addCriterionPlaceholder')}
                       className="flex-1 px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white focus:outline-none focus:border-zinc-400"
                     />
                     <button
@@ -629,7 +636,7 @@ const ActiveGoalStrip: React.FC<{
                       onClick={addCriterion}
                       className="px-2.5 py-1.5 rounded-lg border border-zinc-200 hover:bg-zinc-50 text-zinc-700 cursor-pointer"
                     >
-                      Добавить
+                      {t('common.add')}
                     </button>
                   </div>
                 </div>
@@ -649,11 +656,11 @@ const ActiveGoalStrip: React.FC<{
                   >
                     {goal.status === 'active' ? (
                       <>
-                        <Pause className="w-3 h-3" /> Пауза
+                        <Pause className="w-3 h-3" /> {t('chat.pause')}
                       </>
                     ) : (
                       <>
-                        <Play className="w-3 h-3" /> Продолжить
+                        <Play className="w-3 h-3" /> {t('chat.resume')}
                       </>
                     )}
                   </button>
@@ -665,7 +672,7 @@ const ActiveGoalStrip: React.FC<{
                     }}
                     className="px-2.5 py-1.5 rounded-lg text-zinc-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
                   >
-                    Снять цель
+                    {t('chat.clearGoal')}
                   </button>
                 </div>
 
@@ -673,7 +680,7 @@ const ActiveGoalStrip: React.FC<{
                   type="submit"
                   className="px-3.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white font-medium cursor-pointer"
                 >
-                  Сохранить
+                  {t('common.save')}
                 </button>
               </div>
             </form>
@@ -712,6 +719,7 @@ const CollapsedActivityGroup: React.FC<{
   items: ActivitySegment[];
   onOpenBrowserInspector: () => void;
 }> = ({ items, onOpenBrowserInspector }) => {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const tools = items.filter((it): it is { type: 'tool'; toolCall: ToolCall } => it.type === 'tool');
   const reasoningCount = items.length - tools.length;
@@ -722,17 +730,20 @@ const CollapsedActivityGroup: React.FC<{
   const pluralActions = (n: number) => {
     const mod10 = n % 10;
     const mod100 = n % 100;
-    if (mod10 === 1 && mod100 !== 11) return 'действие';
-    if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return 'действия';
-    return 'действий';
+    if (mod10 === 1 && mod100 !== 11) return t('chat.actionOne');
+    if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return t('chat.actionFew');
+    return t('chat.actionMany');
   };
 
   const label =
     tools.length > 0
-      ? `Выполнено ${tools.length} ${pluralActions(tools.length)}${
-          reasoningCount > 0 ? ` · ${reasoningCount} разм.` : ''
-        } · ${totalSec}s`
-      : `Размышления (${reasoningCount})`;
+      ? t('chat.completedActions', {
+          count: tools.length,
+          unit: pluralActions(tools.length),
+          reasoning: reasoningCount > 0 ? t('chat.reasoningShortSuffix', { count: reasoningCount }) : '',
+          sec: totalSec,
+        })
+      : t('chat.reasoningCount', { count: reasoningCount });
 
   return (
     <div className="text-xs">
@@ -753,7 +764,7 @@ const CollapsedActivityGroup: React.FC<{
               <details key={`act-r-${i}`} className="group">
                 <summary className="list-none cursor-pointer inline-flex items-center gap-1.5 text-[11px] text-zinc-400 hover:text-zinc-700 select-none">
                   <ChevronRight className="w-3 h-3 transition-transform group-open:rotate-90" />
-                  <span>Размышления</span>
+                  <span>{t('chat.reasoning')}</span>
                 </summary>
                 <div className="mt-1 pl-3 border-l-2 border-zinc-200 text-xs text-zinc-500 whitespace-pre-wrap leading-relaxed max-h-56 overflow-y-auto">
                   {it.text}
@@ -789,12 +800,12 @@ function deriveDialogueTitle(msg: ChatMessage, folded: ChatMessage[]): string {
   const firstUser = folded.find((m) => m.senderRole === 'user' && m.content.trim());
   if (firstUser) {
     const clean = firstUser.content
-      .replace(/^\[(?:От|Передано от|Ответ от)[^\]]*\]\s*/, '')
+      .replace(/^\[(?:От|Передано от|Ответ от|From|Forwarded from|Reply from)[^\]]*\]\s*/, '')
       .replace(/\s+/g, ' ')
       .trim();
     if (clean) return clean.length > 56 ? `${clean.slice(0, 55).trimEnd()}…` : clean;
   }
-  return 'Предыдущий диалог';
+  return translate('chat.prevDialogue');
 }
 
 function foldChatBoundaries(messages: ChatMessage[]): ChatMessage[] {
@@ -823,6 +834,7 @@ function foldChatBoundaries(messages: ChatMessage[]): ChatMessage[] {
 }
 
 const CollapsedDialogueSection: React.FC<MessageRowProps> = (props) => {
+  const { t, intlLocale } = useI18n();
   const { msg, formulaCopyMode } = props;
   const [open, setOpen] = useState(false);
   const isClear = isClearBoundaryMsg(msg);
@@ -847,7 +859,7 @@ const CollapsedDialogueSection: React.FC<MessageRowProps> = (props) => {
             className={`w-3 h-3 shrink-0 text-zinc-400 transition-transform ${open ? 'rotate-90' : ''}`}
           />
           <span className="truncate font-medium text-zinc-700">
-            Диалог о «{title}»
+            {t('chat.dialogueAbout', { title })}
           </span>
           {convoCount > 0 && (
             <span className="text-[10.5px] text-zinc-400 shrink-0 tabular-nums">
@@ -855,7 +867,7 @@ const CollapsedDialogueSection: React.FC<MessageRowProps> = (props) => {
             </span>
           )}
           <span className="text-[10.5px] text-zinc-400 shrink-0">
-            ({open ? 'свернуть' : 'раскрыть'})
+            ({open ? t('chat.collapse') : t('chat.expand')})
           </span>
           {msg.timestamp && (
             <span className="font-mono text-[10px] text-zinc-400 shrink-0 hidden sm:inline">
@@ -879,13 +891,13 @@ const CollapsedDialogueSection: React.FC<MessageRowProps> = (props) => {
             ))
           ) : (
             <div className="text-center text-[11px] text-zinc-400 py-1">
-              {isClear ? 'Контекст очищен · новый чат' : 'Сообщений в этом отрезке не было'}
+              {isClear ? t('chat.contextCleared') : t('chat.noMessagesInSegment')}
             </div>
           )}
 
           {instructions && (
             <div className="rounded-lg border border-zinc-200/80 bg-white px-3 py-2 text-[11px] text-zinc-600">
-              <span className="font-medium text-zinc-500">Инструкция компакции: </span>
+              <span className="font-medium text-zinc-500">{t('chat.compactionInstruction')}</span>
               {instructions}
             </div>
           )}
@@ -894,11 +906,11 @@ const CollapsedDialogueSection: React.FC<MessageRowProps> = (props) => {
             <details className="group/cp pt-1 border-t border-zinc-200/70">
               <summary className="list-none cursor-pointer inline-flex items-center gap-1.5 text-[11px] text-zinc-400 hover:text-zinc-700 select-none">
                 <ChevronRight className="w-3 h-3 transition-transform group-open/cp:rotate-90" />
-                <span>Чекпоинт компакции (summary)</span>
+                <span>{t('chat.compactionCheckpoint')}</span>
                 {msg.meta?.beforeTokens && msg.meta?.afterTokens ? (
                   <span className="font-mono text-[10px] text-zinc-400">
-                    ~{msg.meta.beforeTokens.toLocaleString('ru-RU')} → ~
-                    {msg.meta.afterTokens.toLocaleString('ru-RU')} tok
+                    ~{msg.meta.beforeTokens.toLocaleString(intlLocale)} → ~
+                    {msg.meta.afterTokens.toLocaleString(intlLocale)} tok
                   </span>
                 ) : null}
               </summary>
@@ -915,6 +927,7 @@ const CollapsedDialogueSection: React.FC<MessageRowProps> = (props) => {
 
 const MessageRow: React.FC<MessageRowProps> = React.memo(
   (rowProps) => {
+    const { t } = useI18n();
     const {
       msg,
       bot,
@@ -951,13 +964,13 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
 
     if (msg.senderRole === 'user') {
       if (msg.meta?.kind === 'delegation_reply') {
-        const fromName = msg.meta.fromBotName || msg.senderName || 'Бот';
-        const cleanReply = msg.content.replace(/^\[Ответ от [^\]]+\]\s*/, '');
+        const fromName = msg.meta.fromBotName || msg.senderName || t('inspector.tabBot');
+        const cleanReply = msg.content.replace(/^\[(?:Ответ от|Reply from) [^\]]+\]\s*/, '');
         return (
           <div className="flex justify-start">
             <div className="max-w-[88%] rounded-2xl border border-zinc-200/90 bg-[#FAFAFA] px-4 py-2.5">
               <div className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-500 mb-1">
-                <span>Ответ от «{fromName}»</span>
+                <span>{t('chat.replyFrom', { name: fromName })}</span>
                 {msg.timestamp && (
                   <span className="font-mono text-[10px] text-zinc-400 tabular-nums">
                     · {msg.timestamp}
@@ -1025,7 +1038,7 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
               <span
                 title={
                   msg.durationMs
-                    ? `Время ответа: ${(msg.durationMs / 1000).toFixed(1)}s`
+                    ? t('chat.responseTime', { sec: (msg.durationMs / 1000).toFixed(1) })
                     : undefined
                 }
                 className="text-[10.5px] font-mono text-zinc-400/80 tabular-nums"
@@ -1041,7 +1054,7 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
                 <summary className="list-none cursor-pointer inline-flex items-center gap-1.5 text-[11.5px] text-zinc-400 hover:text-zinc-700 select-none">
                   <ChevronRight className="w-3 h-3 transition-transform group-open:rotate-90" />
                   <span className={msg.isStreaming && !msg.content ? 'vp-shimmer-text font-medium' : ''}>
-                    {msg.isStreaming && !msg.content ? 'Думает…' : 'Размышления'}
+                    {msg.isStreaming && !msg.content ? t('chat.thinking') : t('chat.reasoning')}
                   </span>
                 </summary>
                 <div className="mt-1.5 pl-3 border-l-2 border-zinc-200 text-xs text-zinc-500 whitespace-pre-wrap leading-relaxed max-h-64 overflow-y-auto">
@@ -1106,7 +1119,7 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
                             <details key={`rsn-${idx}-${j}`} className="group">
                               <summary className="list-none cursor-pointer inline-flex items-center gap-1.5 text-[11.5px] text-zinc-400 hover:text-zinc-700 select-none">
                                 <ChevronRight className="w-3 h-3 transition-transform group-open:rotate-90" />
-                                <span>Размышления</span>
+                                <span>{t('chat.reasoning')}</span>
                               </summary>
                               <div className="mt-1 pl-3 border-l-2 border-zinc-200 text-xs text-zinc-500 whitespace-pre-wrap leading-relaxed max-h-64 overflow-y-auto">
                                 {sub.text}
@@ -1140,7 +1153,7 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
               {msg.isStreaming && (
                 <div className="inline-flex items-center gap-2 py-0.5 text-xs text-zinc-500">
                   <span className="w-1.5 h-1.5 rounded-full bg-zinc-400 animate-pulse" />
-                  <span className="vp-shimmer-text font-medium">Работает…</span>
+                  <span className="vp-shimmer-text font-medium">{t('chat.working')}</span>
                 </div>
               )}
             </div>
@@ -1175,7 +1188,7 @@ const MessageRow: React.FC<MessageRowProps> = React.memo(
                 <div className="inline-flex items-center gap-2 py-1 text-xs text-zinc-500">
                   <span className="w-1.5 h-1.5 rounded-full bg-zinc-400 animate-pulse" />
                   <span className="vp-shimmer-text font-medium">
-                    {msg.toolCalls && msg.toolCalls.length > 0 ? 'Работает…' : 'Думает…'}
+                    {msg.toolCalls && msg.toolCalls.length > 0 ? t('chat.working') : t('chat.thinking')}
                   </span>
                 </div>
               ) : (
@@ -1259,6 +1272,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   onOpenDocument,
   onOpenBrowserInspector,
 }) => {
+  const { t, intlLocale } = useI18n();
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [input, setInput] = useState('');
   const [slashIdx, setSlashIdx] = useState(0);
@@ -1269,24 +1283,24 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
     () => [
       {
         cmd: '/goal',
-        hint: '/goal <описание цели>',
-        desc: 'Поставить цель боту с критериями и проверкой (Judge)',
+        hint: t('chat.slashGoalHint'),
+        desc: t('chat.slashGoalDesc'),
         immediate: false,
       },
       {
         cmd: '/compact',
-        hint: '/compact [комментарий]',
-        desc: 'Сжать контекст (можно дописать, что сохранить или забыть)',
+        hint: t('chat.slashCompactHint'),
+        desc: t('chat.slashCompactDesc'),
         immediate: false,
       },
       {
         cmd: '/clear',
         hint: '/clear',
-        desc: 'Очистить контекст и начать новый чат',
+        desc: t('chat.slashClearDesc'),
         immediate: true,
       },
     ],
-    []
+    [t]
   );
 
   const slashQuery =
@@ -1352,11 +1366,11 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
         key: 'everyone',
         insert: '@everyone ',
         label: '@everyone',
-        sub: 'Ответят все участники по очереди',
+        sub: t('chat.everyoneSub'),
       },
     ];
     return items.filter((it) => it.label.slice(1).toLowerCase().includes(q));
-  }, [mentionMatch, bot.members]);
+  }, [mentionMatch, bot.members, t]);
 
   useEffect(() => {
     setMentionIdx(0);
@@ -1374,14 +1388,14 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   const roomResponderHint = useMemo(() => {
     if (bot.kind !== 'group') return null;
     const dr = bot.defaultResponder;
-    if (dr?.kind === 'everyone') return 'Все по очереди · @имя';
-    if (dr?.kind === 'mentions') return 'Только по @упоминанию';
+    if (dr?.kind === 'everyone') return t('chat.roomEveryoneHint');
+    if (dr?.kind === 'mentions') return t('chat.roomMentionsHint');
     const lead =
       (dr?.kind === 'member'
         ? bot.members?.find((m) => m.id === dr.botId)
         : bot.members?.[0]) ?? bot.members?.[0];
-    return lead ? `Отвечает ${lead.name} · @имя или @everyone` : 'Добавь участников в профиле';
-  }, [bot.kind, bot.defaultResponder, bot.members]);
+    return lead ? t('chat.roomLeadHint', { name: lead.name }) : t('chat.roomAddMembersHint');
+  }, [bot.kind, bot.defaultResponder, bot.members, t]);
   const [isRecording, setIsRecording] = useState(false);
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
@@ -1657,7 +1671,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
       const annBlock = annotations
         .map(
           (a) =>
-            `> **${a.docTitle} (${a.location})** — «${a.quote}»\n> Комментарий: ${a.comment}`
+            `> **${a.docTitle} (${a.location})** — «${a.quote}»\n> ${t('chat.commentPrefix')}: ${a.comment}`
         )
         .join('\n\n');
       parts.push(annBlock);
@@ -1688,7 +1702,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
         setInput(base ? `${base} ${res.text}` : res.text);
       }
     } catch (err) {
-      setVoiceError(err instanceof Error ? err.message : 'Ошибка расшифровки ASR');
+      setVoiceError(err instanceof Error ? err.message : t('chat.asrError'));
     } finally {
       voiceInFlightRef.current = false;
       if (isFinal) setIsTranscribing(false);
@@ -1699,7 +1713,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
     setVoiceError(null);
     if (!isRecording) {
       if (!navigator.mediaDevices?.getUserMedia) {
-        setVoiceError('Микрофон недоступен в этом браузере (нужен localhost или HTTPS).');
+        setVoiceError(t('chat.micUnavailable'));
         return;
       }
       try {
@@ -1758,7 +1772,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
         startSegment();
         setIsRecording(true);
       } catch {
-        setVoiceError('Нет доступа к микрофону.');
+        setVoiceError(t('chat.micDenied'));
       }
     } else {
       voiceStoppingRef.current = true;
@@ -1787,7 +1801,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
             <button
               type="button"
               onClick={onMobileBack}
-              title="Назад к списку"
+              title={t('chat.backToList')}
               className="lg:hidden w-8 h-8 -ml-1 rounded-lg text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 flex items-center justify-center shrink-0 cursor-pointer"
             >
               <ArrowLeft className="w-4 h-4" />
@@ -1809,11 +1823,11 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
             </h1>
             <span className="text-xs text-zinc-400 truncate hidden sm:inline">
               {bot.status === 'working'
-                ? 'печатает…'
+                ? t('chat.typing')
                 : (bot.pendingDelegations ?? 0) > 0
-                ? `ждёт ответ (${bot.pendingDelegations})…`
+                ? t('chat.waitingReply', { count: bot.pendingDelegations ?? 0 })
                 : bot.kind === 'group'
-                ? `${bot.members?.length ?? 0} участника`
+                ? t('chat.membersCount', { count: bot.members?.length ?? 0 })
                 : bot.model}
             </span>
           </div>
@@ -1822,7 +1836,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
         <div className="flex items-center gap-1 shrink-0">
           <button
             onClick={() => setFullWidth((v) => !v)}
-            title={fullWidth ? 'Компактная ширина чата' : 'Растянуть чат на всю ширину'}
+            title={fullWidth ? t('chat.compactWidth') : t('chat.fullWidth')}
             className={`hidden lg:flex w-8 h-8 rounded-lg items-center justify-center transition-colors cursor-pointer ${
               fullWidth
                 ? 'bg-zinc-100 text-zinc-900'
@@ -1837,7 +1851,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
           </button>
           <button
             onClick={onToggleInspector}
-            title={bot.kind === 'group' ? 'Панель комнаты' : 'Панель бота'}
+            title={bot.kind === 'group' ? t('chat.roomPanel') : t('chat.botPanel')}
             className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
               inspectorOpen
                 ? 'bg-zinc-100 text-zinc-900'
@@ -1853,10 +1867,12 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
       {allMessages.length > WINDOW_SIZE && (
         <div className="px-5 py-1.5 bg-[#FAFAFA] border-b border-zinc-200/70 flex items-center justify-between gap-2 text-[11px] text-zinc-500 shrink-0">
           <span className="font-mono tabular-nums">
-            Окно {(windowStart + 1).toLocaleString('ru-RU')}–
-            {Math.min(windowStart + WINDOW_SIZE, allMessages.length).toLocaleString('ru-RU')} из{' '}
+            {t('chat.windowOf', {
+              from: (windowStart + 1).toLocaleString(intlLocale),
+              to: Math.min(windowStart + WINDOW_SIZE, allMessages.length).toLocaleString(intlLocale),
+            })}
             <strong className="text-zinc-900">
-              {allMessages.length.toLocaleString('ru-RU')}
+              {allMessages.length.toLocaleString(intlLocale)}
             </strong>
           </span>
           <div className="flex items-center gap-1.5">
@@ -1876,7 +1892,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
               onClick={() => jumpToMessageIndex(allMessages.length - 1)}
               className="px-2 py-0.5 rounded bg-white border border-zinc-200 hover:bg-zinc-100 text-zinc-700 cursor-pointer"
             >
-              #300k (конец)
+              {t('chat.jumpEnd')}
             </button>
           </div>
         </div>
@@ -1904,7 +1920,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                 }}
                 className="px-3 py-1 rounded-full border border-zinc-200 bg-white hover:bg-zinc-50 disabled:opacity-50 text-[11px] text-zinc-600 cursor-pointer transition-colors"
               >
-                {loadingOlder ? 'Загружаю…' : 'Загрузить более ранние сообщения'}
+                {loadingOlder ? t('chat.loadingOlder') : t('chat.loadOlder')}
               </button>
             </div>
           )}
@@ -1969,7 +1985,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
         {showScrollBottom && (
           <button
             onClick={scrollToBottom}
-            title="В конец чата"
+            title={t('chat.scrollBottom')}
             className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 w-8 h-8 rounded-full bg-white border border-zinc-200 shadow-md hover:bg-zinc-50 text-zinc-700 hover:text-zinc-900 flex items-center justify-center transition-all cursor-pointer"
           >
             <ArrowDown className="w-4 h-4" />
@@ -1985,14 +2001,14 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
           >
             <div className="flex items-center justify-between text-[11px] text-zinc-500">
               <span className="font-medium text-zinc-800">
-                Комментарии к документу ({annotations.length})
+                {t('chat.docComments', { count: annotations.length })}
               </span>
               <button
                 type="button"
                 onClick={onClearAnnotations}
                 className="text-zinc-400 hover:text-zinc-700 cursor-pointer"
               >
-                Очистить
+                {t('chat.clear')}
               </button>
             </div>
             <div className="flex flex-wrap gap-1.5">
@@ -2052,7 +2068,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
           {matchedSlashCommands.length > 0 && (
             <div className="absolute bottom-full left-0 right-0 mb-1.5 rounded-xl bg-white border border-zinc-200 shadow-xl z-30 overflow-hidden py-1">
               <div className="px-3 py-1 text-[10.5px] font-medium text-zinc-400">
-                Команды
+                {t('chat.commands')}
               </div>
               {matchedSlashCommands.map((item, i) => {
                 const active = i === slashIdx;
@@ -2086,7 +2102,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
           {matchedMentions.length > 0 && (
             <div className="absolute bottom-full left-0 right-0 mb-1.5 rounded-xl bg-white border border-zinc-200 shadow-xl z-30 overflow-hidden py-1 max-h-56 overflow-y-auto">
               <div className="px-3 py-1 text-[10.5px] font-medium text-zinc-400">
-                Упомянуть участника
+                {t('chat.mentionMember')}
               </div>
               {matchedMentions.map((item, i) => {
                 const active = i === mentionIdx;
@@ -2162,7 +2178,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                   <button
                     type="button"
                     onClick={() => removePendingFile(pf.id)}
-                    title="Убрать"
+                    title={t('chat.remove')}
                     className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-zinc-900 text-white flex items-center justify-center shadow hover:bg-red-600 cursor-pointer"
                   >
                     <X className="w-2.5 h-2.5" />
@@ -2264,10 +2280,10 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
             rows={2}
             placeholder={
               isRecording
-                ? 'Запись голоса… нажми микрофон ещё раз, чтобы расшифровать'
+                ? t('chat.recordingVoice')
                 : isTranscribing
-                ? 'Расшифровка речи (Whisper ASR)…'
-                : `Сообщение для «${bot.name}»`
+                ? t('chat.transcribingVoice')
+                : t('chat.messagePlaceholder', { name: bot.name })
             }
             className="w-full bg-transparent text-[16px] lg:text-[13.5px] leading-snug text-zinc-900 placeholder:text-zinc-400 resize-none focus:outline-none px-3.5 pt-2.5 pb-1 max-h-36 block"
           />
@@ -2278,7 +2294,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                title="Прикрепить изображение или файл (или Ctrl+V)"
+                title={t('chat.attachHint')}
                 className="w-7 h-7 rounded-lg text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200/60 flex items-center justify-center transition-colors cursor-pointer shrink-0"
               >
                 <Plus className="w-4 h-4" />
@@ -2317,7 +2333,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                       {/* Models list */}
                       <div className="p-1.5 max-h-52 overflow-y-auto">
                         <div className="px-2 py-1 text-[10.5px] font-medium text-zinc-400">
-                          Модель
+                          {t('newBot.model')}
                         </div>
                         {availableModels.map((m) => {
                           const active = m === bot.model;
@@ -2345,7 +2361,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                       {reasoningLevels.length > 0 && (
                         <div className="p-2 border-t border-zinc-100 bg-[#FAFAFA] space-y-1.5">
                           <div className="px-0.5 text-[10.5px] font-medium text-zinc-400">
-                            Рассуждения
+                            {t('chat.reasoning')}
                           </div>
                           <div className="flex flex-wrap gap-0.5 bg-zinc-200/60 p-0.5 rounded-lg text-[11px]">
                             {reasoningLevels.map((lvl) => (
@@ -2376,7 +2392,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
               <button
                 type="button"
                 onClick={handleVoiceToggle}
-                title="Голос (Whisper)"
+                title={t('chat.voiceWhisper')}
                 className={`w-7 h-7 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
                   isRecording
                     ? 'bg-red-500 text-white animate-pulse'
@@ -2394,7 +2410,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                 <button
                   type="button"
                   onClick={() => onStopGeneration(bot.id)}
-                  title="Остановить генерацию"
+                  title={t('chat.stopGeneration')}
                   className="w-7 h-7 rounded-lg bg-red-600 hover:bg-red-700 text-white flex items-center justify-center transition-colors cursor-pointer"
                 >
                   <Square className="w-3 h-3 fill-current" />

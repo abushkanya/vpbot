@@ -3,6 +3,7 @@ import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import type { ConsoleSession } from '../types';
+import { translate } from '../lib/i18n';
 
 interface TerminalViewProps {
   botId: string;
@@ -48,7 +49,7 @@ function runMockShellCommand(cmd: string, user: string, host: string): string | 
     return 'nginx: the configuration file /etc/nginx/nginx.conf syntax is ok\r\nnginx: configuration file /etc/nginx/nginx.conf test is successful';
   }
   if (c === 'help') {
-    return 'Локальный PTY-мок (до подключения бэкенда): ls, pwd, whoami, df -h, uptime, nginx -t, clear, exit, Ctrl+C, Ctrl+L';
+    return translate('terminal.mockHelp');
   }
   return `\x1b[92mexecuted\x1b[0m "${c}" on ${host} (exit 0)`;
 }
@@ -335,12 +336,12 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
     if (session.control === 'user' && session.status === 'live') {
       bufferRef.current = '';
       term.write(
-        `\r\n${ANSI_DIM}[vpbot] ввод передан вам · процесс продолжает работу (Ctrl+C — прервать)${ANSI_RESET}\r\n`
+        `\r\n${ANSI_DIM}${translate('terminal.controlToUser')}${ANSI_RESET}\r\n`
       );
       term.focus();
     } else if (session.control === 'agent' && session.status === 'live') {
       bufferRef.current = '';
-      term.write(`\r\n${ANSI_DIM}[vpbot] ввод возвращён агенту${ANSI_RESET}\r\n`);
+      term.write(`\r\n${ANSI_DIM}${translate('terminal.controlToAgent')}${ANSI_RESET}\r\n`);
     }
   }, [session.control, session.status, session.user, session.host]);
 

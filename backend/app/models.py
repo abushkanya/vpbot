@@ -165,7 +165,7 @@ class McpServerRow(Base):
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     name: Mapped[str] = mapped_column(String(120), unique=True)
     description: Mapped[str] = mapped_column(String(512), default="")
-    category: Mapped[str] = mapped_column(String(64), default="Продуктивность")
+    category: Mapped[str] = mapped_column(String(64), default="Productivity")
     transport: Mapped[str] = mapped_column(String(16), default="http")  # http | sse | stdio
     auth_type: Mapped[str] = mapped_column(String(16), default="none")  # none | headers | oauth | env
     endpoint: Mapped[str] = mapped_column(String(1024))
@@ -205,7 +205,7 @@ class PublishedAppRow(Base):
     app_type: Mapped[str] = mapped_column(String(32), default="web")
     ssl: Mapped[bool] = mapped_column(Boolean, default=True)
     status: Mapped[str] = mapped_column(String(16), default="running")
-    created_by: Mapped[str] = mapped_column(String(120), default="Батя")
+    created_by: Mapped[str] = mapped_column(String(120), default="VPBot")
     updated_at: Mapped[str] = mapped_column(String(64), default="Now")
 
 

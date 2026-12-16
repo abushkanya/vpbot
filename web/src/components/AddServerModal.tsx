@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import type { ServerNode } from '../types';
 import { api } from '../lib/api';
+import { useI18n } from '../lib/i18n';
 
 interface AddServerModalProps {
   publicUrl?: string;
@@ -29,6 +30,7 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
   onConfigureWithBot,
   onClose,
 }) => {
+  const { t } = useI18n();
   const [mode, setMode] = useState<Mode>('ssh');
 
   // SSH 3-step wizard state (backed by real /api/servers/ssh/prepare + /verify)
@@ -85,7 +87,7 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
       onServerCreated(res.server);
       setStep(2);
     } catch (err) {
-      setSshError(err instanceof Error ? err.message : 'Не удалось сгенерировать SSH-ключ');
+      setSshError(err instanceof Error ? err.message : t('addServer.errKeygen'));
     } finally {
       setPreparing(false);
     }
@@ -102,10 +104,10 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
         setVerifyDetail(res.detail || 'ed25519 handshake OK');
         setStep(3);
       } else {
-        setSshError(res.detail || 'Не удалось подключиться по SSH — проверь authorized_keys и порт.');
+        setSshError(res.detail || t('addServer.errSshConnect'));
       }
     } catch (err) {
-      setSshError(err instanceof Error ? err.message : 'Ошибка проверки SSH-подключения');
+      setSshError(err instanceof Error ? err.message : t('addServer.errSshVerify'));
     } finally {
       setChecking(false);
     }
@@ -125,7 +127,7 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
       onServerCreated(res.server);
       setRevStep(2);
     } catch (err) {
-      setRevError(err instanceof Error ? err.message : 'Не удалось создать reverse-хост');
+      setRevError(err instanceof Error ? err.message : t('addServer.errReverse'));
     } finally {
       setRevCreating(false);
     }
@@ -142,7 +144,7 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
       >
         {/* Header */}
         <div className="px-5 py-3.5 border-b border-zinc-200/70 flex items-center justify-between">
-          <span className="text-sm font-semibold text-zinc-900">Добавить хост</span>
+          <span className="text-sm font-semibold text-zinc-900">{t('addServer.title')}</span>
           <button
             type="button"
             onClick={onClose}
@@ -165,7 +167,7 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
                     : 'text-zinc-500 hover:text-zinc-800'
                 }`}
               >
-                SSH (сервер)
+                {t('addServer.tabSsh')}
               </button>
               <button
                 type="button"
@@ -176,7 +178,7 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
                     : 'text-zinc-500 hover:text-zinc-800'
                 }`}
               >
-                Обратный коннект (ПК / NAT)
+                {t('addServer.tabReverse')}
               </button>
             </div>
           </div>
@@ -188,7 +190,7 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
             {/* Step indicator */}
             <div className="flex items-center gap-2 text-[11px] text-zinc-400">
               <span className={step === 1 ? 'text-zinc-900 font-medium' : 'text-emerald-600'}>
-                1. Параметры
+                {t('addServer.step1')}
               </span>
               <span>/</span>
               <span
@@ -200,11 +202,11 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
                     : ''
                 }
               >
-                2. Ключ и проверка
+                {t('addServer.step2')}
               </span>
               <span>/</span>
               <span className={step === 3 ? 'text-zinc-900 font-medium' : ''}>
-                3. Готово
+                {t('addServer.step3')}
               </span>
             </div>
 
@@ -219,7 +221,7 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
               <form onSubmit={handleSshStep1} className="space-y-3">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div>
-                    <label className="block text-[11px] text-zinc-500 mb-1">Имя (alias)</label>
+                    <label className="block text-[11px] text-zinc-500 mb-1">{t('addServer.alias')}</label>
                     <input
                       value={alias}
                       onChange={(e) => setAlias(e.target.value)}
@@ -240,7 +242,7 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] text-zinc-500 mb-1">Порт</label>
+                    <label className="block text-[11px] text-zinc-500 mb-1">{t('addServer.port')}</label>
                     <input
                       value={port}
                       onChange={(e) => setPort(e.target.value)}
@@ -249,7 +251,7 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] text-zinc-500 mb-1">Логин</label>
+                    <label className="block text-[11px] text-zinc-500 mb-1">{t('addServer.login')}</label>
                     <input
                       value={user}
                       onChange={(e) => setUser(e.target.value)}
@@ -266,7 +268,7 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
                     onClick={onClose}
                     className="px-3 py-1.5 rounded-lg text-zinc-500 hover:bg-zinc-100 cursor-pointer"
                   >
-                    Отмена
+                    {t('common.cancel')}
                   </button>
                   <button
                     type="submit"
@@ -274,7 +276,7 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
                     className="px-4 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 disabled:opacity-60 text-white font-medium flex items-center gap-1.5 cursor-pointer"
                   >
                     {preparing && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                    {preparing ? 'Генерирую…' : 'Сгенерировать ключ →'}
+                    {preparing ? t('addServer.generating') : t('addServer.generateKey')}
                   </button>
                 </div>
               </form>
@@ -283,8 +285,9 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
             {step === 2 && (
               <div className="space-y-3.5">
                 <div className="text-zinc-600 leading-relaxed">
-                  Приватный ключ <span className="font-mono text-zinc-900">ed25519</span> создан и
-                  зашифрован в базе. Выполни эту команду на{' '}
+                  {t('addServer.keyCreatedPrefix')}
+                  <span className="font-mono text-zinc-900">ed25519</span>
+                  {t('addServer.keyCreatedMid')}
                   <span className="font-mono text-zinc-900">
                     {user}@{host}:{port}
                   </span>
@@ -296,7 +299,7 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
                   <button
                     type="button"
                     onClick={() => copyText(sshInstallCmd)}
-                    title="Копировать команду"
+                    title={t('addServer.copyCommand')}
                     className="absolute top-2.5 right-2.5 p-1.5 rounded-md bg-zinc-800 hover:bg-zinc-700 text-zinc-200 cursor-pointer"
                   >
                     {copiedCmd ? (
@@ -313,7 +316,7 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
                     onClick={onClose}
                     className="px-3 py-1.5 rounded-lg text-zinc-500 hover:bg-zinc-100 cursor-pointer"
                   >
-                    Закрыть (проверю позже)
+                    {t('addServer.closeCheckLater')}
                   </button>
                   <button
                     type="button"
@@ -322,7 +325,7 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
                     className="px-4 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 disabled:opacity-60 text-white font-medium flex items-center gap-1.5 cursor-pointer"
                   >
                     {checking && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                    {checking ? 'Проверяю SSH…' : 'Проверить подключение'}
+                    {checking ? t('addServer.checkingSsh') : t('addServer.verifyConnection')}
                   </button>
                 </div>
               </div>
@@ -334,10 +337,10 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
                   <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
                   <div className="space-y-1">
                     <div className="text-sm font-semibold text-zinc-900">
-                      Успех! Хост «{alias}» подключён
+                      {t('addServer.connectedTitle', { alias })}
                     </div>
                     <div className="font-mono text-[11px] text-zinc-500">
-                      {user}@{host}:{port} · {verifyDetail} (host key закреплён TOFU)
+                      {t('addServer.connectedSub', { user, host, port, detail: verifyDetail })}
                     </div>
                   </div>
                 </div>
@@ -352,14 +355,14 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
                     className="px-3.5 py-1.5 rounded-lg border border-zinc-200 hover:bg-zinc-50 text-zinc-800 font-medium flex items-center gap-1.5 cursor-pointer"
                   >
                     <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-                    Донастроить для ботов
+                    {t('addServer.configureWithBot')}
                   </button>
                   <button
                     type="button"
                     onClick={onClose}
                     className="px-4 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white font-medium cursor-pointer"
                   >
-                    Готово
+                    {t('common.done')}
                   </button>
                 </div>
               </div>
@@ -381,7 +384,7 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
               <form onSubmit={handleRevStep1} className="space-y-3.5">
                 <div>
                   <label className="block text-[11px] text-zinc-500 mb-1">
-                    Имя машины (alias)
+                    {t('addServer.machineAlias')}
                   </label>
                   <input
                     value={revAlias}
@@ -394,7 +397,7 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-[11px] text-zinc-500 mb-1.5">Платформа</label>
+                  <label className="block text-[11px] text-zinc-500 mb-1.5">{t('addServer.platform')}</label>
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
@@ -441,7 +444,7 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
                     onClick={onClose}
                     className="px-3 py-1.5 rounded-lg text-zinc-500 hover:bg-zinc-100 cursor-pointer"
                   >
-                    Отмена
+                    {t('common.cancel')}
                   </button>
                   <button
                     type="submit"
@@ -449,15 +452,16 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
                     className="px-4 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 disabled:opacity-60 text-white font-medium flex items-center gap-1.5 cursor-pointer"
                   >
                     {revCreating && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                    {revCreating ? 'Создаю…' : 'Получить токен →'}
+                    {revCreating ? t('addServer.creating') : t('addServer.getToken')}
                   </button>
                 </div>
               </form>
             ) : (
               <div className="space-y-3.5">
                 <div className="text-zinc-600 leading-relaxed">
-                  Хост <span className="font-mono text-zinc-900">{revAlias}</span> сохранён в базе с
-                  одноразовым токеном. Команда для обратного коннекта:
+                  {t('addServer.reverseSavedPrefix')}
+                  <span className="font-mono text-zinc-900">{revAlias}</span>
+                  {t('addServer.reverseSavedMid')}
                 </div>
 
                 <div className="rounded-xl border border-zinc-200 bg-zinc-950 text-zinc-100 p-3 font-mono text-[11px] leading-relaxed break-all relative">
@@ -465,7 +469,7 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
                   <button
                     type="button"
                     onClick={() => copyText(reverseCmd)}
-                    title="Копировать команду"
+                    title={t('addServer.copyCommand')}
                     className="absolute top-2.5 right-2.5 p-1.5 rounded-md bg-zinc-800 hover:bg-zinc-700 text-zinc-200 cursor-pointer"
                   >
                     {copiedCmd ? (
@@ -479,7 +483,7 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
                 <div className="flex items-center justify-between pt-1">
                   <span className="flex items-center gap-1.5 text-zinc-400">
                     <Terminal className="w-3.5 h-3.5" />
-                    Токен сохранён (статус: offline до подключения агента)
+                    {t('addServer.tokenSavedOffline')}
                   </span>
 
                   <button
@@ -487,7 +491,7 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
                     onClick={onClose}
                     className="px-4 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white font-medium cursor-pointer"
                   >
-                    Готово
+                    {t('common.done')}
                   </button>
                 </div>
               </div>

@@ -23,6 +23,7 @@ import type {
 import { AddMcpModal, type AddMcpPayload } from './AddMcpModal';
 import { Select } from './Select';
 import { api } from '../lib/api';
+import { useI18n } from '../lib/i18n';
 
 interface WorkspacePagesProps {
   section: Exclude<NavSection, 'chat'>;
@@ -70,6 +71,7 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
   onTestMcp,
   onRemoveMcp,
 }) => {
+  const { t } = useI18n();
   const [mcpQuery, setMcpQuery] = useState('');
   const [mcpFilter, setMcpFilter] = useState<'all' | 'enabled'>('all');
   const [showAddMcpModal, setShowAddMcpModal] = useState(false);
@@ -145,7 +147,7 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
       type: trgType,
       schedule: finalSchedule,
       botId: targetBot?.id ?? 'main',
-      botName: targetBot?.name ?? 'Батя',
+      botName: targetBot?.name ?? 'VPBot',
       prompt: trgPrompt.trim(),
     };
     if (editingTriggerId) {
@@ -177,10 +179,10 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
 
   const title =
     section === 'automations'
-      ? 'Автоматизации'
+      ? t('sidebar.automations')
       : section === 'apps'
-      ? 'Опубликованные приложения'
-      : 'MCP серверы';
+      ? t('workspace.publishedApps')
+      : t('sidebar.mcpServers');
 
   return (
     <main className="flex-1 w-full h-full flex flex-col bg-white min-w-0">
@@ -190,14 +192,17 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
           <button
             onClick={onBackToChat}
             className="w-7 h-7 rounded-lg hover:bg-zinc-100 text-zinc-500 hover:text-zinc-900 flex items-center justify-center transition-colors cursor-pointer"
-            title="Вернуться в чат"
+            title={t('workspace.backToChat')}
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
           <h1 className="text-sm font-semibold text-zinc-900 truncate">{title}</h1>
           {section === 'mcp' && (
             <span className="text-xs font-mono text-zinc-400">
-              {mcps.filter((m) => m.enabled).length} / {mcps.length} активны
+              {t('workspace.mcpsActiveCount', {
+                active: mcps.filter((m) => m.enabled).length,
+                total: mcps.length,
+              })}
             </span>
           )}
         </div>
@@ -207,7 +212,7 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
             onClick={openCreateTriggerModal}
             className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-medium flex items-center gap-1.5 cursor-pointer"
           >
-            <Plus className="w-3.5 h-3.5" /> Создать
+            <Plus className="w-3.5 h-3.5" /> {t('common.create')}
           </button>
         )}
 
@@ -216,7 +221,7 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
             onClick={() => setShowAddMcpModal(true)}
             className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-medium flex items-center gap-1.5 cursor-pointer"
           >
-            <Plus className="w-3.5 h-3.5" /> Подключить MCP
+            <Plus className="w-3.5 h-3.5" /> {t('workspace.connectMcp')}
           </button>
         )}
       </header>
@@ -228,7 +233,7 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
           {section === 'automations' && (
             <>
               <p className="text-xs text-zinc-500">
-                Кроны, входящие вебхуки и фоновые правила. Каждый триггер пробуждает нужного бота или комнату.
+                {t('workspace.automationsDesc')}
               </p>
               <div className="divide-y divide-zinc-200/70 border-y border-zinc-200/70">
                 {triggers.map((trg) => {
@@ -268,7 +273,7 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
                             >
                               {copiedWebhookId === trg.id ? (
                                 <>
-                                  <Check className="w-3 h-3 text-emerald-600" /> Скопировано
+                                  <Check className="w-3 h-3 text-emerald-600" /> {t('common.copied')}
                                 </>
                               ) : (
                                 <>
@@ -296,11 +301,11 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
                             }
                             className="text-[11px] text-zinc-400 hover:text-zinc-700 cursor-pointer"
                           >
-                            {isExpanded ? 'Свернуть промпт' : 'Показать полностью'}
+                            {isExpanded ? t('workspace.collapsePrompt') : t('workspace.showFullPrompt')}
                           </button>
                         )}
                         <div className="text-[11px] text-zinc-400">
-                          Последний запуск: {trg.lastRun}
+                          {t('workspace.lastRun', { value: trg.lastRun })}
                         </div>
                       </div>
 
@@ -309,12 +314,12 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
                           onClick={() => onRunTriggerNow(trg)}
                           className="px-2.5 py-1.5 rounded-lg border border-zinc-200 hover:bg-zinc-50 text-xs text-zinc-700 flex items-center gap-1 cursor-pointer"
                         >
-                          <Play className="w-3 h-3" /> Запустить
+                          <Play className="w-3 h-3" /> {t('workspace.run')}
                         </button>
                         <button
                           type="button"
                           onClick={() => openEditTriggerModal(trg)}
-                          title="Редактировать автоматизацию"
+                          title={t('workspace.editAutomation')}
                           className="p-1.5 rounded-lg border border-zinc-200 hover:bg-zinc-50 text-zinc-500 hover:text-zinc-900 cursor-pointer"
                         >
                           <Pencil className="w-3.5 h-3.5" />
@@ -328,7 +333,7 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
                         <button
                           type="button"
                           onClick={() => onRemoveTrigger(trg.id)}
-                          title="Удалить автоматизацию"
+                          title={t('workspace.deleteAutomation')}
                           className="p-1 text-zinc-400 hover:text-red-600 cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -345,7 +350,7 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
           {section === 'apps' && (
             <>
               <p className="text-xs text-zinc-500">
-                Сайты, файловые серверы и дашборды, которые боты развернули на твоих VPS через Nginx.
+                {t('workspace.appsDesc')}
               </p>
               <div className="divide-y divide-zinc-200/70 border-y border-zinc-200/70">
                 {apps.map((app) => (
@@ -367,7 +372,12 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
                         </span>
                       </div>
                       <div className="text-xs text-zinc-400 font-mono">
-                        {app.serverName}:{app.port} · создал: {app.createdBy} · {app.updatedAt}
+                        {t('workspace.appMeta', {
+                          server: app.serverName,
+                          port: app.port,
+                          by: app.createdBy,
+                          updated: app.updatedAt,
+                        })}
                       </div>
                     </div>
 
@@ -378,7 +388,7 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
                         rel="noreferrer"
                         className="px-2.5 py-1.5 rounded-lg border border-zinc-200 hover:bg-zinc-50 text-xs text-zinc-700 flex items-center gap-1"
                       >
-                        Открыть <ExternalLink className="w-3 h-3" />
+                        {t('common.open')} <ExternalLink className="w-3 h-3" />
                       </a>
                       <button
                         onClick={() => onToggleAppStatus(app.id)}
@@ -386,18 +396,18 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
                       >
                         {app.status === 'running' ? (
                           <>
-                            <Square className="w-3 h-3" /> Стоп
+                            <Square className="w-3 h-3" /> {t('common.stop')}
                           </>
                         ) : (
                           <>
-                            <Play className="w-3 h-3" /> Старт
+                            <Play className="w-3 h-3" /> {t('workspace.start')}
                           </>
                         )}
                       </button>
                       <button
                         type="button"
                         onClick={() => onRemoveApp(app.id)}
-                        title="Удалить приложение"
+                        title={t('workspace.deleteApp')}
                         className="p-1.5 text-zinc-400 hover:text-red-600 cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -419,7 +429,7 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
                   <input
                     value={mcpQuery}
                     onChange={(e) => setMcpQuery(e.target.value)}
-                    placeholder="Поиск MCP…"
+                    placeholder={t('workspace.searchMcp')}
                     className="w-full h-9 pl-8 pr-3 rounded-lg border border-zinc-200 bg-[#FAFAFA] focus:bg-white focus:border-zinc-400 text-xs focus:outline-none"
                   />
                 </div>
@@ -433,7 +443,7 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
                         : 'text-zinc-500 hover:text-zinc-800'
                     }`}
                   >
-                    Все
+                    {t('common.all')}
                   </button>
                   <button
                     onClick={() => setMcpFilter('enabled')}
@@ -443,7 +453,7 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
                         : 'text-zinc-500 hover:text-zinc-800'
                     }`}
                   >
-                    Активные
+                    {t('workspace.activeFilter')}
                   </button>
                 </div>
               </div>
@@ -465,7 +475,7 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
               <div className="divide-y divide-zinc-200/70 border-y border-zinc-200/70">
                 {filteredMcps.length === 0 ? (
                   <div className="py-10 text-center text-xs text-zinc-400">
-                    Ничего не найдено
+                    {t('workspace.nothingFound')}
                   </div>
                 ) : (
                   filteredMcps.map((mcp) => (
@@ -498,7 +508,7 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
                                   setEditingMcpId(null);
                                 }
                               }}
-                              placeholder="Краткое описание, когда использовать этот MCP…"
+                              placeholder={t('workspace.mcpDescPlaceholder')}
                               className="flex-1 min-w-0 px-2.5 py-1 rounded-md border border-zinc-300 bg-white text-xs text-zinc-900 focus:outline-none focus:border-zinc-500"
                             />
                             <button
@@ -507,7 +517,7 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
                                 onUpdateMcp(mcp.id, { description: editingMcpDesc.trim() });
                                 setEditingMcpId(null);
                               }}
-                              title="Сохранить описание"
+                              title={t('workspace.saveDesc')}
                               className="p-1.5 rounded-md bg-zinc-900 text-white hover:bg-zinc-800 cursor-pointer shrink-0"
                             >
                               <Check className="w-3.5 h-3.5" />
@@ -515,7 +525,7 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
                             <button
                               type="button"
                               onClick={() => setEditingMcpId(null)}
-                              title="Отмена"
+                              title={t('common.cancel')}
                               className="p-1.5 rounded-md border border-zinc-200 text-zinc-500 hover:text-zinc-900 hover:bg-zinc-50 cursor-pointer shrink-0"
                             >
                               <X className="w-3.5 h-3.5" />
@@ -527,10 +537,10 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
                               setEditingMcpId(mcp.id);
                               setEditingMcpDesc(mcp.description || '');
                             }}
-                            title="Нажми, чтобы изменить описание"
+                            title={t('workspace.clickToEditDesc')}
                             className="text-xs text-zinc-500 hover:text-zinc-800 cursor-pointer transition-colors"
                           >
-                            {mcp.description || 'Добавить описание…'}
+                            {mcp.description || t('workspace.addDesc')}
                           </div>
                         )}
                         <div className="font-mono text-[11px] text-zinc-400 truncate">
@@ -541,7 +551,7 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
                       <div className="flex items-center gap-2 shrink-0">
                         {mcp.status === 'connected' ? (
                           <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200/70 text-[11px] font-medium">
-                            Подключён
+                            {t('workspace.connected')}
                           </span>
                         ) : (
                           (mcp.authType === 'oauth' || mcp.status === 'needs_auth') && (
@@ -563,14 +573,14 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
                                   }
                                 } else {
                                   popup?.close();
-                                  setOauthError('Сервер не вернул ссылку авторизации OAuth.');
+                                  setOauthError(t('workspace.oauthNoUrl'));
                                 }
                               } catch (err) {
                                 popup?.close();
                                 setOauthError(
                                   err instanceof Error
                                     ? err.message
-                                    : 'Не удалось запустить OAuth авторизацию.'
+                                    : t('workspace.oauthStartError')
                                 );
                               } finally {
                                 setOauthBusyId(null);
@@ -578,7 +588,7 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
                             }}
                             className="px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 disabled:opacity-60 text-white text-[11px] font-medium cursor-pointer transition-colors"
                           >
-                            {oauthBusyId === mcp.id ? 'Открываю…' : 'Авторизовать'}
+                            {oauthBusyId === mcp.id ? t('workspace.opening') : t('workspace.authorize')}
                           </button>
                           )
                         )}
@@ -592,13 +602,13 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
                               await onTestMcp(mcp.id);
                             } catch (err) {
                               setOauthError(
-                                err instanceof Error ? err.message : 'Не удалось проверить MCP сервер.'
+                                err instanceof Error ? err.message : t('workspace.mcpTestError')
                               );
                             } finally {
                               setTestingMcpId(null);
                             }
                           }}
-                          title="Проверить подключение и обновить список инструментов"
+                          title={t('workspace.testAndRefreshTools')}
                           className="p-1 text-zinc-400 hover:text-zinc-900 disabled:opacity-50 cursor-pointer shrink-0"
                         >
                           <RefreshCw
@@ -611,7 +621,7 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
                             setEditingMcpId(mcp.id);
                             setEditingMcpDesc(mcp.description || '');
                           }}
-                          title="Редактировать описание MCP"
+                          title={t('workspace.editMcpDesc')}
                           className="p-1 text-zinc-400 hover:text-zinc-900 cursor-pointer shrink-0"
                         >
                           <Pencil className="w-3.5 h-3.5" />
@@ -625,7 +635,7 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
                         <button
                           type="button"
                           onClick={() => onRemoveMcp(mcp.id)}
-                          title="Удалить MCP сервер"
+                          title={t('workspace.deleteMcp')}
                           className="p-1 text-zinc-400 hover:text-red-600 cursor-pointer shrink-0"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -659,7 +669,7 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
           >
             <div className="px-5 py-3.5 border-b border-zinc-200/70 flex items-center justify-between">
               <span className="text-sm font-semibold text-zinc-900">
-                {editingTriggerId ? 'Редактировать автоматизацию' : 'Новая автоматизация'}
+                {editingTriggerId ? t('workspace.editAutomation') : t('workspace.newAutomation')}
               </span>
               <button
                 type="button"
@@ -672,11 +682,11 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
 
             <form onSubmit={handleSaveTrigger} className="p-5 space-y-3.5">
               <div className="space-y-1">
-                <label className="text-[11px] text-zinc-500 block">Название</label>
+                <label className="text-[11px] text-zinc-500 block">{t('newBot.name')}</label>
                 <input
                   value={trgName}
                   onChange={(e) => setTrgName(e.target.value)}
-                  placeholder="Ежедневный отчёт по дискам"
+                  placeholder={t('workspace.automationNamePlaceholder')}
                   autoFocus
                   required
                   className="w-full px-3 py-2 rounded-lg border border-zinc-200 focus:outline-none focus:border-zinc-400"
@@ -685,12 +695,12 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
 
               <div className="grid grid-cols-2 gap-2.5">
                 <div className="space-y-1">
-                  <label className="text-[11px] text-zinc-500 block">Тип</label>
+                  <label className="text-[11px] text-zinc-500 block">{t('workspace.type')}</label>
                   <Select
                     value={trgType}
                     options={[
-                      { value: 'cron', label: 'Расписание (Cron)' },
-                      { value: 'event', label: 'Скрипт-триггер' },
+                      { value: 'cron', label: t('workspace.typeCron') },
+                      { value: 'event', label: t('workspace.typeScript') },
                       { value: 'webhook', label: 'Webhook (HTTP)' },
                     ]}
                     onChange={(v) => {
@@ -704,7 +714,7 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
                 </div>
 
                 <div className="space-y-1">
-                  <label className="text-[11px] text-zinc-500 block">Бот</label>
+                  <label className="text-[11px] text-zinc-500 block">{t('inspector.tabBot')}</label>
                   <Select
                     value={trgBotId}
                     options={bots.map((b) => ({ value: b.id, label: b.name }))}
@@ -717,20 +727,20 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
               <div className="space-y-1.5">
                 <label className="text-[11px] text-zinc-500 block">
                   {trgType === 'cron'
-                    ? 'Расписание (cron)'
+                    ? t('workspace.scheduleCron')
                     : trgType === 'webhook'
                     ? 'Webhook URL'
-                    : 'Скрипт проверки'}
+                    : t('workspace.checkScript')}
                 </label>
 
                 {trgType === 'cron' && (
                   <>
                     <div className="flex flex-wrap gap-1">
                       {[
-                        ['Каждый час', '0 * * * *'],
-                        ['Ежедневно 09:00', '0 9 * * *'],
-                        ['Будни 09:00', '0 9 * * 1-5'],
-                        ['Вс 12:00', '0 12 * * 0'],
+                        [t('workspace.presetHourly'), '0 * * * *'],
+                        [t('workspace.presetDaily9'), '0 9 * * *'],
+                        [t('workspace.presetWeekdays9'), '0 9 * * 1-5'],
+                        [t('workspace.presetSun12'), '0 12 * * 0'],
                       ].map(([label, expr]) => (
                         <button
                           key={expr}
@@ -785,10 +795,10 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
                       <Select
                         value={trgInterval}
                         options={[
-                          { value: 'every 1m', label: '1 мин' },
-                          { value: 'every 5m', label: '5 мин' },
-                          { value: 'every 15m', label: '15 мин' },
-                          { value: 'every 1h', label: '1 час' },
+                          { value: 'every 1m', label: t('workspace.every1m') },
+                          { value: 'every 5m', label: t('workspace.every5m') },
+                          { value: 'every 15m', label: t('workspace.every15m') },
+                          { value: 'every 1h', label: t('workspace.every1h') },
                         ]}
                         onChange={setTrgInterval}
                         mono
@@ -796,21 +806,21 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
                       />
                     </div>
                     <div className="text-[10.5px] font-mono text-zinc-400">
-                      stdout: <span className="text-zinc-600">DO NOT TRIGGER</span> — пропуск ·{' '}
-                      <span className="text-zinc-600">TRIGGER: ...</span> — запуск с данными
+                      stdout: <span className="text-zinc-600">DO NOT TRIGGER</span>{t('workspace.scriptSkipHint')}
+                      <span className="text-zinc-600">TRIGGER: ...</span>{t('workspace.scriptTriggerHint')}
                     </div>
                   </div>
                 )}
               </div>
 
               <div className="space-y-1">
-                <label className="text-[11px] text-zinc-500 block">Инструкция боту</label>
+                <label className="text-[11px] text-zinc-500 block">{t('workspace.botInstruction')}</label>
                 <textarea
                   value={trgPrompt}
                   onChange={(e) => setTrgPrompt(e.target.value)}
                   rows={5}
                   required
-                  placeholder="Что сделать при срабатывании…"
+                  placeholder={t('workspace.botInstructionPlaceholder')}
                   className="w-full px-3 py-2 rounded-lg border border-zinc-200 focus:outline-none focus:border-zinc-400 resize-y"
                 />
               </div>
@@ -821,13 +831,13 @@ export const WorkspacePages: React.FC<WorkspacePagesProps> = ({
                   onClick={() => setShowAddTrgModal(false)}
                   className="px-3 py-1.5 rounded-lg text-zinc-500 hover:bg-zinc-100 cursor-pointer"
                 >
-                  Отмена
+                  {t('common.cancel')}
                 </button>
                 <button
                   type="submit"
                   className="px-4 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white font-medium cursor-pointer"
                 >
-                  {editingTriggerId ? 'Сохранить' : 'Создать'}
+                  {editingTriggerId ? t('common.save') : t('common.create')}
                 </button>
               </div>
             </form>

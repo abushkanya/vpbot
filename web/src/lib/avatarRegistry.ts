@@ -21,18 +21,18 @@ export interface AvatarPreset {
 const byId = (id: string) => examples.find((e) => e.id === id)!;
 
 export const AVATAR_PRESETS: AvatarPreset[] = [
-  { id: 'ghost', label: 'Призрак', definition: ghostJson as AvatarDefinition },
-  { id: 'shield', label: 'Щит', definition: shieldJson as AvatarDefinition },
-  { id: 'magnifier', label: 'Лупа', definition: magnifierJson as AvatarDefinition },
-  { id: 'brain', label: 'Мозг', definition: brainJson as AvatarDefinition },
-  { id: 'rocket', label: 'Ракета', definition: rocketJson as AvatarDefinition },
-  { id: 'cat', label: 'Кот', definition: catJson as AvatarDefinition },
-  { id: 'star', label: 'Звезда', definition: starJson as AvatarDefinition },
-  { id: 'cloud', label: 'Облако', definition: cloudJson as AvatarDefinition },
-  { id: 'witch-hat', label: 'Шляпа', definition: witchHatJson as AvatarDefinition },
-  { id: 'bunny', label: 'Кролик', definition: bunnyJson as AvatarDefinition },
-  { id: 'lightbulb', label: 'Лампа', definition: byId('lightbulb') },
-  { id: 'mug', label: 'Кружка', definition: byId('mug') },
+  { id: 'ghost', label: 'Ghost', definition: ghostJson as AvatarDefinition },
+  { id: 'shield', label: 'Shield', definition: shieldJson as AvatarDefinition },
+  { id: 'magnifier', label: 'Magnifier', definition: magnifierJson as AvatarDefinition },
+  { id: 'brain', label: 'Brain', definition: brainJson as AvatarDefinition },
+  { id: 'rocket', label: 'Rocket', definition: rocketJson as AvatarDefinition },
+  { id: 'cat', label: 'Cat', definition: catJson as AvatarDefinition },
+  { id: 'star', label: 'Star', definition: starJson as AvatarDefinition },
+  { id: 'cloud', label: 'Cloud', definition: cloudJson as AvatarDefinition },
+  { id: 'witch-hat', label: 'Witch Hat', definition: witchHatJson as AvatarDefinition },
+  { id: 'bunny', label: 'Bunny', definition: bunnyJson as AvatarDefinition },
+  { id: 'lightbulb', label: 'Lightbulb', definition: byId('lightbulb') },
+  { id: 'mug', label: 'Mug', definition: byId('mug') },
 ];
 
 export function getAvatarDefinition(id?: string): AvatarDefinition {

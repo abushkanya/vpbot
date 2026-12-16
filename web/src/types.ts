@@ -50,7 +50,7 @@ export interface PublishedApp {
 
 export interface DailyUsage {
   date: string; // YYYY-MM-DD
-  label: string; // e.g. "14 ноя"
+  label: string; // e.g. "Nov 14"
   inputTokens: number;
   cachedTokens: number;
   outputTokens: number;
@@ -217,7 +217,7 @@ export interface ChatMessage {
   isVoice?: boolean;
   /** Structured metadata (context boundaries: compaction / clear, delegation replies) */
   meta?: ChatMessageMeta | null;
-  /** UI-only: messages folded into a "Диалог о …" block above a context boundary */
+  /** UI-only: messages folded into a collapsed summary block above a context boundary */
   collapsedMessages?: ChatMessage[];
 }
 
@@ -397,7 +397,7 @@ export interface McpServer {
   id: string;
   name: string;
   description: string;
-  category: 'Google' | 'DevOps' | 'Медиа' | 'GPU' | 'Мессенджеры' | 'Продуктивность';
+  category: string;
   transport: 'stdio' | 'sse' | 'http';
   authType?: 'oauth' | 'headers' | 'env' | 'none';
   endpoint: string;

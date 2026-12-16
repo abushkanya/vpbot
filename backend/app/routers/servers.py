@@ -59,7 +59,7 @@ async def prepare_ssh_server(
         telemetry_configured=False,
         private_key_enc=vault_crypto.encrypt_text(priv_pem),
         public_key=pub_openssh,
-        specs="SSH ed25519 · ключ в базе",
+        specs="SSH ed25519 · key in DB",
         status="offline",
         tags_json=json.dumps(["ssh"]),
     )

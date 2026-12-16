@@ -15,6 +15,7 @@ import {
 import type { BotEntity, BrowserSession, BrowserTabItem } from '../types';
 import { Select } from './Select';
 import { api } from '../lib/api';
+import { translate, useI18n } from '../lib/i18n';
 
 interface BrowserPaneProps {
   bot: BotEntity;
@@ -32,7 +33,7 @@ function makeDefaultTabs(browser: BrowserSession): BrowserTabItem[] {
   return [
     {
       id: 'tab-1',
-      title: browser.title || 'Новая вкладка',
+      title: browser.title || translate('browser.newTab'),
       url: browser.url || 'https://www.google.com',
     },
   ];
@@ -52,6 +53,7 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
   onToggleControl,
   onNavigate,
 }) => {
+  const { t } = useI18n();
   const [liveBrowser, setLiveBrowser] = useState<BrowserSession>(bot.browser);
   const browser = liveBrowser;
   const control = browser.control ?? 'agent';
@@ -402,9 +404,9 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
     return (
       <div className="flex-1 min-h-0 flex flex-col items-center justify-center text-center px-4">
         <Globe className="w-6 h-6 text-zinc-300 mb-2" />
-        <div className="text-xs font-medium text-zinc-600">Браузер не запущен</div>
+        <div className="text-xs font-medium text-zinc-600">{t('browser.notRunning')}</div>
         <div className="text-[11px] text-zinc-400 mt-1 max-w-[235px]">
-          Открывается, когда агент заходит на сайт или ты запускаешь его сам (например, чтобы залогиниться).
+          {t('browser.notRunningDesc')}
         </div>
 
         <div className="mt-4 flex items-center gap-1.5">
@@ -428,7 +430,7 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
             onClick={() => onOpen(normalizeEngine(browser.engine))}
             className="h-8 px-3 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-medium transition-colors cursor-pointer"
           >
-            Запустить
+            {t('browser.launch')}
           </button>
         </div>
       </div>
@@ -460,7 +462,7 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
                 <button
                   type="button"
                   onClick={(e) => handleCloseTab(e, tab.id)}
-                  title="Закрыть вкладку"
+                  title={t('browser.closeTab')}
                   className="p-0.5 rounded hover:bg-zinc-200/70 text-zinc-400 hover:text-zinc-800 opacity-70 group-hover:opacity-100 cursor-pointer"
                 >
                   <X className="w-2.5 h-2.5" />
@@ -471,7 +473,7 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
           <button
             type="button"
             onClick={handleNewTab}
-            title="Новая вкладка"
+            title={t('browser.newTab')}
             className="w-6 h-6 rounded-md hover:bg-zinc-200/70 text-zinc-500 hover:text-zinc-900 flex items-center justify-center shrink-0 cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
@@ -486,7 +488,7 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
               className="h-6 px-2 rounded-md bg-zinc-900 hover:bg-zinc-800 text-white text-[11px] font-medium flex items-center gap-1 transition-colors cursor-pointer"
             >
               <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />
-              <span>Перехватить</span>
+              <span>{t('inspector.takeOver')}</span>
             </button>
           ) : (
             <button
@@ -495,7 +497,7 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
               className="h-6 px-2 rounded-md bg-emerald-50 hover:bg-emerald-100 border border-emerald-200/80 text-emerald-800 text-[11px] font-medium flex items-center gap-1 transition-colors cursor-pointer"
             >
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-              <span>Вы · Вернуть</span>
+              <span>{t('browser.youReturn')}</span>
             </button>
           )}
 
@@ -503,7 +505,7 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
             <button
               type="button"
               onClick={() => setFullscreen(true)}
-              title="Развернуть"
+              title={t('browser.expand')}
               className="w-6 h-6 rounded-md hover:bg-zinc-200/70 text-zinc-500 hover:text-zinc-900 flex items-center justify-center cursor-pointer"
             >
               <Maximize2 className="w-3.5 h-3.5" />
@@ -512,7 +514,7 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
             <button
               type="button"
               onClick={() => setFullscreen(false)}
-              title="Свернуть"
+              title={t('browser.collapse')}
               className="w-6 h-6 rounded-md hover:bg-zinc-200/70 text-zinc-500 hover:text-zinc-900 flex items-center justify-center cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
@@ -523,7 +525,7 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
             <button
               type="button"
               onClick={onCloseBrowser}
-              title="Закрыть браузер (освободить RAM)"
+              title={t('browser.closeRam')}
               className="w-6 h-6 rounded-md hover:bg-zinc-200/70 text-zinc-400 hover:text-zinc-900 flex items-center justify-center cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
@@ -538,7 +540,7 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
           <button
             type="button"
             onClick={() => handleHistory('back')}
-            title="Назад"
+            title={t('common.back')}
             className="w-6 h-6 rounded-md hover:bg-zinc-100 text-zinc-600 flex items-center justify-center cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
@@ -546,7 +548,7 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
           <button
             type="button"
             onClick={() => handleHistory('forward')}
-            title="Вперёд"
+            title={t('browser.forward')}
             className="w-6 h-6 rounded-md hover:bg-zinc-100 text-zinc-600 flex items-center justify-center cursor-pointer"
           >
             <ArrowRight className="w-3.5 h-3.5" />
@@ -554,7 +556,7 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
           <button
             type="button"
             onClick={() => handleHistory('reload')}
-            title="Обновить"
+            title={t('common.refresh')}
             className="w-6 h-6 rounded-md hover:bg-zinc-100 text-zinc-600 flex items-center justify-center cursor-pointer"
           >
             <RotateCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
@@ -598,7 +600,7 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
                   setCopiedUrl(true);
                   setTimeout(() => setCopiedUrl(false), 1200);
                 }}
-                title="Копировать URL"
+                title={t('browser.copyUrl')}
                 className="p-0.5 text-zinc-400 hover:text-zinc-800 cursor-pointer"
               >
                 {copiedUrl ? (
@@ -611,7 +613,7 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
                 href={browser.url}
                 target="_blank"
                 rel="noreferrer"
-                title="Открыть в своём браузере"
+                title={t('browser.openExternal')}
                 className="p-0.5 text-zinc-400 hover:text-zinc-800"
               >
                 <ExternalLink className="w-3 h-3" />
@@ -625,7 +627,7 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
           <button
             type="button"
             onClick={() => setShowMoreMenu((v) => !v)}
-            title="Настройки браузера"
+            title={t('browser.settings')}
             className="w-6 h-6 rounded-md hover:bg-zinc-100 text-zinc-500 hover:text-zinc-900 flex items-center justify-center cursor-pointer"
           >
             <MoreHorizontal className="w-3.5 h-3.5" />
@@ -640,12 +642,12 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
               <div className="absolute right-0 top-7.5 z-30 w-56 rounded-xl border border-zinc-200 bg-white shadow-xl p-2 space-y-2.5 text-[11px]">
                 <div>
                   <div className="px-1.5 text-[10px] font-medium text-zinc-400 uppercase tracking-wide mb-1">
-                    Размер экрана
+                    {t('browser.viewportSize')}
                   </div>
                   <div className="grid grid-cols-3 gap-1">
                     {(
                       [
-                        ['fill', 'Авто'],
+                        ['fill', t('common.auto')],
                         ['desktop', 'Desktop'],
                         ['mobile', 'Mobile'],
                       ] as const
@@ -671,7 +673,7 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
 
                 <div>
                   <div className="px-1.5 text-[10px] font-medium text-zinc-400 uppercase tracking-wide mb-1">
-                    Движок
+                    {t('browser.engine')}
                   </div>
                   <div className="space-y-0.5">
                     {(
@@ -702,7 +704,7 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
                 </div>
 
                 <div className="pt-1.5 border-t border-zinc-100 px-1.5 flex items-center justify-between text-zinc-500">
-                  <span>Профиль кук</span>
+                  <span>{t('browser.cookieProfile')}</span>
                   <span className="font-mono text-zinc-700">{bot.id}</span>
                 </div>
               </div>

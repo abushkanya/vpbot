@@ -4,6 +4,7 @@ import type { AvatarShape, BotEntity, RoomDefaultResponder } from '../types';
 import { AVATAR_PRESETS } from '../lib/avatarRegistry';
 import { BotAvatar } from './BotAvatar';
 import { Select } from './Select';
+import { useI18n, type TranslationKey } from '../lib/i18n';
 
 interface NewBotModalProps {
   availableModels: string[];
@@ -20,6 +21,7 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
   onClose,
   onCreate,
 }) => {
+  const { t } = useI18n();
   const singleBots = existingBots.filter((b) => b.kind === 'single');
   const [kind, setKind] = useState<'single' | 'group'>('single');
   const [name, setName] = useState('');
@@ -75,11 +77,11 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
       avatarBg: 'bg-zinc-900 text-white',
       avatarShape: shape,
       avatarColor: color,
-      role: role.trim() || (kind === 'group' ? 'Мультиагентная комната' : 'Персональный агент'),
+      role: role.trim() || (kind === 'group' ? t('newBot.roleRoomDefault') : t('newBot.roleAgentDefault')),
       summaryStatus:
         kind === 'group'
-          ? `Комната · ${chosenBots.length} участн.`
-          : 'Только создан · ждёт задачу',
+          ? t('newBot.roomSummary', { count: chosenBots.length })
+          : t('newBot.justCreated'),
       model: kind === 'group' ? chosenBots[0]?.model ?? model : model,
       provider: 'Default',
       status: 'idle',
@@ -104,11 +106,11 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
           id: `init-${Date.now()}`,
           senderRole: 'system',
           senderName: 'vpbot',
-          timestamp: 'Сейчас',
+          timestamp: t('newBot.now'),
           content:
             kind === 'group'
-              ? `Комната «${name.trim()}» создана. Участники: ${chosenBots.map((b) => b.name).join(', ')}.`
-              : `Бот «${name.trim()}» запущен на ${model}`,
+              ? t('newBot.roomCreatedMsg', { name: name.trim(), members: chosenBots.map((b) => b.name).join(', ') })
+              : t('newBot.botCreatedMsg', { name: name.trim(), model }),
         },
       ],
       plan: [],
@@ -117,15 +119,15 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
         {
           name: 'SOUL.md',
           path: `~/.vpbot/bots/${id}/SOUL.md`,
-          updatedAt: 'Сейчас',
-          content: `# ${name.trim()}\n\nРоль: ${role.trim() || 'Универсальный агент'}.\n`,
+          updatedAt: t('newBot.now'),
+          content: t('newBot.defaultSoul', { name: name.trim(), role: role.trim() || t('newBot.universalAgent') }),
         },
       ],
       browser: {
         active: false,
         engine: 'patchright-chromium',
         url: 'about:blank',
-        title: 'Браузер не активен',
+        title: t('newBot.browserInactive'),
         resolution: '—',
         lastUpdated: '—',
         mockPageType: 'idle',
@@ -147,7 +149,7 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-4 py-3 border-b border-zinc-100 flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-zinc-900">Новый бот или комната</h2>
+          <h2 className="text-sm font-semibold text-zinc-900">{t('newBot.title')}</h2>
           <button
             onClick={onClose}
             className="p-1 rounded-lg hover:bg-zinc-100 text-zinc-400 hover:text-zinc-700 cursor-pointer"
@@ -167,7 +169,7 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
                   : 'border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50'
               }`}
             >
-              <Bot className="w-4 h-4" /> Агент
+              <Bot className="w-4 h-4" /> {t('newBot.agent')}
             </button>
             <button
               type="button"
@@ -178,7 +180,7 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
                   : 'border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50'
               }`}
             >
-              <Users className="w-4 h-4" /> Комната
+              <Users className="w-4 h-4" /> {t('newBot.room')}
             </button>
           </div>
 
@@ -193,7 +195,7 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
                     key={p.id}
                     type="button"
                     onClick={() => setShape(p.id as AvatarShape)}
-                    title={p.label}
+                    title={t(`avatar.${p.id}` as TranslationKey)}
                     className={`py-1.5 rounded-lg flex flex-col items-center gap-0.5 transition-all cursor-pointer ${
                       shape === p.id
                         ? 'bg-white ring-1 ring-zinc-300 shadow-2xs'
@@ -207,7 +209,7 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
                       still={true}
                     />
                     <span className="text-[9px] text-zinc-500 truncate max-w-full px-0.5">
-                      {p.label}
+                      {t(`avatar.${p.id}` as TranslationKey)}
                     </span>
                   </button>
                 ))}
@@ -229,29 +231,29 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
           )}
 
           <div className="space-y-1">
-            <label className="text-xs font-medium text-zinc-700">Название</label>
+            <label className="text-xs font-medium text-zinc-700">{t('newBot.name')}</label>
             <input
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder={kind === 'group' ? 'например: R&D лаборатория' : 'например: Призрак'}
+              placeholder={kind === 'group' ? t('newBot.namePlaceholderRoom') : t('newBot.namePlaceholderAgent')}
               className="w-full px-3 py-2 rounded-lg border border-zinc-200 text-sm focus:outline-none focus:border-zinc-400"
               autoFocus
             />
           </div>
 
           <div className="space-y-1">
-            <label className="text-xs font-medium text-zinc-700">Специализация</label>
+            <label className="text-xs font-medium text-zinc-700">{t('newBot.specialization')}</label>
             <input
               value={role}
               onChange={(e) => setRole(e.target.value)}
-              placeholder="SSH, браузер, MCP..."
+              placeholder={t('newBot.specializationPlaceholder')}
               className="w-full px-3 py-2 rounded-lg border border-zinc-200 text-sm focus:outline-none focus:border-zinc-400"
             />
           </div>
 
           {kind === 'single' ? (
             <div className="space-y-1">
-              <label className="text-xs font-medium text-zinc-700">Модель</label>
+              <label className="text-xs font-medium text-zinc-700">{t('newBot.model')}</label>
               <Select
                 value={model}
                 options={availableModels.map((m) => ({ value: m, label: m }))}
@@ -264,11 +266,11 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
             <div className="space-y-3">
               <div className="space-y-1.5">
                 <label className="text-xs font-medium text-zinc-700">
-                  Участники комнаты ({selectedMemberIds.length})
+                  {t('newBot.roomMembers', { count: selectedMemberIds.length })}
                 </label>
                 {singleBots.length === 0 ? (
                   <div className="text-xs text-zinc-400 p-2.5 rounded-lg border border-zinc-200">
-                    Сначала создай хотя бы одного агента.
+                    {t('newBot.createAgentFirst')}
                   </div>
                 ) : (
                   <div className="max-h-40 overflow-y-auto space-y-1 pr-0.5">
@@ -311,14 +313,14 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
 
               <div className="space-y-1">
                 <label className="text-xs font-medium text-zinc-700">
-                  Кто отвечает без @упоминания
+                  {t('newBot.defaultResponder')}
                 </label>
                 <div className="grid grid-cols-3 gap-1.5">
                   {(
                     [
-                      { id: 'lead', label: 'Лид (1-й)' },
-                      { id: 'everyone', label: 'Все по очереди' },
-                      { id: 'mentions', label: 'Только по @' },
+                      { id: 'lead', label: t('newBot.responderLead') },
+                      { id: 'everyone', label: t('newBot.responderEveryone') },
+                      { id: 'mentions', label: t('newBot.responderMentions') },
                     ] as const
                   ).map((opt) => (
                     <button
@@ -339,13 +341,13 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
 
               <div className="space-y-1">
                 <label className="text-xs font-medium text-zinc-700">
-                  Общие инструкции комнаты (опционально)
+                  {t('newBot.roomBulletinLabel')}
                 </label>
                 <textarea
                   value={roomBulletin}
                   onChange={(e) => setRoomBulletin(e.target.value)}
                   rows={2}
-                  placeholder="Например: Обсуждаем архитектуру, отвечаем кратко по делу."
+                  placeholder={t('newBot.roomBulletinPlaceholder')}
                   className="w-full px-3 py-2 rounded-lg border border-zinc-200 text-xs focus:outline-none focus:border-zinc-400 resize-none"
                 />
               </div>
@@ -358,13 +360,13 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
               onClick={onClose}
               className="px-3 py-1.5 rounded-lg text-xs font-medium text-zinc-500 hover:bg-zinc-100 cursor-pointer"
             >
-              Отмена
+              {t('common.cancel')}
             </button>
             <button
               type="submit"
               className="px-4 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-medium cursor-pointer"
             >
-              Создать
+              {t('common.create')}
             </button>
           </div>
         </form>

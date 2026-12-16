@@ -137,7 +137,7 @@ def serialize_bot(
 
     has_direct_chat = any(m.sender_role in ("user", "bot") for m in messages)
     effective_summary = (
-        "Готов к задачам"
+        "Ready"
         if b.kind == "single" and not has_direct_chat
         else b.summary_status
     )
@@ -180,7 +180,7 @@ def serialize_bot(
             "control": "agent",
             "engine": normalize_browser_engine(b.browser_engine),
             "url": "about:blank",
-            "title": "Браузер не запущен",
+            "title": "Browser not started",
             "resolution": "1280×800",
             "lastUpdated": "—",
             "mockPageType": "idle",
@@ -454,7 +454,7 @@ async def _fetch_remote_models_detailed(
 
     clean_base = (base_url or "").strip().rstrip("/")
     if not clean_base:
-        return [], "Не указан Base URL провайдера", None
+        return [], "Provider Base URL is empty", None
     url = clean_base if clean_base.endswith("/models") else f"{clean_base}/models"
     headers: dict[str, str] = {"Accept": "application/json"}
     if api_key:
@@ -466,9 +466,9 @@ async def _fetch_remote_models_detailed(
             resp = await client.get(url, headers=headers)
         latency_ms = max(1, int((time.perf_counter() - started) * 1000))
     except httpx.TimeoutException:
-        return [], "Таймаут запроса к /models (15с)", None
+        return [], "Request to /models timed out (15s)", None
     except httpx.RequestError as exc:
-        return [], f"Ошибка сети: {exc}", None
+        return [], f"Network error: {exc}", None
     except Exception as exc:
         return [], f"{type(exc).__name__}: {exc}", None
 
@@ -496,7 +496,7 @@ async def _fetch_remote_models_detailed(
     try:
         data = resp.json()
     except Exception:
-        return [], "Ответ /models не является валидным JSON", latency_ms
+        return [], "/models response is not valid JSON", latency_ms
 
     raw_items: list = []
     if isinstance(data, dict):
@@ -518,7 +518,7 @@ async def _fetch_remote_models_detailed(
 
     unique_ids = sorted(set(m for m in ids if m))
     if not unique_ids:
-        return [], "Эндпоинт /models вернул пустой список моделей", latency_ms
+        return [], "/models endpoint returned an empty model list", latency_ms
     return unique_ids, None, latency_ms
 
 
@@ -643,7 +643,7 @@ async def refresh_provider_models(provider_id: str, db: AsyncSession = Depends(g
                 "added": 0,
                 "removed": 0,
                 "latencyMs": row.latency_ms,
-                "error": "Не удалось расшифровать сохранённый API-ключ — сохраните его заново",
+                "error": "Failed to decrypt saved API key — please save it again",
             }
 
     live_ids, error, latency_ms = await _fetch_remote_models_detailed(row.base_url, api_key)
@@ -655,7 +655,7 @@ async def refresh_provider_models(provider_id: str, db: AsyncSession = Depends(g
             "added": 0,
             "removed": 0,
             "latencyMs": row.latency_ms,
-            "error": error or "Эндпоинт /models вернул пустой список моделей",
+            "error": error or "/models endpoint returned an empty model list",
         }
 
     enabled_map = {m["id"]: bool(m.get("enabled", True)) for m in existing}
@@ -781,7 +781,7 @@ async def create_trigger(body: TriggerCreateIn, db: AsyncSession = Depends(get_d
         prompt=body.prompt.strip(),
         enabled=body.enabled,
         webhook_secret=wh_secret,
-        last_run="Ещё не запускался",
+        last_run="Never",
         last_status="ok",
     )
     db.add(row)
@@ -926,7 +926,7 @@ async def get_usage_stats(
         key = d.isoformat()
         daily_map[key] = {
             "date": key,
-            "label": "Сегодня" if i == num_days - 1 else d.strftime("%d.%m"),
+            "label": "Today" if i == num_days - 1 else d.strftime("%d.%m"),
             "inputTokens": 0,
             "cachedTokens": 0,
             "outputTokens": 0,

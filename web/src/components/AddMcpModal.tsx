@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { ExternalLink, KeyRound, Plus, Terminal, Trash2, X } from 'lucide-react';
 import type { McpServer } from '../types';
 import { Select } from './Select';
+import { useI18n } from '../lib/i18n';
 
 export type AddMcpPayload = Omit<McpServer, 'id' | 'toolsCount' | 'status'> & {
   headers?: Record<string, string>;
@@ -17,6 +18,7 @@ interface AddMcpModalProps {
 type ModalTab = 'remote' | 'stdio' | 'json';
 
 export const AddMcpModal: React.FC<AddMcpModalProps> = ({ publicUrl = '', onClose, onAdd }) => {
+  const { t } = useI18n();
   const [tab, setTab] = useState<ModalTab>('remote');
 
   // Remote (Streamable HTTP / SSE)
@@ -65,9 +67,9 @@ export const AddMcpModal: React.FC<AddMcpModalProps> = ({ publicUrl = '', onClos
       name: name.trim(),
       description:
         authType === 'oauth'
-          ? 'Удалённый MCP (OAuth 2.1)'
-          : 'Удалённый MCP сервер',
-      category: 'Продуктивность',
+          ? t('addMcp.descRemoteOAuth')
+          : t('addMcp.descRemote'),
+      category: 'Productivity',
       transport,
       authType,
       endpoint: url.trim(),
@@ -88,7 +90,7 @@ export const AddMcpModal: React.FC<AddMcpModalProps> = ({ publicUrl = '', onClos
     }
     onAdd({
       name: stdioName.trim(),
-      description: 'Локальный stdio-процесс на VPS',
+      description: t('addMcp.descStdio'),
       category: 'DevOps',
       transport: 'stdio',
       authType: 'env',
@@ -106,7 +108,7 @@ export const AddMcpModal: React.FC<AddMcpModalProps> = ({ publicUrl = '', onClos
       const serversObj = parsed.mcpServers ?? parsed;
       const entries = Object.entries(serversObj);
       if (entries.length === 0) {
-        setJsonError('Не найдено серверов в JSON');
+        setJsonError(t('addMcp.errNoServersJson'));
         return;
       }
       for (const [key, cfg] of entries) {
@@ -121,8 +123,8 @@ export const AddMcpModal: React.FC<AddMcpModalProps> = ({ publicUrl = '', onClos
           const hasHdrs = c.headers && Object.keys(c.headers).length > 0;
           onAdd({
             name: key,
-            description: 'Импортировано из JSON (Streamable HTTP)',
-            category: 'Продуктивность',
+            description: t('addMcp.descImportedHttp'),
+            category: 'Productivity',
             transport: 'http',
             authType: hasHdrs ? 'headers' : 'oauth',
             endpoint: c.url,
@@ -133,7 +135,7 @@ export const AddMcpModal: React.FC<AddMcpModalProps> = ({ publicUrl = '', onClos
           const hasEnv = c.env && Object.keys(c.env).length > 0;
           onAdd({
             name: key,
-            description: 'Импортировано из JSON (stdio)',
+            description: t('addMcp.descImportedStdio'),
             category: 'DevOps',
             transport: 'stdio',
             authType: 'env',
@@ -145,7 +147,7 @@ export const AddMcpModal: React.FC<AddMcpModalProps> = ({ publicUrl = '', onClos
       }
       onClose();
     } catch {
-      setJsonError('Невалидный JSON — проверь синтаксис');
+      setJsonError(t('addMcp.errInvalidJson'));
     }
   };
 
@@ -160,7 +162,7 @@ export const AddMcpModal: React.FC<AddMcpModalProps> = ({ publicUrl = '', onClos
       >
         {/* Header */}
         <div className="px-5 py-3.5 border-b border-zinc-200/70 flex items-center justify-between shrink-0">
-          <h2 className="text-sm font-semibold text-zinc-900">Подключить MCP</h2>
+          <h2 className="text-sm font-semibold text-zinc-900">{t('addMcp.title')}</h2>
           <button
             onClick={onClose}
             className="w-7 h-7 rounded-md hover:bg-zinc-100 text-zinc-400 hover:text-zinc-700 flex items-center justify-center cursor-pointer"
@@ -172,9 +174,9 @@ export const AddMcpModal: React.FC<AddMcpModalProps> = ({ publicUrl = '', onClos
         {/* Mode Tabs */}
         <div className="px-5 pt-3 border-b border-zinc-200/70 flex items-center gap-5 shrink-0">
           {[
-            { id: 'remote', label: 'Удалённый (HTTP / OAuth)' },
-            { id: 'stdio', label: 'Локальный (stdio)' },
-            { id: 'json', label: 'Импорт JSON' },
+            { id: 'remote', label: t('addMcp.tabRemote') },
+            { id: 'stdio', label: t('addMcp.tabStdio') },
+            { id: 'json', label: t('addMcp.tabJson') },
           ].map((t) => (
             <button
               key={t.id}
@@ -197,7 +199,7 @@ export const AddMcpModal: React.FC<AddMcpModalProps> = ({ publicUrl = '', onClos
             <form onSubmit={handleSubmitRemote} className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
-                  <label className="text-zinc-600 font-medium">Название</label>
+                  <label className="text-zinc-600 font-medium">{t('addMcp.name')}</label>
                   <input
                     value={name}
                     onChange={(e) => setName(e.target.value)}
@@ -207,11 +209,11 @@ export const AddMcpModal: React.FC<AddMcpModalProps> = ({ publicUrl = '', onClos
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="text-zinc-600 font-medium">Транспорт</label>
+                  <label className="text-zinc-600 font-medium">{t('addMcp.transport')}</label>
                   <Select
                     value={transport}
                     options={[
-                      { value: 'http', label: 'Streamable HTTP (рекомендуется)' },
+                      { value: 'http', label: t('addMcp.transportHttp') },
                       { value: 'sse', label: 'SSE (legacy)' },
                     ]}
                     onChange={(v) => setTransport(v as 'http' | 'sse')}
@@ -234,12 +236,12 @@ export const AddMcpModal: React.FC<AddMcpModalProps> = ({ publicUrl = '', onClos
 
               {/* Auth Mode */}
               <div className="space-y-2">
-                <label className="text-zinc-600 font-medium block">Авторизация</label>
+                <label className="text-zinc-600 font-medium block">{t('addMcp.auth')}</label>
                 <div className="grid grid-cols-3 gap-2">
                   {[
-                    { id: 'oauth', label: 'OAuth 2.1 (авто)' },
+                    { id: 'oauth', label: t('addMcp.authOAuth') },
                     { id: 'headers', label: 'Bearer / Headers' },
-                    { id: 'none', label: 'Без авторизации' },
+                    { id: 'none', label: t('addMcp.authNone') },
                   ].map((m) => (
                     <button
                       key={m.id}
@@ -260,10 +262,10 @@ export const AddMcpModal: React.FC<AddMcpModalProps> = ({ publicUrl = '', onClos
                   <div className="p-3 rounded-xl bg-[#FAFAFA] border border-zinc-200/80 space-y-1.5 text-[11px] text-zinc-600">
                     <div className="flex items-center gap-1.5 font-medium text-zinc-800">
                       <KeyRound className="w-3.5 h-3.5 text-emerald-600" />
-                      Автоматический MCP OAuth 2.1 + PKCE
+                      {t('addMcp.oauthTitle')}
                     </div>
                     <p>
-                      Бэкенд сам запросит <code className="font-mono">/.well-known/oauth-protected-resource</code>, зарегистрирует клиент (DCR) и откроет окно входа на сервисе.
+                      {t('addMcp.oauthDescPrefix')}<code className="font-mono">/.well-known/oauth-protected-resource</code>{t('addMcp.oauthDescSuffix')}
                     </p>
                     <div className="font-mono text-[10.5px] text-zinc-400 break-all">
                       Redirect URI:{' '}
@@ -320,7 +322,7 @@ export const AddMcpModal: React.FC<AddMcpModalProps> = ({ publicUrl = '', onClos
                       onClick={() => setHeaders((prev) => [...prev, { key: '', value: '' }])}
                       className="text-[11px] text-zinc-500 hover:text-zinc-900 flex items-center gap-1 cursor-pointer"
                     >
-                      <Plus className="w-3 h-3" /> Добавить заголовок
+                      <Plus className="w-3 h-3" /> {t('addMcp.addHeader')}
                     </button>
                   </div>
                 )}
@@ -332,7 +334,7 @@ export const AddMcpModal: React.FC<AddMcpModalProps> = ({ publicUrl = '', onClos
                   onClick={onClose}
                   className="px-3 py-1.5 rounded-lg text-zinc-500 hover:bg-zinc-100 cursor-pointer"
                 >
-                  Отмена
+                  {t('common.cancel')}
                 </button>
                 <button
                   type="submit"
@@ -340,10 +342,10 @@ export const AddMcpModal: React.FC<AddMcpModalProps> = ({ publicUrl = '', onClos
                 >
                   {authType === 'oauth' ? (
                     <>
-                      Авторизоваться и подключить <ExternalLink className="w-3.5 h-3.5" />
+                      {t('addMcp.authorizeAndConnect')} <ExternalLink className="w-3.5 h-3.5" />
                     </>
                   ) : (
-                    'Подключить'
+                    t('addMcp.connect')
                   )}
                 </button>
               </div>
@@ -353,7 +355,7 @@ export const AddMcpModal: React.FC<AddMcpModalProps> = ({ publicUrl = '', onClos
           {tab === 'stdio' && (
             <form onSubmit={handleSubmitStdio} className="space-y-4">
               <div className="space-y-1">
-                <label className="text-zinc-600 font-medium">Название</label>
+                <label className="text-zinc-600 font-medium">{t('addMcp.name')}</label>
                 <input
                   value={stdioName}
                   onChange={(e) => setStdioName(e.target.value)}
@@ -365,7 +367,7 @@ export const AddMcpModal: React.FC<AddMcpModalProps> = ({ publicUrl = '', onClos
 
               <div className="grid grid-cols-3 gap-2">
                 <div className="space-y-1">
-                  <label className="text-zinc-600 font-medium">Команда</label>
+                  <label className="text-zinc-600 font-medium">{t('addMcp.command')}</label>
                   <input
                     value={command}
                     onChange={(e) => setCommand(e.target.value)}
@@ -375,7 +377,7 @@ export const AddMcpModal: React.FC<AddMcpModalProps> = ({ publicUrl = '', onClos
                   />
                 </div>
                 <div className="col-span-2 space-y-1">
-                  <label className="text-zinc-600 font-medium">Аргументы</label>
+                  <label className="text-zinc-600 font-medium">{t('addMcp.args')}</label>
                   <input
                     value={args}
                     onChange={(e) => setArgs(e.target.value)}
@@ -386,7 +388,7 @@ export const AddMcpModal: React.FC<AddMcpModalProps> = ({ publicUrl = '', onClos
 
               <div className="space-y-2">
                 <label className="text-zinc-600 font-medium block">
-                  Переменные окружения (ENV)
+                  {t('addMcp.envVars')}
                 </label>
                 {envVars.map((ev, idx) => (
                   <div key={idx} className="flex gap-2">
@@ -422,7 +424,7 @@ export const AddMcpModal: React.FC<AddMcpModalProps> = ({ publicUrl = '', onClos
                   onClick={() => setEnvVars((prev) => [...prev, { key: '', value: '' }])}
                   className="text-[11px] text-zinc-500 hover:text-zinc-900 flex items-center gap-1 cursor-pointer"
                 >
-                  <Plus className="w-3 h-3" /> Добавить переменную
+                  <Plus className="w-3 h-3" /> {t('addMcp.addEnvVar')}
                 </button>
               </div>
 
@@ -432,13 +434,13 @@ export const AddMcpModal: React.FC<AddMcpModalProps> = ({ publicUrl = '', onClos
                   onClick={onClose}
                   className="px-3 py-1.5 rounded-lg text-zinc-500 hover:bg-zinc-100 cursor-pointer"
                 >
-                  Отмена
+                  {t('common.cancel')}
                 </button>
                 <button
                   type="submit"
                   className="px-4 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white font-medium flex items-center gap-1.5 cursor-pointer"
                 >
-                  <Terminal className="w-3.5 h-3.5" /> Запустить на VPS
+                  <Terminal className="w-3.5 h-3.5" /> {t('addMcp.launchOnVps')}
                 </button>
               </div>
             </form>
@@ -447,7 +449,7 @@ export const AddMcpModal: React.FC<AddMcpModalProps> = ({ publicUrl = '', onClos
           {tab === 'json' && (
             <form onSubmit={handleSubmitJson} className="space-y-3">
               <p className="text-[11px] text-zinc-500">
-                Вставь стандартный блок <code className="font-mono">mcpServers</code> из любого README (Claude Desktop / Cursor / GitHub).
+                {t('addMcp.jsonHintPrefix')}<code className="font-mono">mcpServers</code>{t('addMcp.jsonHintSuffix')}
               </p>
               <textarea
                 value={jsonText}
@@ -465,13 +467,13 @@ export const AddMcpModal: React.FC<AddMcpModalProps> = ({ publicUrl = '', onClos
                   onClick={onClose}
                   className="px-3 py-1.5 rounded-lg text-zinc-500 hover:bg-zinc-100 cursor-pointer"
                 >
-                  Отмена
+                  {t('common.cancel')}
                 </button>
                 <button
                   type="submit"
                   className="px-4 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white font-medium cursor-pointer"
                 >
-                  Импортировать
+                  {t('addMcp.import')}
                 </button>
               </div>
             </form>

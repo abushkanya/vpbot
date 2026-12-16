@@ -3,6 +3,7 @@ import { ArrowRight, Eye, EyeOff, Lock, ShieldCheck, User } from 'lucide-react';
 import type { AvatarShape } from '../types';
 import { BotAvatar } from './BotAvatar';
 import { api } from '../lib/api';
+import { SUPPORTED_LOCALES, useI18n } from '../lib/i18n';
 
 interface LoginPageProps {
   onSuccess: () => void;
@@ -17,6 +18,7 @@ const SQUAD: { shape: AvatarShape; color: string; size: number; delay: string; o
 ];
 
 export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess }) => {
+  const { locale, setLocale, t } = useI18n();
   const [username, setUsername] = useState('admin');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -136,11 +138,11 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess }) => {
       setUnlocked(true);
       setTimeout(() => onSuccess(), 420);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Ошибка входа';
+      const msg = err instanceof Error ? err.message : t('login.errorGeneric');
       if (msg.includes('429')) {
-        setError('Слишком много попыток. Подожди минуту.');
+        setError(t('login.errorRateLimit'));
       } else {
-        setError('Неверный логин или пароль');
+        setError(t('login.errorInvalid'));
       }
       setShake(true);
       setTimeout(() => setShake(false), 450);
@@ -167,6 +169,24 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess }) => {
           background: `radial-gradient(520px circle at ${spotlight.x}% ${spotlight.y}%, rgba(96, 165, 250, 0.11), transparent 65%)`,
         }}
       />
+
+      {/* Language switcher */}
+      <div className="fixed top-4 right-4 z-20 flex items-center gap-1 rounded-lg border border-zinc-200/80 bg-white/80 backdrop-blur-xs p-0.5 text-[11px]">
+        {SUPPORTED_LOCALES.map((loc) => (
+          <button
+            key={loc.id}
+            type="button"
+            onClick={() => setLocale(loc.id)}
+            className={`px-2 py-0.5 rounded-md font-medium transition-colors cursor-pointer ${
+              locale === loc.id
+                ? 'bg-zinc-900 text-white'
+                : 'text-zinc-500 hover:text-zinc-900'
+            }`}
+          >
+            {loc.id.toUpperCase()}
+          </button>
+        ))}
+      </div>
 
       <div
         className={`relative z-10 w-full max-w-[380px] transition-all duration-400 ${
@@ -208,9 +228,9 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess }) => {
               }`}
             />
             {unlocked
-              ? 'доступ открыт'
+              ? t('login.statusUnlocked')
               : privacyMode
-              ? 'агенты отвернулись — вводи пароль'
+              ? t('login.statusPrivacy')
               : 'vpbot · agent os'}
           </div>
         </div>
@@ -219,17 +239,17 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess }) => {
         <div className="rounded-xl border border-zinc-200/90 bg-white/90 backdrop-blur-md shadow-xl p-6 space-y-5">
           <div className="space-y-1 text-center">
             <h1 className="text-lg font-semibold tracking-tight text-zinc-900">
-              Вход в vpbot
+              {t('login.title')}
             </h1>
             <p className="text-xs text-zinc-500">
-              Личная панель управления ботами и серверами
+              {t('login.subtitle')}
             </p>
           </div>
 
           <form onSubmit={handleSubmit} className="space-y-3.5">
             <div className="space-y-1">
               <label className="text-[11px] font-medium text-zinc-500 block">
-                Логин
+                {t('login.username')}
               </label>
               <div className="relative">
                 <User className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -247,7 +267,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess }) => {
 
             <div className="space-y-1">
               <label className="text-[11px] font-medium text-zinc-500 block">
-                Пароль
+                {t('login.password')}
               </label>
               <div className="relative">
                 <Lock className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -265,7 +285,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess }) => {
                   type="button"
                   tabIndex={-1}
                   onClick={() => setShowPassword((v) => !v)}
-                  title={showPassword ? 'Скрыть пароль' : 'Показать пароль'}
+                  title={showPassword ? t('login.hidePassword') : t('login.showPassword')}
                   className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-zinc-400 hover:text-zinc-700 cursor-pointer"
                 >
                   {showPassword ? (
@@ -291,13 +311,13 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess }) => {
               {unlocked ? (
                 <>
                   <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                  Добро пожаловать
+                  {t('login.unlocked')}
                 </>
               ) : submitting ? (
-                'Проверка…'
+                t('login.submitting')
               ) : (
                 <>
-                  Войти
+                  {t('login.submit')}
                   <ArrowRight className="w-3.5 h-3.5" />
                 </>
               )}

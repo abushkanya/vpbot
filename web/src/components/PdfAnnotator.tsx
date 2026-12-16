@@ -11,6 +11,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import type { DocumentAnnotation, HighlightRect } from '../types';
+import { useI18n } from '../lib/i18n';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -238,6 +239,7 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
   onRemoveAnnotation,
   onClose,
 }) => {
+  const { t } = useI18n();
   const pdfUrl = url;
   const docTitle = title;
 
@@ -357,7 +359,7 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
       })
       .catch((err) => {
         if (cancelled) return;
-        setError(String(err?.message ?? 'Не удалось загрузить PDF'));
+        setError(String(err?.message ?? t('pdf.loadError')));
         setLoading(false);
       });
 
@@ -410,7 +412,7 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
     setInspectingAnn(null);
     setPendingSelection({
       quote: text.slice(0, 260),
-      location: `Стр. ${detectedPage}`,
+      location: t('pdf.pageShort', { page: detectedPage }),
       pageNumber: detectedPage,
       rects: normalizedRects,
       x: clampedX,
@@ -456,7 +458,7 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
 
         <div className="flex items-center gap-1 shrink-0">
           <span className="font-mono text-[11px] text-zinc-500 tabular-nums px-1">
-            Стр. {currentPage} / {numPages || '–'}
+            {t('pdf.pageOf', { current: currentPage, total: numPages || '–' })}
           </span>
 
           <span className="w-px h-3.5 bg-zinc-200 mx-1" />
@@ -464,7 +466,7 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
           <button
             type="button"
             onClick={() => setScale((s) => Math.max(0.5, Number((s - 0.15).toFixed(2))))}
-            title="Уменьшить (Ctrl + колесо)"
+            title={t('pdf.zoomOut')}
             className="p-1 rounded-md hover:bg-zinc-100 text-zinc-600 cursor-pointer"
           >
             <ZoomOut className="w-3.5 h-3.5" />
@@ -472,7 +474,7 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
           <button
             type="button"
             onClick={() => setScale(1.0)}
-            title="Сбросить масштаб"
+            title={t('pdf.zoomReset')}
             className="font-mono text-[10.5px] text-zinc-500 hover:text-zinc-900 tabular-nums px-1 cursor-pointer"
           >
             {Math.round(scale * 100)}%
@@ -480,7 +482,7 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
           <button
             type="button"
             onClick={() => setScale((s) => Math.min(3.0, Number((s + 0.15).toFixed(2))))}
-            title="Увеличить (Ctrl + колесо)"
+            title={t('pdf.zoomIn')}
             className="p-1 rounded-md hover:bg-zinc-100 text-zinc-600 cursor-pointer"
           >
             <ZoomIn className="w-3.5 h-3.5" />
@@ -492,7 +494,7 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
               <button
                 type="button"
                 onClick={onClose}
-                title="Закрыть просмотр"
+                title={t('pdf.closeViewer')}
                 className="p-1 rounded-md hover:bg-zinc-100 text-zinc-400 hover:text-zinc-900 cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
@@ -517,7 +519,7 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
         className="flex-1 overflow-auto p-4 bg-zinc-100/70 flex flex-col items-center gap-4"
       >
         {loading && (
-          <div className="py-12 text-xs text-zinc-400">Загружаю PDF…</div>
+          <div className="py-12 text-xs text-zinc-400">{t('pdf.loading')}</div>
         )}
         {error && <div className="py-12 text-xs text-red-600">{error}</div>}
 
@@ -562,7 +564,7 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
                   onClick={() => setShowCommentBox(true)}
                   className="px-2.5 py-1 rounded-lg hover:bg-zinc-800 font-medium flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                 >
-                  <MessageSquarePlus className="w-3.5 h-3.5" /> Комментировать
+                  <MessageSquarePlus className="w-3.5 h-3.5" /> {t('pdf.comment')}
                 </button>
               </div>
             ) : (
@@ -577,7 +579,7 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
                   autoFocus
                   value={commentInput}
                   onChange={(e) => setCommentInput(e.target.value)}
-                  placeholder="Что поправить… (Enter)"
+                  placeholder={t('pdf.commentPlaceholder')}
                   className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-200 focus:outline-none focus:border-zinc-400"
                 />
                 <div className="flex justify-end gap-1.5">
@@ -589,13 +591,13 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
                     }}
                     className="px-2 py-1 text-zinc-500 hover:bg-zinc-100 rounded-md cursor-pointer"
                   >
-                    Отмена
+                    {t('common.cancel')}
                   </button>
                   <button
                     type="submit"
                     className="px-2.5 py-1 rounded-md bg-zinc-900 text-white font-medium cursor-pointer"
                   >
-                    Добавить
+                    {t('common.add')}
                   </button>
                 </div>
               </form>
@@ -621,7 +623,7 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
                   setInspectingAnn(null);
                 }}
                 className="text-zinc-400 hover:text-red-600 cursor-pointer"
-                title="Удалить комментарий"
+                title={t('pdf.deleteComment')}
               >
                 <Trash2 className="w-3.5 h-3.5" />
               </button>
@@ -638,7 +640,7 @@ export const PdfAnnotator: React.FC<PdfAnnotatorProps> = ({
       {annotations.length > 0 && (
         <div className="border-t border-zinc-200/80 bg-white p-3 space-y-2 max-h-40 overflow-y-auto shrink-0">
           <div className="text-[11px] font-medium text-zinc-400">
-            Комментарии ({annotations.length}) — клик переходит к странице
+            {t('pdf.commentsHeader', { count: annotations.length })}
           </div>
           {annotations.map((a) => (
             <div

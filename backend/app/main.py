@@ -106,7 +106,7 @@ async def auth_login(body: LoginIn, request: Request) -> Response:
     now = time.time()
     recent = [t for t in _LOGIN_ATTEMPTS.get(client_ip, []) if now - t < 60.0]
     if len(recent) >= 6:
-        raise HTTPException(429, "Слишком много попыток входа. Подожди минуту.")
+        raise HTTPException(429, "Too many login attempts. Please wait a minute.")
 
     ok_user = secrets.compare_digest(body.username.strip(), settings.vpbot_auth_user)
     ok_pass = secrets.compare_digest(body.password, pwd)
@@ -114,7 +114,7 @@ async def auth_login(body: LoginIn, request: Request) -> Response:
         recent.append(now)
         _LOGIN_ATTEMPTS[client_ip] = recent
         await asyncio.sleep(0.35)
-        raise HTTPException(401, "Неверный логин или пароль")
+        raise HTTPException(401, "Invalid username or password")
 
     _LOGIN_ATTEMPTS.pop(client_ip, None)
     token = create_session_token(settings.vpbot_auth_user)

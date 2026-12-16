@@ -34,9 +34,10 @@ import { NewBotModal } from './components/NewBotModal';
 import { WorkspacePages } from './components/WorkspacePages';
 import { LoginPage } from './components/LoginPage';
 import { api } from './lib/api';
+import { getIntlLocale, translate } from './lib/i18n';
 
 const nowTime = () =>
-  new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+  new Date().toLocaleTimeString(getIntlLocale(), { hour: '2-digit', minute: '2-digit' });
 
 export function App() {
   const [bots, setBots] = useState<BotEntity[]>(INITIAL_BOTS);
@@ -49,10 +50,10 @@ export function App() {
   const [userProfile, setUserProfile] = useState<UserProfile>({
     name: 'Nyaa',
     about:
-      '- 15 лет опыта в разработке и DevOps.\n- Основной сервер: VPS 4 vCPU / 16 GB RAM / 200 GB NVMe.\n- Часовой пояс: UTC+9.\n- Предпочтения по перелётам: прямые рейсы, вылет не раньше 08:00.',
+      '- 15 years of software engineering & DevOps experience.\n- Primary host: VPS 4 vCPU / 16 GB RAM / 200 GB NVMe.\n- Timezone: UTC+9.\n- Flight preferences: direct flights, departure no earlier than 08:00.',
     allowAgentsToEditAbout: true,
     globalRules:
-      '- Отвечай коротко, по делу, без корпоративной вежливости.\n- Перед любыми mutating-командами на серверах и тратой денег (RunPod) всегда вызывай HITL-подтверждение.\n- Для Gmail, Google Drive и TikTok используй подключённые MCP, а не браузер.',
+      '- Be concise, direct, and skip corporate fluff.\n- Always request HITL approval before mutating commands on servers or spending money (RunPod).\n- Use connected MCP servers for Gmail, Google Drive, and TikTok instead of the browser.',
   });
 
   const parseUrlRoute = () => {
@@ -623,15 +624,15 @@ export function App() {
           ? {
               ...b,
               status: 'idle',
-              summaryStatus: 'Остановлено пользователем',
+              summaryStatus: translate('app.stoppedByUser'),
               messages: b.messages.map((m) =>
                 m.isStreaming
                   ? {
                       ...m,
                       isStreaming: false,
                       content: m.content
-                        ? `${m.content}\n\n_(остановлено)_`
-                        : '_(остановлено пользователем)_',
+                        ? `${m.content}\n\n${translate('app.stoppedInline')}`
+                        : translate('app.stoppedByUserInline'),
                     }
                   : m
               ),
@@ -857,7 +858,7 @@ export function App() {
                     {
                       id: optimisticId,
                       senderRole: 'user',
-                      senderName: 'Ты',
+                      senderName: translate('app.you'),
                       timestamp: nowTime(),
                       content: text,
                       isVoice,
@@ -914,7 +915,7 @@ export function App() {
               b.id === botId
                 ? {
                     ...b,
-                    summaryStatus: `${ev.senderName} отвечает…`,
+                    summaryStatus: translate('app.senderReplying', { name: ev.senderName }),
                     messages: [
                       ...b.messages,
                       {
@@ -1209,7 +1210,7 @@ export function App() {
           setBots((prev) =>
             prev.map((b) =>
               b.id === botId
-                ? { ...b, status: 'working', summaryStatus: 'Работает в фоне…' }
+                ? { ...b, status: 'working', summaryStatus: translate('app.workingBackground') }
                 : b
             )
           );
@@ -1261,7 +1262,9 @@ export function App() {
           return {
             ...b,
             status: 'idle',
-            summaryStatus: `Ответил по: ${text.slice(0, 26)}${text.length > 26 ? '…' : ''}`,
+            summaryStatus: translate('app.repliedTo', {
+              text: `${text.slice(0, 26)}${text.length > 26 ? '…' : ''}`,
+            }),
             messages: [
               ...b.messages,
               {
@@ -1270,7 +1273,7 @@ export function App() {
                 senderName: b.name,
                 senderBadge: b.model,
                 timestamp: nowTime(),
-                content: 'Бэкенд недоступен — ответ в локальном мок-режиме.',
+                content: translate('app.mockOfflineReply'),
               },
             ],
           };
@@ -1387,20 +1390,20 @@ export function App() {
           status: stillPending ? 'waiting_approval' : 'idle',
           summaryStatus:
             b.id === 'main'
-              ? 'Nginx обновлён · files.vpbot.dev OK'
-              : 'Обучение на RTX 4090 запущено',
+              ? 'Nginx updated · files.vpbot.dev OK'
+              : 'RTX 4090 training started',
           messages: [
             ...updatedMsgs,
             {
               id: `apr-done-${Date.now()}`,
               senderRole: 'bot',
-              senderName: b.kind === 'group' ? 'Кодер + RunPod' : b.name,
+              senderName: b.kind === 'group' ? 'Coder + RunPod' : b.name,
               senderBadge: b.model,
               timestamp: nowTime(),
               content:
                 b.id === 'main'
-                  ? 'Готово — `nginx -t` прошёл, сервис перезагружен. `files.vpbot.dev` отвечает 200 OK.'
-                  : 'Под RTX 4090 поднят, обучение стартовало. Напишу, как веса соберутся.',
+                  ? 'Done — `nginx -t` passed, service reloaded. `files.vpbot.dev` returns 200 OK.'
+                  : 'RTX 4090 pod is up and training started. I will notify you when weights finish.',
               completedPlan: completedSteps.length > 0 ? completedSteps : undefined,
             },
           ],
@@ -1474,9 +1477,11 @@ export function App() {
                   ? b.browser.url
                   : 'https://www.google.com',
                 title:
-                  b.browser.url.startsWith('http') && b.browser.title !== 'Браузер не активен'
+                  b.browser.url.startsWith('http') &&
+                  b.browser.title !== 'Browser inactive' &&
+                  b.browser.title !== 'Браузер не активен'
                     ? b.browser.title
-                    : 'Новая вкладка',
+                    : translate('browser.newTab'),
                 resolution: '1920×1080',
                 lastUpdated: nowTime(),
               },
@@ -1710,7 +1715,7 @@ export function App() {
                   senderRole: 'system',
                   senderName: 'Trigger',
                   timestamp: nowTime(),
-                  content: `Запущен триггер «${trg.name}»`,
+                  content: translate('app.triggerFired', { name: trg.name }),
                 },
               ],
             }
@@ -1837,7 +1842,7 @@ export function App() {
         models: [],
         live: false,
         count: 0,
-        error: 'Бэкенд недоступен',
+        error: translate('app.backendUnavailable'),
       };
     }
     try {
@@ -1861,7 +1866,7 @@ export function App() {
         models: [],
         live: false,
         count: 0,
-        error: err instanceof Error ? err.message : 'Не удалось обновить список моделей',
+        error: err instanceof Error ? err.message : translate('app.refreshModelsError'),
       };
     }
   };
@@ -1923,10 +1928,10 @@ export function App() {
                   : m
               );
               const note = res.saved
-                ? `Секрет сохранён в Сейфе (\`${res.ref ?? 'vault'}\`, доступ выдан боту; исходное значение скрыто от модели).`
+                ? translate('app.secretSavedVault', { ref: res.ref ?? 'vault' })
                 : res.ephemeral
-                ? `Одноразовые данные приняты в память сессии (\`${res.ref ?? 'vault'}\`, TTL 15 мин, не сохранялись в БД и скрыты от модели).`
-                : 'Данные приняты (не сохранялись в Сейф).';
+                ? translate('app.secretSavedSession', { ref: res.ref ?? 'vault' })
+                : translate('app.secretAcceptedNoSave');
               return {
                 ...b,
                 messages: [
@@ -1955,8 +1960,8 @@ export function App() {
             void handleSendMessage(
               botId,
               res.saved
-                ? `Секрет${refLabel} передан в Сейф и доступ выдан. Продолжай задачу.`
-                : `Одноразовый секрет${refLabel} передан в память сессии (доступен через \`vault_fill_browser\`). Продолжай задачу.`,
+                ? translate('app.secretContinueVault', { ref: refLabel })
+                : translate('app.secretContinueSession', { ref: refLabel }),
               false
             );
           }
@@ -1987,8 +1992,8 @@ export function App() {
               senderBadge: b.model,
               timestamp: nowTime(),
               content: saveToVault
-                ? 'Код подставлен напрямую в браузер, сессия `hh.ru` сохранена в Сейфе. Продолжаю отклик.'
-                : 'Код подставлен напрямую в браузер (не сохранял в Сейф). Продолжаю отклик.',
+                ? translate('app.secretMockSaved')
+                : translate('app.secretMockSession'),
             },
           ],
         };
@@ -2261,7 +2266,7 @@ export function App() {
         {/* Left Resize Handle */}
         <div
           onMouseDown={(e) => startDragResize('left', e)}
-          title="Потяни для изменения ширины"
+          title={translate('app.dragResizeWidth')}
           className="hidden lg:block w-1 -ml-0.5 cursor-col-resize hover:bg-blue-400/50 active:bg-blue-500/60 transition-colors shrink-0 z-10"
         />
 
@@ -2339,7 +2344,7 @@ export function App() {
               <>
                 <div
                   onMouseDown={(e) => startDragResize('doc', e)}
-                  title="Потяни для изменения ширины документа"
+                  title={translate('app.dragResizeDocWidth')}
                   className="hidden lg:block w-1 -mr-0.5 cursor-col-resize hover:bg-blue-400/50 active:bg-blue-500/60 transition-colors shrink-0 z-10"
                 />
                 <div
@@ -2371,7 +2376,7 @@ export function App() {
                 {/* Right Resize Handle (Desktop) */}
                 <div
                   onMouseDown={(e) => startDragResize('right', e)}
-                  title="Потяни для изменения ширины"
+                  title={translate('app.dragResizeWidth')}
                   className="hidden lg:block w-1 -mr-0.5 cursor-col-resize hover:bg-blue-400/50 active:bg-blue-500/60 transition-colors shrink-0 z-10"
                 />
                 {/* Desktop Split + Mobile Full-Screen Overlay */}
@@ -2476,7 +2481,7 @@ export function App() {
                   {
                     ...trg,
                     id: `trg-${Date.now()}`,
-                    lastRun: 'Ещё не запускался',
+                    lastRun: translate('app.neverRun'),
                     lastStatus: 'ok',
                   },
                   ...prev,
@@ -2801,7 +2806,7 @@ export function App() {
                 kind: sec.kind,
                 domains: sec.domains,
                 fields: sec.fields,
-                updatedAt: 'Сейчас',
+                updatedAt: translate('newBot.now'),
               },
               ...prev,
             ]);
@@ -2822,7 +2827,7 @@ export function App() {
             setActiveSection('chat');
             handleSendMessage(
               mainId,
-              `Донастрой новый хост ${hostName} (${hostAddr}): проверь ОС, базовые утилиты и настрой сбор метрик (CPU/RAM/Disk) для vpbot.`
+              translate('app.configureHostPrompt', { name: hostName, addr: hostAddr })
             );
           }}
           onClose={() => setShowSettingsModal(false)}
@@ -2831,7 +2836,7 @@ export function App() {
 
       {logoutToast && (
         <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 px-3.5 py-2 rounded-xl bg-zinc-900 text-white text-xs shadow-lg">
-          Сессия завершена (демо)
+          {translate('app.demoSessionEnded')}
         </div>
       )}
     </div>

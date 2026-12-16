@@ -137,7 +137,7 @@ async def resolve_provider_for_model(
         api_key = vault_crypto.decrypt_text(p.api_key_enc) if p.api_key_enc else ""
         return p.base_url, api_key, p.name, parse_reasoning_config(p.reasoning_config_json, p.base_url)
 
-    raise RuntimeError("Нет настроенных провайдеров. Добавь провайдера в Настройки → Провайдеры.")
+    raise RuntimeError("No providers configured. Add a provider in Settings → Providers.")
 
 
 def _build_reasoning_extra_body(

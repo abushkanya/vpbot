@@ -212,7 +212,7 @@ def build_room_system_extra(
         "Rules for this room:\n"
         "- Reply as yourself, concisely and conversationally.\n"
         "- Transcript lines from other participants are prefixed with [Name]: — never impersonate or write on behalf of other bots.\n"
-        "- To hand off or ask another member of this room to respond next, mention them as @Name (e.g. @Кодер). They will automatically see the conversation and take the next turn.\n"
+        "- To hand off or ask another member of this room to respond next, mention them as @Name (e.g. @Coder). They will automatically see the conversation and take the next turn.\n"
         "- If you have nothing meaningful to add, reply with exactly: (pass)"
     )
     if is_goal:
@@ -236,8 +236,8 @@ async def stream_room_turn(
             id=f"sys-{int(time.time() * 1000)}",
             bot_id=room.id,
             sender_role="system",
-            sender_name="Комната",
-            content="В комнате нет участников. Добавь ботов в панели справа (вкладка «Бот»).",
+            sender_name="Room",
+            content="No members in this room. Add bots in the right panel (Bot tab).",
         )
         db.add(sys_msg)
         room.status = "idle"

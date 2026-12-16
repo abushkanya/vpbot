@@ -271,7 +271,7 @@ class BrowserManager:
             "control": "agent",
             "engine": engine,
             "url": "about:blank",
-            "title": "Браузер не запущен",
+            "title": "Browser not started",
             "resolution": "1280×800",
             "lastUpdated": "—",
             "screenshotUrl": None,

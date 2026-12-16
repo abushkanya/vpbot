@@ -6,6 +6,7 @@ import {
 } from '../data/mockData';
 import type { DailyUsage } from '../types';
 import { api } from '../lib/api';
+import { useI18n } from '../lib/i18n';
 
 function formatTokens(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
@@ -25,6 +26,7 @@ interface WeekColumn {
 }
 
 export const UsagePanel: React.FC = () => {
+  const { t } = useI18n();
   const [granularity, setGranularity] = useState<'daily' | 'weekly'>('daily');
   const [cumulative, setCumulative] = useState(false);
   const [hoveredDayIdx, setHoveredDayIdx] = useState<number | null>(null);
@@ -179,7 +181,10 @@ export const UsagePanel: React.FC = () => {
       const w = weeks[hoveredWeekIdx];
       if (!w) return null;
       return {
-        title: `Неделя ${w.rangeLabel}${cumulative ? ' (накопительно)' : ''}`,
+        title: t('usage.weekTitle', {
+          range: w.rangeLabel,
+          suffix: cumulative ? t('usage.cumulativeSuffix') : '',
+        }),
         input: w.inputTokens,
         cached: w.cachedTokens,
         output: w.outputTokens,
@@ -190,7 +195,7 @@ export const UsagePanel: React.FC = () => {
       const d = dailySeries[hoveredDayIdx];
       if (!d) return null;
       return {
-        title: `${d.label}${cumulative ? ' (накопительно)' : ''}`,
+        title: `${d.label}${cumulative ? t('usage.cumulativeSuffix') : ''}`,
         input: d.inputTokens,
         cached: d.cachedTokens,
         output: d.outputTokens,
@@ -205,25 +210,25 @@ export const UsagePanel: React.FC = () => {
       {/* Summary KPI Strip */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
         <div className="p-3 rounded-xl bg-[#FAFAFA] border border-zinc-200/70">
-          <div className="text-[11px] text-zinc-400">Токены (20 нед.)</div>
+          <div className="text-[11px] text-zinc-400">{t('usage.tokens20w')}</div>
           <div className="text-base font-semibold text-zinc-900 font-mono mt-0.5">
             {formatTokens(summary.totalTokens)}
           </div>
         </div>
         <div className="p-3 rounded-xl bg-[#FAFAFA] border border-zinc-200/70">
-          <div className="text-[11px] text-zinc-400">Расход API</div>
+          <div className="text-[11px] text-zinc-400">{t('usage.apiCost')}</div>
           <div className="text-base font-semibold text-zinc-900 font-mono mt-0.5">
             ${summary.totalCost.toFixed(2)}
           </div>
         </div>
         <div className="p-3 rounded-xl bg-[#FAFAFA] border border-zinc-200/70">
-          <div className="text-[11px] text-zinc-400">Средний Cache Hit</div>
+          <div className="text-[11px] text-zinc-400">{t('usage.avgCacheHit')}</div>
           <div className="text-base font-semibold text-emerald-700 font-mono mt-0.5">
             {summary.avgCacheHit}%
           </div>
         </div>
         <div className="p-3 rounded-xl bg-[#FAFAFA] border border-zinc-200/70">
-          <div className="text-[11px] text-zinc-400">Ввод / Вывод</div>
+          <div className="text-[11px] text-zinc-400">{t('usage.inOut')}</div>
           <div className="text-xs font-semibold text-zinc-900 font-mono mt-1.5">
             {formatTokens(summary.totalIn)} / {formatTokens(summary.totalOut)}
           </div>
@@ -235,12 +240,12 @@ export const UsagePanel: React.FC = () => {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <div className="text-xs font-semibold text-zinc-900">
-              Активность токенов
+              {t('usage.tokenActivity')}
             </div>
             <div className="text-[11px] text-zinc-400">
-              Основная нагрузка:{' '}
+              {t('usage.topLoad')}{' '}
               <span className="text-zinc-700 font-medium">
-                {topModels[0] ? `${topModels[0].model} (${topModels[0].share}%)` : 'нет данных'}
+                {topModels[0] ? `${topModels[0].model} (${topModels[0].share}%)` : t('usage.noData')}
               </span>
             </div>
           </div>
@@ -259,7 +264,7 @@ export const UsagePanel: React.FC = () => {
                     : 'text-zinc-500 hover:text-zinc-800'
                 }`}
               >
-                По дням
+                {t('usage.daily')}
               </button>
               <button
                 onClick={() => {
@@ -272,7 +277,7 @@ export const UsagePanel: React.FC = () => {
                     : 'text-zinc-500 hover:text-zinc-800'
                 }`}
               >
-                По неделям
+                {t('usage.weekly')}
               </button>
             </div>
 
@@ -286,7 +291,7 @@ export const UsagePanel: React.FC = () => {
                     : 'text-zinc-500 hover:text-zinc-800'
                 }`}
               >
-                Обычный
+                {t('usage.normal')}
               </button>
               <button
                 onClick={() => setCumulative(true)}
@@ -296,7 +301,7 @@ export const UsagePanel: React.FC = () => {
                     : 'text-zinc-500 hover:text-zinc-800'
                 }`}
               >
-                Кумулятивный
+                {t('usage.cumulative')}
               </button>
             </div>
           </div>
@@ -313,13 +318,13 @@ export const UsagePanel: React.FC = () => {
           <div className="inline-flex items-start gap-1">
             {/* Weekday labels */}
             <div className="flex flex-col gap-1 pr-1.5 text-[9.5px] font-mono text-zinc-400 pt-0.5 select-none">
-              <span className="h-3 leading-3">Пн</span>
-              <span className="h-3 leading-3 opacity-0">Вт</span>
-              <span className="h-3 leading-3">Ср</span>
-              <span className="h-3 leading-3 opacity-0">Чт</span>
-              <span className="h-3 leading-3">Пт</span>
-              <span className="h-3 leading-3 opacity-0">Сб</span>
-              <span className="h-3 leading-3">Вс</span>
+              <span className="h-3 leading-3">{t('usage.mon')}</span>
+              <span className="h-3 leading-3 opacity-0">{t('usage.tue')}</span>
+              <span className="h-3 leading-3">{t('usage.wed')}</span>
+              <span className="h-3 leading-3 opacity-0">{t('usage.thu')}</span>
+              <span className="h-3 leading-3">{t('usage.fri')}</span>
+              <span className="h-3 leading-3 opacity-0">{t('usage.sat')}</span>
+              <span className="h-3 leading-3">{t('usage.sun')}</span>
             </div>
 
             {/* 20 week columns */}
@@ -377,13 +382,13 @@ export const UsagePanel: React.FC = () => {
               </span>
               <div className="flex items-center gap-3 font-mono shrink-0">
                 <span className="text-zinc-600">
-                  ввод <strong className="text-zinc-900">{formatTokens(activeInspection.input)}</strong>
+                  {t('usage.input')} <strong className="text-zinc-900">{formatTokens(activeInspection.input)}</strong>
                 </span>
                 <span className="text-emerald-700">
-                  кэш <strong>{formatTokens(activeInspection.cached)}</strong>
+                  {t('usage.cache')} <strong>{formatTokens(activeInspection.cached)}</strong>
                 </span>
                 <span className="text-zinc-600">
-                  вывод <strong className="text-zinc-900">{formatTokens(activeInspection.output)}</strong>
+                  {t('usage.output')} <strong className="text-zinc-900">{formatTokens(activeInspection.output)}</strong>
                 </span>
                 <span className="text-zinc-900 font-semibold">
                   ${activeInspection.cost.toFixed(2)}
@@ -393,8 +398,8 @@ export const UsagePanel: React.FC = () => {
           ) : (
             <span className="text-zinc-400">
               {granularity === 'weekly'
-                ? 'Наведи на любую колонку недели, чтобы увидеть ввод, кэш и вывод'
-                : 'Наведи на любой день в матрице, чтобы увидеть ввод, кэш и вывод'}
+                ? t('usage.hoverWeekHint')
+                : t('usage.hoverDayHint')}
             </span>
           )}
         </div>
@@ -404,10 +409,10 @@ export const UsagePanel: React.FC = () => {
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {/* Left: Top-5 Models */}
         <div className="p-4 rounded-xl border border-zinc-200/80 bg-white space-y-3">
-          <div className="text-xs font-semibold text-zinc-900">Топ-5 моделей</div>
+          <div className="text-xs font-semibold text-zinc-900">{t('usage.top5Models')}</div>
           <div className="space-y-2.5">
             {topModels.length === 0 ? (
-              <div className="text-[11px] text-zinc-400">Пока нет вызовов моделей</div>
+              <div className="text-[11px] text-zinc-400">{t('usage.noModelCalls')}</div>
             ) : (
               topModels.map((m) => (
                 <div key={m.model} className="space-y-1">
@@ -434,11 +439,11 @@ export const UsagePanel: React.FC = () => {
         {/* Right: Agents & Background Tasks */}
         <div className="p-4 rounded-xl border border-zinc-200/80 bg-white space-y-3">
           <div className="text-xs font-semibold text-zinc-900">
-            По агентам и фону
+            {t('usage.byAgentsAndBg')}
           </div>
           <div className="space-y-2.5">
             {agentBreakdown.length === 0 ? (
-              <div className="text-[11px] text-zinc-400">Пока нет данных по агентам</div>
+              <div className="text-[11px] text-zinc-400">{t('usage.noAgentData')}</div>
             ) : (
               agentBreakdown.map((a) => (
                 <div key={a.name} className="space-y-1">

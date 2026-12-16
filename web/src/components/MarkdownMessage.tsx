@@ -6,6 +6,7 @@ import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import { Check, Copy } from 'lucide-react';
 import type { FormulaCopyMode } from '../types';
+import { useI18n } from '../lib/i18n';
 
 export interface MentionTarget {
   name: string;
@@ -223,6 +224,7 @@ const CodeBlock: React.FC<{ children: React.ReactNode; className?: string }> = (
   children,
   className,
 }) => {
+  const { t } = useI18n();
   const [copied, setCopied] = useState(false);
   const codeText = String(children).replace(/\n$/, '');
   const lang = className?.replace('language-', '') ?? '';
@@ -244,12 +246,12 @@ const CodeBlock: React.FC<{ children: React.ReactNode; className?: string }> = (
           {copied ? (
             <>
               <Check className="w-3 h-3 text-emerald-600" />
-              <span className="text-emerald-600">Скопировано</span>
+              <span className="text-emerald-600">{t('common.copied')}</span>
             </>
           ) : (
             <>
               <Copy className="w-3 h-3" />
-              <span>Копировать</span>
+              <span>{t('common.copy')}</span>
             </>
           )}
         </button>
@@ -263,6 +265,7 @@ const CodeBlock: React.FC<{ children: React.ReactNode; className?: string }> = (
 
 export const MarkdownMessage: React.FC<MarkdownMessageProps> = React.memo(
   ({ content, formulaCopyMode, isUser = false, mentions }) => {
+    const { t } = useI18n();
     const [copiedToast, setCopiedToast] = useState<{ x: number; y: number } | null>(
       null
     );
@@ -411,7 +414,7 @@ export const MarkdownMessage: React.FC<MarkdownMessageProps> = React.memo(
               className="fixed z-50 pointer-events-none whitespace-nowrap px-2.5 py-1 rounded-lg bg-zinc-900 text-white text-[11px] font-medium shadow-lg -translate-x-1/2 -translate-y-full"
               style={{ left: copiedToast.x, top: copiedToast.y - 10 }}
             >
-              Формула скопирована ✓
+              {t('markdown.formulaCopied')}
             </div>,
             document.body
           )}

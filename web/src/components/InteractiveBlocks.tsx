@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import type { FileTreeNode, InteractiveBlock, OpenedDocument } from '../types';
+import { useI18n } from '../lib/i18n';
 
 interface InteractiveBlocksProps {
   blocks: InteractiveBlock[];
@@ -32,6 +33,7 @@ const QuestionsBlock: React.FC<{
   isAnswered?: boolean;
   onSendReply?: (text: string) => void;
 }> = ({ block, isAnswered, onSendReply }) => {
+  const { t } = useI18n();
   const [step, setStep] = useState(0);
   const [selected, setSelected] = useState<Record<string, string[]>>({});
   const [customText, setCustomText] = useState<Record<string, string>>({});
@@ -64,7 +66,7 @@ const QuestionsBlock: React.FC<{
     return (
       <div className="rounded-xl border border-zinc-200/80 bg-[#FAFAFA] px-3.5 py-2 text-xs flex items-center justify-between">
         <span className="text-emerald-700 font-medium flex items-center gap-1.5">
-          <Check className="w-3.5 h-3.5" /> Ответ отправлен
+          <Check className="w-3.5 h-3.5" /> {t('blocks.replySent')}
         </span>
       </div>
     );
@@ -77,7 +79,7 @@ const QuestionsBlock: React.FC<{
         <span className="font-medium text-zinc-900">
           {current.question}
           {current.multi && (
-            <span className="text-zinc-400 font-normal ml-1.5">(можно несколько)</span>
+            <span className="text-zinc-400 font-normal ml-1.5">{t('blocks.multiSelectHint')}</span>
           )}
         </span>
         <span className="font-mono text-[11px] text-zinc-400 shrink-0 tabular-nums">
@@ -119,7 +121,7 @@ const QuestionsBlock: React.FC<{
               onChange={(e) =>
                 setCustomText((prev) => ({ ...prev, [current.id]: e.target.value }))
               }
-              placeholder="Свой вариант…"
+              placeholder={t('blocks.customOptionPlaceholder')}
               className="w-full bg-transparent text-xs text-zinc-900 placeholder:text-zinc-400 focus:outline-none py-0.5"
             />
           </div>
@@ -135,7 +137,7 @@ const QuestionsBlock: React.FC<{
               onClick={() => setStep((s) => s - 1)}
               className="px-3 py-1.5 rounded-lg text-zinc-600 hover:bg-zinc-200/60 font-medium cursor-pointer transition-colors"
             >
-              Назад
+              {t('common.back')}
             </button>
           )}
         </div>
@@ -159,7 +161,7 @@ const QuestionsBlock: React.FC<{
             }}
             className="px-3.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white font-medium cursor-pointer transition-colors"
           >
-            Отправить
+            {t('common.send')}
           </button>
         ) : (
           <button
@@ -167,7 +169,7 @@ const QuestionsBlock: React.FC<{
             onClick={() => setStep((s) => s + 1)}
             className="px-3.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white font-medium cursor-pointer transition-colors"
           >
-            Дальше
+            {t('blocks.next')}
           </button>
         )}
       </div>
@@ -325,6 +327,7 @@ const TreeNodeRow: React.FC<{
 const FolderBlock: React.FC<{
   block: Extract<InteractiveBlock, { type: 'folder' }>;
 }> = ({ block }) => {
+  const { t } = useI18n();
   const [selectedName, setSelectedName] = useState<string>('');
 
   return (
@@ -333,7 +336,7 @@ const FolderBlock: React.FC<{
         <span className="font-mono text-[11px] text-zinc-500">{block.rootPath}</span>
         {selectedName && (
           <span className="font-mono text-[10.5px] text-zinc-700">
-            выбран: {selectedName}
+            {t('blocks.selectedItem', { name: selectedName })}
           </span>
         )}
       </div>
@@ -358,6 +361,7 @@ const ActionCardBlock: React.FC<{
   onOpenDocument?: (doc: OpenedDocument) => void;
   onSendReply?: (text: string) => void;
 }> = ({ block, onOpenDocument, onSendReply }) => {
+  const { t } = useI18n();
   const iconEl = () => {
     switch (block.icon) {
       case 'plane':
@@ -407,7 +411,7 @@ const ActionCardBlock: React.FC<{
           }
           className="px-3 py-1.5 rounded-lg border border-zinc-200 hover:bg-zinc-50 text-zinc-800 font-medium shrink-0 cursor-pointer transition-colors"
         >
-          Открыть
+          {t('common.open')}
         </button>
       ) : block.url ? (
         <a
@@ -467,6 +471,7 @@ const ServersBlock: React.FC<{
 const BrowserCardBlock: React.FC<{
   block: Extract<InteractiveBlock, { type: 'browser_card' }>;
 }> = ({ block }) => {
+  const { t } = useI18n();
   const [copied, setCopied] = useState(false);
   const [zoomed, setZoomed] = useState(false);
 
@@ -493,7 +498,7 @@ const BrowserCardBlock: React.FC<{
           <button
             type="button"
             onClick={handleCopy}
-            title="Копировать ссылку"
+            title={t('blocks.copyLink')}
             className="text-zinc-400 hover:text-zinc-800 cursor-pointer flex items-center gap-1"
           >
             {copied ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
@@ -547,6 +552,7 @@ const BrowserCardBlock: React.FC<{
 const MediaBlock: React.FC<{
   block: Extract<InteractiveBlock, { type: 'media' }>;
 }> = ({ block }) => {
+  const { t } = useI18n();
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
 
   return (
@@ -578,7 +584,7 @@ const MediaBlock: React.FC<{
               />
               {!item.url && (
                 <div className="text-zinc-400 flex items-center gap-1.5">
-                  <Play className="w-4 h-4" /> Видео
+                  <Play className="w-4 h-4" /> {t('blocks.video')}
                 </div>
               )}
             </div>
@@ -597,7 +603,7 @@ const MediaBlock: React.FC<{
               download
               target="_blank"
               rel="noreferrer"
-              title="Скачать"
+              title={t('common.download')}
               className="p-1 text-zinc-400 hover:text-zinc-900 shrink-0"
             >
               <Download className="w-3.5 h-3.5" />
@@ -638,6 +644,7 @@ const FormBlock: React.FC<{
   isAnswered?: boolean;
   onSendReply?: (text: string) => void;
 }> = ({ block, isAnswered, onSendReply }) => {
+  const { t } = useI18n();
   const [vals, setVals] = useState<Record<string, string>>(() =>
     Object.fromEntries(block.fields.map((f) => [f.key, f.defaultValue ?? '']))
   );
@@ -649,7 +656,7 @@ const FormBlock: React.FC<{
       <div className="font-medium text-zinc-900">{block.title}</div>
       {isDone ? (
         <div className="text-[11px] text-emerald-700 flex items-center gap-1 font-medium">
-          <Check className="w-3.5 h-3.5" /> Ответ отправлен
+          <Check className="w-3.5 h-3.5" /> {t('blocks.replySent')}
         </div>
       ) : (
         <form

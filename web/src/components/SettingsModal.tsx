@@ -13,6 +13,7 @@ import { UsagePanel } from './UsagePanel';
 import { AddServerModal } from './AddServerModal';
 import { Select } from './Select';
 import { api } from '../lib/api';
+import { SUPPORTED_LOCALES, useI18n } from '../lib/i18n';
 
 type SettingsTab = 'profile' | 'general' | 'providers' | 'vault' | 'servers' | 'usage';
 
@@ -141,6 +142,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onConfigureServerWithBot,
   onClose,
 }) => {
+  const { locale, setLocale, t } = useI18n();
   const [tab, setTab] = useState<SettingsTab>('profile');
 
   // Vault add form
@@ -235,8 +237,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         if (removed > 0) diffParts.push(`-${removed}`);
         const text =
           diffParts.length > 0
-            ? `Обновлено (${diffParts.join(', ')}) · всего ${res.count}`
-            : `Без изменений · ${res.count}`;
+            ? t('settings.refreshUpdated', { diff: diffParts.join(', '), count: res.count })
+            : t('settings.refreshUnchanged', { count: res.count });
         setRefreshStatusByProv((prev) => ({ ...prev, [providerId]: { ok: true, text } }));
         refreshTimersRef.current[providerId] = setTimeout(() => {
           setRefreshStatusByProv((prev) => {
@@ -251,7 +253,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           ...prev,
           [providerId]: {
             ok: false,
-            text: res.error || 'Не удалось загрузить список моделей с /models',
+            text: res.error || t('settings.refreshErrorFallback'),
           },
         }));
       }
@@ -278,12 +280,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   const nav: { id: SettingsTab; label: string }[] = [
-    { id: 'profile', label: 'Профиль' },
-    { id: 'general', label: 'Общее' },
-    { id: 'providers', label: 'Провайдеры' },
-    { id: 'vault', label: 'Сейф' },
-    { id: 'servers', label: 'Серверы' },
-    { id: 'usage', label: 'Расходы' },
+    { id: 'profile', label: t('settings.tabProfile') },
+    { id: 'general', label: t('settings.tabGeneral') },
+    { id: 'providers', label: t('settings.tabProviders') },
+    { id: 'vault', label: t('settings.tabVault') },
+    { id: 'servers', label: t('settings.tabServers') },
+    { id: 'usage', label: t('settings.tabUsage') },
   ];
 
   const handleCreateSecret = (e: React.FormEvent) => {
@@ -343,7 +345,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         <div className="w-44 bg-[#FBFBFB] border-r border-zinc-200/70 p-3 flex flex-col justify-between shrink-0">
           <div className="space-y-0.5">
             <div className="px-2.5 py-2 text-xs font-semibold text-zinc-900">
-              Настройки
+              {t('common.settings')}
             </div>
             {nav.map((item) => (
               <button
@@ -387,7 +389,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <button
                       type="button"
                       onClick={() => avatarInputRef.current?.click()}
-                      title="Загрузить аватар"
+                      title={t('settings.uploadAvatar')}
                       className="group relative w-14 h-14 rounded-full bg-zinc-900 text-white text-lg font-semibold flex items-center justify-center overflow-hidden cursor-pointer"
                     >
                       {userProfile.avatarUrl ? (
@@ -414,14 +416,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                   <div className="flex-1 min-w-0 space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
-                      <label className="font-medium text-zinc-900 block">Имя</label>
+                      <label className="font-medium text-zinc-900 block">{t('settings.name')}</label>
                       <div className="flex items-center gap-2 text-[11px]">
                         <button
                           type="button"
                           onClick={() => avatarInputRef.current?.click()}
                           className="text-zinc-500 hover:text-zinc-900 cursor-pointer"
                         >
-                          Сменить фото
+                          {t('settings.changePhoto')}
                         </button>
                         {userProfile.avatarUrl && (
                           <button
@@ -431,7 +433,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             }
                             className="text-zinc-400 hover:text-red-600 cursor-pointer"
                           >
-                            Убрать
+                            {t('chat.remove')}
                           </button>
                         )}
                       </div>
@@ -441,7 +443,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       onChange={(e) =>
                         onChangeUserProfile({ ...userProfile, name: e.target.value })
                       }
-                      placeholder="Как к тебе обращаться"
+                      placeholder={t('settings.namePlaceholder')}
                       className="w-full px-3 py-2 rounded-lg border border-zinc-200 bg-white focus:outline-none focus:border-zinc-400"
                     />
                   </div>
@@ -450,7 +452,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
                     <label className="font-medium text-zinc-900">
-                      О себе <span className="font-mono text-[11px] text-zinc-400 font-normal">USER.md</span>
+                      {t('settings.aboutMe')} <span className="font-mono text-[11px] text-zinc-400 font-normal">USER.md</span>
                     </label>
                     <label className="flex items-center gap-1.5 text-[11px] text-zinc-500 cursor-pointer">
                       <input
@@ -464,7 +466,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         }
                         className="accent-zinc-900 w-3.5 h-3.5 cursor-pointer"
                       />
-                      <span>Агенты могут дополнять</span>
+                      <span>{t('settings.agentsCanEdit')}</span>
                     </label>
                   </div>
                   <textarea
@@ -479,7 +481,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                 <div className="space-y-1.5">
                   <label className="font-medium text-zinc-900 block">
-                    Правила для ботов <span className="font-mono text-[11px] text-zinc-400 font-normal">RULES.md</span>
+                    {t('settings.botRules')} <span className="font-mono text-[11px] text-zinc-400 font-normal">RULES.md</span>
                   </label>
                   <textarea
                     value={userProfile.globalRules}
@@ -499,46 +501,68 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             {/* GENERAL */}
             {tab === 'general' && (
               <div className="space-y-5">
-                <div className="space-y-1.5 pb-4 border-b border-zinc-200/70">
-                  <label className="font-medium text-zinc-900 block">Тема оформления</label>
-                  <div className="grid grid-cols-3 gap-1.5 bg-zinc-100 p-1 rounded-xl">
-                    {(
-                      [
-                        ['light', 'Светлая'],
-                        ['dark', 'Тёмная'],
-                        ['system', 'Системная'],
-                      ] as const
-                    ).map(([id, label]) => (
-                      <button
-                        key={id}
-                        type="button"
-                        onClick={() => onChangeTheme(id)}
-                        className={`py-1.5 rounded-lg text-xs transition-colors cursor-pointer ${
-                          theme === id
-                            ? 'bg-white text-zinc-900 font-medium shadow-2xs'
-                            : 'text-zinc-500 hover:text-zinc-900'
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
+                <div className="space-y-3 pb-4 border-b border-zinc-200/70">
+                  <div className="space-y-1.5">
+                    <label className="font-medium text-zinc-900 block">{t('settings.appearance')}</label>
+                    <div className="grid grid-cols-3 gap-1.5 bg-zinc-100 p-1 rounded-xl">
+                      {(
+                        [
+                          ['light', t('common.themeLight')],
+                          ['dark', t('common.themeDark')],
+                          ['system', t('common.themeSystem')],
+                        ] as const
+                      ).map(([id, label]) => (
+                        <button
+                          key={id}
+                          type="button"
+                          onClick={() => onChangeTheme(id)}
+                          className={`py-1.5 rounded-lg text-xs transition-colors cursor-pointer ${
+                            theme === id
+                              ? 'bg-white text-zinc-900 font-medium shadow-2xs'
+                              : 'text-zinc-500 hover:text-zinc-900'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="font-medium text-zinc-900 block">{t('common.language')}</label>
+                    <div className="grid grid-cols-2 gap-1.5 bg-zinc-100 p-1 rounded-xl">
+                      {SUPPORTED_LOCALES.map((loc) => (
+                        <button
+                          key={loc.id}
+                          type="button"
+                          onClick={() => setLocale(loc.id)}
+                          className={`py-1.5 rounded-lg text-xs transition-colors cursor-pointer ${
+                            locale === loc.id
+                              ? 'bg-white text-zinc-900 font-medium shadow-2xs'
+                              : 'text-zinc-500 hover:text-zinc-900'
+                          }`}
+                        >
+                          {loc.nativeLabel}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
 
                 <div className="space-y-1.5">
                   <label className="font-medium text-zinc-900 block">
-                    Копирование формул по клику
+                    {t('settings.formulaCopyTitle')}
                   </label>
                   <p className="text-[11px] text-zinc-500">
-                    Формат, в котором формула улетает в буфер обмена при клике в чате.
+                    {t('settings.formulaCopyDesc')}
                   </p>
                   <Select
                     value={formulaCopyMode}
                     options={[
-                      { value: 'dual', label: 'Умное: LaTeX + Word (MathML одновременно)' },
-                      { value: 'latex-delimited', label: 'LaTeX с $ / $$' },
-                      { value: 'latex-raw', label: 'Чистый LaTeX (без $)' },
-                      { value: 'mathml', label: 'Только MathML (Word)' },
+                      { value: 'dual', label: t('settings.formulaDual') },
+                      { value: 'latex-delimited', label: t('settings.formulaLatexDelimited') },
+                      { value: 'latex-raw', label: t('settings.formulaLatexRaw') },
+                      { value: 'mathml', label: t('settings.formulaMathml') },
                     ]}
                     onChange={(v) => onChangeFormulaCopyMode(v as FormulaCopyMode)}
                     className="w-full py-2"
@@ -548,15 +572,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="space-y-2.5 pt-3 border-t border-zinc-200/70">
                   <div>
                     <label className="font-medium text-zinc-900 block">
-                      Контекст и авто-компакция (<span className="font-mono">/compact</span>)
+                      {t('settings.contextCompactionTitle')} (<span className="font-mono">/compact</span>)
                     </label>
                     <p className="text-[11px] text-zinc-500">
-                      Старый префикс сжимается в структурированный чекпоинт, последние сообщения сохраняются дословно.
+                      {t('settings.contextCompactionDesc')}
                     </p>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div className="space-y-1">
-                      <label className="text-zinc-500 block">Окно контекста (токенов)</label>
+                      <label className="text-zinc-500 block">{t('settings.contextWindowTokens')}</label>
                       <input
                         type="number"
                         step={10000}
@@ -569,7 +593,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       />
                     </div>
                     <div className="space-y-1">
-                      <label className="text-zinc-500 block">Авто-компакция при (токенов)</label>
+                      <label className="text-zinc-500 block">{t('settings.compactThresholdTokens')}</label>
                       <input
                         type="number"
                         step={10000}
@@ -588,15 +612,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="pt-4 border-t border-zinc-200/70 space-y-3">
                   <div>
                     <label className="font-medium text-zinc-900 block">
-                      Домен и расписание
+                      {t('settings.domainAndSchedule')}
                     </label>
                     <p className="text-[11px] text-zinc-500">
-                      Публичный URL используется для генерации ссылок вебхуков/постбэков (<span className="font-mono">/hooks/&lt;slug&gt;</span>), а таймзона — для запуска кронов по вашему времени.
+                      {t('settings.domainAndScheduleDescPre')}<span className="font-mono">/hooks/&lt;slug&gt;</span>{t('settings.domainAndScheduleDescPost')}
                     </p>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div className="space-y-1">
-                      <label className="text-zinc-500 block">Публичный URL (домен)</label>
+                      <label className="text-zinc-500 block">{t('settings.publicUrl')}</label>
                       <input
                         value={publicUrlDraft}
                         onChange={(e) => setPublicUrlDraft(e.target.value)}
@@ -605,7 +629,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       />
                     </div>
                     <div className="space-y-1">
-                      <label className="text-zinc-500 block">Таймзона кронов</label>
+                      <label className="text-zinc-500 block">{t('settings.cronTimezone')}</label>
                       <Select
                         value={timezoneDraft}
                         options={[
@@ -627,7 +651,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                   <div className="flex items-center justify-between">
                     <span className="text-[11px] text-emerald-600">
-                      {domainSavedToast ? 'Сохранено' : ''}
+                      {domainSavedToast ? t('common.saved') : ''}
                     </span>
                     <button
                       type="button"
@@ -638,7 +662,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       }}
                       className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-medium cursor-pointer"
                     >
-                      Сохранить
+                      {t('common.save')}
                     </button>
                   </div>
                 </div>
@@ -647,23 +671,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="pt-4 border-t border-zinc-200/70 space-y-3">
                   <div>
                     <label className="font-medium text-zinc-900 block">
-                      Веб-поиск агентов (<span className="font-mono">web_search</span>)
+                      {t('settings.webSearchTitle')} (<span className="font-mono">web_search</span>)
                     </label>
                     <p className="text-[11px] text-zinc-500">
-                      Выберите провайдера поиска. DuckDuckGo работает сразу без ключа; для Tavily, Brave и Serper укажите API-ключ.
+                      {t('settings.webSearchDesc')}
                     </p>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div className="space-y-1">
-                      <label className="text-zinc-500 block">Провайдер поиска</label>
+                      <label className="text-zinc-500 block">{t('settings.searchProvider')}</label>
                       <Select
                         value={searchProvider}
                         options={[
-                          { value: 'duckduckgo', label: 'DuckDuckGo (бесплатно, без ключа)' },
+                          { value: 'duckduckgo', label: t('settings.ddgFree') },
                           { value: 'tavily', label: 'Tavily Search API' },
                           { value: 'brave', label: 'Brave Search API' },
                           { value: 'serper', label: 'Serper (Google Search API)' },
-                          { value: 'searxng', label: 'SearXNG (свой инстанс)' },
+                          { value: 'searxng', label: t('settings.searxngCustom') },
                         ]}
                         onChange={(v) =>
                           onChangeSearchProvider(
@@ -679,7 +703,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           <span>API Key</span>
                           {searchApiKeyMasked && (
                             <span className="font-mono text-[10px] text-emerald-700">
-                              сохранён: {searchApiKeyMasked}
+                              {t('settings.savedMasked', { masked: searchApiKeyMasked })}
                             </span>
                           )}
                         </label>
@@ -689,8 +713,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           onChange={(e) => setSearchKeyDraft(e.target.value)}
                           placeholder={
                             searchApiKeyMasked
-                              ? 'Оставь пустым или введи новый ключ'
-                              : 'Вставьте API-ключ…'
+                              ? t('settings.keyKeepOrReplace')
+                              : t('settings.pasteApiKey')
                           }
                           className="w-full px-3 py-2 rounded-lg border border-zinc-200 font-mono focus:outline-none focus:border-zinc-400"
                         />
@@ -723,10 +747,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         }}
                         className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-medium cursor-pointer"
                       >
-                        Сохранить ключ поиска
+                        {t('settings.saveSearchKey')}
                       </button>
                       {searchSavedToast && (
-                        <span className="text-[11px] text-emerald-700">Сохранено ✓</span>
+                        <span className="text-[11px] text-emerald-700">{t('common.savedCheck')}</span>
                       )}
                     </div>
                   )}
@@ -736,22 +760,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="pt-4 border-t border-zinc-200/70 space-y-3">
                   <div>
                     <label className="font-medium text-zinc-900 block">
-                      Голосовой ввод (Whisper ASR)
+                      {t('settings.asrTitle')}
                     </label>
                     <p className="text-[11px] text-zinc-500">
-                      Расшифровка речи с кнопки микрофона через Groq Whisper, OpenAI Transcribe или свой OpenAI-compatible сервер.
+                      {t('settings.asrDesc')}
                     </p>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div className="space-y-1">
-                      <label className="text-zinc-500 block">Провайдер ASR</label>
+                      <label className="text-zinc-500 block">{t('settings.asrProvider')}</label>
                       <Select
                         value={asrProvider}
                         options={[
                           { value: 'groq', label: 'Groq (Whisper Large v3 Turbo)' },
                           { value: 'openai', label: 'OpenAI (GPT-4o / Whisper-1)' },
-                          { value: 'custom', label: 'Свой OpenAI-compatible URL' },
-                          { value: 'off', label: 'Выкл' },
+                          { value: 'custom', label: t('settings.asrCustom') },
+                          { value: 'off', label: t('common.off') },
                         ]}
                         onChange={(v) => {
                           const p = v as 'groq' | 'openai' | 'custom' | 'off';
@@ -766,7 +790,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <div className="space-y-1">
                         <label className="text-zinc-500 flex items-center justify-between gap-2">
                           <span>
-                            Модель ASR{' '}
+                            {t('settings.asrModel')}{' '}
                             {asrModelsLive && (
                               <span className="text-[10px] text-emerald-700 font-mono">live</span>
                             )}
@@ -784,7 +808,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             className="inline-flex items-center gap-1 text-[10.5px] text-zinc-500 hover:text-zinc-900 cursor-pointer"
                           >
                             <RefreshCw className={`w-3 h-3 ${asrLoading ? 'animate-spin' : ''}`} />
-                            <span>Обновить</span>
+                            <span>{t('common.refresh')}</span>
                           </button>
                         </label>
                         {asrProvider === 'custom' && asrModels.length === 0 ? (
@@ -827,7 +851,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           <span>API Key ({asrProvider})</span>
                           {asrApiKeyMasked && (
                             <span className="font-mono text-[10px] text-emerald-700">
-                              сохранён: {asrApiKeyMasked}
+                              {t('settings.savedMasked', { masked: asrApiKeyMasked })}
                             </span>
                           )}
                         </label>
@@ -837,7 +861,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           onChange={(e) => setAsrKeyDraft(e.target.value)}
                           placeholder={
                             asrApiKeyMasked
-                              ? 'Оставь пустым или введи новый ключ'
+                              ? t('settings.keyKeepOrReplace')
                               : asrProvider === 'groq'
                               ? 'gsk_...'
                               : 'sk-...'
@@ -877,10 +901,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         }}
                         className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-medium cursor-pointer"
                       >
-                        Сохранить настройки ASR
+                        {t('settings.saveAsr')}
                       </button>
                       {asrSavedToast && (
-                        <span className="text-[11px] text-emerald-700">Сохранено ✓</span>
+                        <span className="text-[11px] text-emerald-700">{t('common.savedCheck')}</span>
                       )}
                     </div>
                   )}
@@ -894,7 +918,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 {/* System Role Model Selectors */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pb-4 border-b border-zinc-200/70">
                   <div className="space-y-1">
-                    <label className="text-zinc-500 block">Верификатор команд (Guard)</label>
+                    <label className="text-zinc-500 block">{t('settings.guardModel')}</label>
                     <Select
                       value={guardModel}
                       options={enabledModels.map((m) => ({ value: m, label: m }))}
@@ -904,20 +928,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     />
                   </div>
                   <div className="space-y-1">
-                    <label className="text-zinc-500 block">Режим проверки команд</label>
+                    <label className="text-zinc-500 block">{t('settings.guardMode')}</label>
                     <Select
                       value={guardMode}
                       options={[
-                        { value: 'auto', label: 'Авто (JSON с учётом запроса)' },
-                        { value: 'strict', label: 'Строгий (все изменения через аппрув)' },
-                        { value: 'off', label: 'Выкл (без подтверждений)' },
+                        { value: 'auto', label: t('settings.guardAuto') },
+                        { value: 'strict', label: t('settings.guardStrict') },
+                        { value: 'off', label: t('settings.guardOff') },
                       ]}
                       onChange={(v) => onChangeGuardMode(v as 'auto' | 'strict' | 'off')}
                       className="w-full"
                     />
                   </div>
                   <div className="space-y-1">
-                    <label className="text-zinc-500 block">Ревьюер целей (Judge)</label>
+                    <label className="text-zinc-500 block">{t('settings.reviewerModel')}</label>
                     <Select
                       value={reviewerModel}
                       options={enabledModels.map((m) => ({ value: m, label: m }))}
@@ -927,7 +951,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     />
                   </div>
                   <div className="space-y-1">
-                    <label className="text-zinc-500 block">Статусы в сайдбаре</label>
+                    <label className="text-zinc-500 block">{t('settings.summarizerModel')}</label>
                     <Select
                       value={summarizerModel}
                       options={enabledModels.map((m) => ({ value: m, label: m }))}
@@ -942,17 +966,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="flex items-center justify-between">
                   <div>
                     <div className="font-medium text-zinc-900">
-                      OpenAI-compatible провайдеры
+                      {t('settings.providersTitle')}
                     </div>
                     <div className="text-[11px] text-zinc-400">
-                      Галочка напротив модели управляет её видимостью во всём интерфейсе.
+                      {t('settings.providersDesc')}
                     </div>
                   </div>
                   <button
                     onClick={() => setShowAddProv((v) => !v)}
                     className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white font-medium flex items-center gap-1.5 cursor-pointer"
                   >
-                    <Plus className="w-3.5 h-3.5" /> Добавить
+                    <Plus className="w-3.5 h-3.5" /> {t('common.add')}
                   </button>
                 </div>
 
@@ -965,7 +989,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <input
                         value={provName}
                         onChange={(e) => setProvName(e.target.value)}
-                        placeholder="Название (напр. Local vLLM)"
+                        placeholder={t('settings.providerNamePlaceholder')}
                         className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white"
                       />
                       <input
@@ -988,13 +1012,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         onClick={() => setShowAddProv(false)}
                         className="px-2.5 py-1 rounded-lg text-zinc-500 hover:bg-zinc-200/60 cursor-pointer"
                       >
-                        Отмена
+                        {t('common.cancel')}
                       </button>
                       <button
                         type="submit"
                         className="px-3 py-1 rounded-lg bg-zinc-900 text-white font-medium cursor-pointer"
                       >
-                        Добавить и загрузить модели
+                        {t('settings.addAndFetchModels')}
                       </button>
                     </div>
                   </form>
@@ -1028,13 +1052,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               type="button"
                               disabled={isRefreshing}
                               onClick={() => handleRefreshProvider(p.id)}
-                              title="Загрузить актуальный список моделей с /models"
+                              title={t('settings.refreshModelsTooltip')}
                               className="px-2 py-1 rounded-lg text-[11px] text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 disabled:opacity-60 disabled:cursor-wait flex items-center gap-1 transition-colors cursor-pointer"
                             >
                               <RefreshCw
                                 className={`w-3 h-3 ${isRefreshing ? 'animate-spin' : ''}`}
                               />
-                              <span>{isRefreshing ? 'Обновление…' : 'Обновить'}</span>
+                              <span>{isRefreshing ? t('common.refreshing') : t('common.refresh')}</span>
                             </button>
                             <button
                               onClick={() => {
@@ -1056,12 +1080,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               }`}
                             >
                               <Pencil className="w-3 h-3" />
-                              <span>{isEditing ? 'Готово' : 'Редактировать'}</span>
+                              <span>{isEditing ? t('common.done') : t('common.edit')}</span>
                             </button>
                             <button
                               type="button"
                               onClick={() => onRemoveProvider(p.id)}
-                              title="Удалить провайдера"
+                              title={t('settings.removeProvider')}
                               className="p-1.5 rounded-lg text-zinc-400 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -1089,7 +1113,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                   })
                                 }
                                 className="p-0.5 text-red-400 hover:text-red-700 cursor-pointer shrink-0"
-                                title="Скрыть"
+                                title={t('common.hide')}
                               >
                                 <X className="w-3 h-3" />
                               </button>
@@ -1124,7 +1148,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               {isEditing && (
                                 <button
                                   onClick={() => onRemoveProviderModel(p.id, m.id)}
-                                  title="Удалить модель"
+                                  title={t('settings.removeModel')}
                                   className="p-0.5 text-zinc-400 hover:text-red-600 cursor-pointer ml-1"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
@@ -1142,7 +1166,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                 <input
                                   value={editProvName}
                                   onChange={(e) => setEditProvName(e.target.value)}
-                                  placeholder="Название провайдера"
+                                  placeholder={t('settings.editProvNamePlaceholder')}
                                   className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white text-xs focus:outline-none focus:border-zinc-400"
                                 />
                                 <input
@@ -1157,7 +1181,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                   type="password"
                                   value={editProvKey}
                                   onChange={(e) => setEditProvKey(e.target.value)}
-                                  placeholder="Новый API-ключ (оставь пустым, чтобы не менять)"
+                                  placeholder={t('settings.editProvKeyPlaceholder')}
                                   className="flex-1 px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white font-mono text-xs focus:outline-none focus:border-zinc-400"
                                 />
                                 <button
@@ -1175,7 +1199,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                   }}
                                   className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-medium cursor-pointer shrink-0"
                                 >
-                                  {editProvSaved ? 'Сохранено ✓' : 'Сохранить'}
+                                  {editProvSaved ? t('common.savedCheck') : t('common.save')}
                                 </button>
                               </div>
                             </div>
@@ -1191,7 +1215,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                     setNewModelInput('');
                                   }
                                 }}
-                                placeholder="Добавить model id вручную (например: qwen2.5-72b)"
+                                placeholder={t('settings.addModelPlaceholder')}
                                 className="flex-1 px-2.5 py-1.5 rounded-lg border border-zinc-200 font-mono text-[11.5px]"
                               />
                               <button
@@ -1203,7 +1227,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                 }}
                                 className="px-3 py-1.5 rounded-lg bg-zinc-900 text-white text-[11.5px] font-medium cursor-pointer"
                               >
-                                Добавить
+                                {t('common.add')}
                               </button>
                             </div>
 
@@ -1227,10 +1251,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                                     <div>
                                       <div className="text-[11px] font-medium text-zinc-800">
-                                        Маппер рассуждений (7 уровней)
+                                        {t('settings.reasoningMapperTitle')}
                                       </div>
                                       <div className="text-[10.5px] text-zinc-400">
-                                        Отметь уровни, которые поддерживает этот провайдер — именно они появятся в чате.
+                                        {t('settings.reasoningMapperDesc')}
                                       </div>
                                     </div>
                                     <Select
@@ -1239,7 +1263,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                         { value: 'reasoning_effort', label: 'reasoning_effort (OpenAI/Gemini)' },
                                         { value: 'thinking_and_effort', label: 'thinking + reasoning_effort (DeepSeek)' },
                                         { value: 'reasoning_object', label: 'reasoning.effort (OpenRouter)' },
-                                        { value: 'disabled', label: 'Не передавать' },
+                                        { value: 'disabled', label: t('settings.reasoningDisabled') },
                                       ]}
                                       onChange={(m) =>
                                         onUpdateProviderReasoning(p.id, {
@@ -1299,17 +1323,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="flex items-center justify-between gap-3">
                   <div>
                     <div className="font-medium text-zinc-900">
-                      Сейф секретов (AES-256-GCM на VPS)
+                      {t('settings.vaultTitle')}
                     </div>
                     <div className="text-[11px] text-zinc-400">
-                      Модели видят только имена и домены — сырые значения подставляются бэкендом вслепую.
+                      {t('settings.vaultDesc')}
                     </div>
                   </div>
                   <button
                     onClick={() => setShowAddSecret((v) => !v)}
                     className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white font-medium flex items-center gap-1.5 cursor-pointer shrink-0"
                   >
-                    <Plus className="w-3.5 h-3.5" /> Добавить
+                    <Plus className="w-3.5 h-3.5" /> {t('common.add')}
                   </button>
                 </div>
 
@@ -1322,16 +1346,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <input
                         value={secRef}
                         onChange={(e) => setSecRef(e.target.value)}
-                        placeholder="Имя (напр. aviasales_login)"
+                        placeholder={t('settings.secretRefPlaceholder')}
                         className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white font-mono"
                         required
                       />
                       <Select
                         value={secKind}
                         options={[
-                          { value: 'login', label: 'Логин + пароль' },
-                          { value: 'api_key', label: 'API-ключ / ENV' },
-                          { value: 'ssh_key', label: 'SSH-ключ' },
+                          { value: 'login', label: t('settings.secretKindLogin') },
+                          { value: 'api_key', label: t('settings.secretKindApiKey') },
+                          { value: 'ssh_key', label: t('settings.secretKindSshKey') },
                         ]}
                         onChange={(v) => setSecKind(v as VaultSecret['kind'])}
                         className="w-full"
@@ -1339,7 +1363,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <input
                         value={secDomains}
                         onChange={(e) => setSecDomains(e.target.value)}
-                        placeholder="Домены (hh.ru, id.hh.ru)"
+                        placeholder={t('settings.secretDomainsPlaceholder')}
                         className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white font-mono"
                       />
                     </div>
@@ -1348,7 +1372,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         <input
                           value={secLogin}
                           onChange={(e) => setSecLogin(e.target.value)}
-                          placeholder="Логин / email"
+                          placeholder={t('settings.secretLoginPlaceholder')}
                           className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white font-mono"
                         />
                       )}
@@ -1358,8 +1382,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         onChange={(e) => setSecSecretValue(e.target.value)}
                         placeholder={
                           secKind === 'login'
-                            ? 'Пароль (шифруется, не виден LLM)'
-                            : 'Секретное значение'
+                            ? t('settings.secretPasswordPlaceholder')
+                            : t('settings.secretValuePlaceholder')
                         }
                         className={`px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white font-mono ${
                           secKind !== 'login' ? 'sm:col-span-2' : ''
@@ -1373,13 +1397,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         onClick={() => setShowAddSecret(false)}
                         className="px-2.5 py-1 rounded-lg text-zinc-500 hover:bg-zinc-200/60 cursor-pointer"
                       >
-                        Отмена
+                        {t('common.cancel')}
                       </button>
                       <button
                         type="submit"
                         className="px-3 py-1 rounded-lg bg-zinc-900 text-white font-medium cursor-pointer"
                       >
-                        Сохранить в Сейф
+                        {t('chat.saveToVault')}
                       </button>
                     </div>
                   </form>
@@ -1402,14 +1426,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           </span>
                         </div>
                         <div className="font-mono text-[11px] text-zinc-400">
-                          Домены: {sec.domains.join(', ')} · обновлено: {sec.updatedAt}
+                          {t('settings.vaultDomainsMeta', {
+                            domains: sec.domains.join(', '),
+                            updated: sec.updatedAt,
+                          })}
                         </div>
                       </div>
                       <div className="flex items-center gap-3 shrink-0">
                         <span className="font-mono text-zinc-400">••••••••</span>
                         <button
                           onClick={() => onRemoveVaultSecret(sec.id)}
-                          title="Удалить секрет"
+                          title={t('settings.deleteSecret')}
                           className="p-1 text-zinc-400 hover:text-red-600 cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -1426,14 +1453,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <div className="space-y-4">
                 <div className="flex items-center justify-between gap-3">
                   <div className="text-[11px] text-zinc-400">
-                    Приватные ключи генерируются и хранятся в базе VPS. Для ПК за NAT доступен обратный коннект.
+                    {t('settings.serversDesc')}
                   </div>
                   <button
                     type="button"
                     onClick={() => setShowAddServerModal(true)}
                     className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white font-medium flex items-center gap-1.5 cursor-pointer shrink-0"
                   >
-                    <Plus className="w-3.5 h-3.5" /> Добавить хост
+                    <Plus className="w-3.5 h-3.5" /> {t('addServer.title')}
                   </button>
                 </div>
 
@@ -1469,7 +1496,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             className="px-2 py-1 rounded-md border border-zinc-200 hover:bg-zinc-50 text-[11px] text-zinc-700 flex items-center gap-1 cursor-pointer"
                           >
                             <Sparkles className="w-3 h-3 text-amber-500" />
-                            Донастроить
+                            {t('settings.configureHost')}
                           </button>
                         ) : (
                           <span className="font-mono text-[11px] text-zinc-500">
@@ -1483,7 +1510,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           <button
                             type="button"
                             onClick={() => onRemoveServer(s.id)}
-                            title="Удалить хост и ключ"
+                            title={t('settings.deleteHostAndKey')}
                             className="p-1 text-zinc-400 hover:text-red-600 cursor-pointer"
                           >
                             <Trash2 className="w-3.5 h-3.5" />

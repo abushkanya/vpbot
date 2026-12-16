@@ -144,6 +144,17 @@ async def seed_database(db: AsyncSession) -> None:
         await db.execute(delete(BotRow).where(BotRow.id == "bot-batya"))
         await db.flush()
 
+    # Rename legacy "Батя" / "VPBOT" main orchestrator to neutral "VPBot"
+    main_row = await db.get(BotRow, "main")
+    if main_row and main_row.name in ("Батя", "VPBOT"):
+        main_row.name = "VPBot"
+        main_row.avatar_text = "V"
+        if main_row.role == "Главный оркестратор · MCP · Серверы · Автоматизации":
+            main_row.role = "Main Orchestrator · MCP · Servers · Automations"
+        if main_row.summary_status in ("Готов к работе", "Готов к задачам"):
+            main_row.summary_status = "Ready"
+        await db.flush()
+
     # 5. Main orchestrator bot ("main") if no bots exist
     existing_bot = (await db.execute(select(BotRow).limit(1))).scalar_one_or_none()
     if not existing_bot:
@@ -151,7 +162,7 @@ async def seed_database(db: AsyncSession) -> None:
         db.add(
             BotRow(
                 id="main",
-                name="VPBOT",
+                name="VPBot",
                 kind="single",
                 pinned=True,
                 is_orchestrator=True,
@@ -159,8 +170,8 @@ async def seed_database(db: AsyncSession) -> None:
                 avatar_bg="bg-zinc-900 text-white",
                 avatar_shape="ghost",
                 avatar_color="#60A5FA",
-                role="Главный оркестратор · MCP · Серверы · Автоматизации",
-                summary_status="Готов к работе",
+                role="Main Orchestrator · MCP · Servers · Automations",
+                summary_status="Ready",
                 model="",
                 provider_id="",
                 status="idle",
@@ -207,7 +218,7 @@ async def seed_database(db: AsyncSession) -> None:
                 bot_id="main",
                 sender_role="system",
                 sender_name="vpbot",
-                content="Бэкенд подключён. Добавь провайдера в Настройки → Провайдеры и пиши любую задачу.",
+                content="Backend connected. Add a provider in Settings → Providers and start any task.",
             )
         )
 

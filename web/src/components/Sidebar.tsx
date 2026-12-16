@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { BotEntity, NavSection } from '../types';
 import { BotAvatar, GroupAvatarCluster } from './BotAvatar';
+import { translate, useI18n } from '../lib/i18n';
 
 interface SidebarProps {
   bots: BotEntity[];
@@ -68,7 +69,7 @@ const JuicyCrown: React.FC = () => (
 
 const cleanSummary = (s: string) =>
   s
-    .replace(/!\[[^\]]*\]\([^)]+\)/g, '[фото]')
+    .replace(/!\[[^\]]*\]\([^)]+\)/g, translate('sidebar.photoPlaceholder'))
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
     .replace(/[*_`#>~]+/g, '')
     .replace(/\s+/g, ' ')
@@ -88,6 +89,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onToggleTheme,
   onLogout,
 }) => {
+  const { t } = useI18n();
   const [query, setQuery] = useState('');
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -125,7 +127,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </span>
         <button
           onClick={onOpenNewBot}
-          title="Новый бот или комната"
+          title={t('sidebar.newBotOrRoom')}
           className="w-7 h-7 rounded-md hover:bg-zinc-200/60 text-zinc-600 hover:text-zinc-900 flex items-center justify-center transition-colors cursor-pointer"
         >
           <Plus className="w-4 h-4" />
@@ -139,7 +141,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Поиск"
+            placeholder={t('common.search')}
             className="w-full h-8 pl-8 pr-2.5 rounded-lg bg-zinc-200/50 focus:bg-white focus:ring-1 focus:ring-zinc-300 text-xs text-zinc-800 placeholder:text-zinc-400 focus:outline-none transition-all"
           />
         </div>
@@ -147,7 +149,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Roster */}
       <div className="flex-1 overflow-y-auto px-2.5 space-y-5">
-        {/* Main Orchestrator: Батя */}
+        {/* Main Orchestrator: VPBot */}
         {mainBot && matches(mainBot) && (
           <div>
             <button
@@ -174,7 +176,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   </div>
                   <div className="text-[11.5px] text-zinc-500 truncate mt-0.5">
                     {mainBot.status === 'working'
-                      ? 'Думает над задачей…'
+                      ? t('sidebar.thinking')
                       : cleanSummary(mainBot.summaryStatus)}
                   </div>
                 </div>
@@ -187,7 +189,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {otherBots.length > 0 && (
           <div className="space-y-1">
             <div className="px-2 text-[11px] font-medium text-zinc-400">
-              Агенты
+              {t('sidebar.agents')}
             </div>
             <div className="space-y-0.5">
               {otherBots.map((bot) => {
@@ -220,7 +222,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         )}
                       </div>
                       <div className="text-[11px] text-zinc-500 truncate mt-0.5">
-                        {bot.status === 'working' ? 'Выполняет…' : cleanSummary(bot.summaryStatus)}
+                        {bot.status === 'working' ? t('sidebar.working') : cleanSummary(bot.summaryStatus)}
                       </div>
                     </div>
                   </button>
@@ -234,7 +236,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {groupRooms.length > 0 && (
           <div className="space-y-1">
             <div className="px-2 text-[11px] font-medium text-zinc-400">
-              Комнаты
+              {t('sidebar.rooms')}
             </div>
             <div className="space-y-0.5">
               {groupRooms.map((grp) => {
@@ -261,7 +263,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       />
                     </div>
                     <div className="text-[11px] text-zinc-500 truncate">
-                      {grp.status === 'working' ? 'Обсуждают задачу…' : cleanSummary(grp.summaryStatus)}
+                      {grp.status === 'working' ? t('sidebar.discussing') : cleanSummary(grp.summaryStatus)}
                     </div>
                   </button>
                 );
@@ -282,7 +284,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           }`}
         >
           <Zap className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
-          <span className="truncate">Автоматизации</span>
+          <span className="truncate">{t('sidebar.automations')}</span>
         </button>
 
         <button
@@ -294,7 +296,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           }`}
         >
           <AppWindow className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
-          <span className="truncate">Приложения</span>
+          <span className="truncate">{t('sidebar.apps')}</span>
         </button>
 
         {/* User Profile Row + Popover */}
@@ -310,7 +312,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               >
                 <span className="flex items-center gap-2">
                   <Settings className="w-3.5 h-3.5 text-zinc-500" />
-                  <span>Настройки</span>
+                  <span>{t('common.settings')}</span>
                 </span>
                 <span className="text-[10px] font-mono text-zinc-400">Ctrl+,</span>
               </button>
@@ -324,7 +326,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               >
                 <span className="flex items-center gap-2">
                   <Plug className="w-3.5 h-3.5 text-zinc-500" />
-                  <span>MCP серверы</span>
+                  <span>{t('sidebar.mcpServers')}</span>
                 </span>
               </button>
 
@@ -338,7 +340,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 className="w-full px-3 py-2 hover:bg-red-50 text-red-600 flex items-center gap-2 cursor-pointer"
               >
                 <LogOut className="w-3.5 h-3.5" />
-                <span>Выйти</span>
+                <span>{t('sidebar.logout')}</span>
               </button>
             </div>
           )}
@@ -361,7 +363,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </div>
               <div className="min-w-0 flex-1 text-left">
                 <div className="text-xs font-medium text-zinc-900 truncate leading-tight">
-                  {userName || 'Пользователь'}
+                  {userName || t('sidebar.defaultUser')}
                 </div>
                 <div className="text-[10.5px] text-zinc-400 truncate leading-tight">
                   vpbot-host
@@ -372,7 +374,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <button
               type="button"
               onClick={onToggleTheme}
-              title={theme === 'dark' ? 'Светлая тема' : 'Тёмная тема'}
+              title={theme === 'dark' ? t('sidebar.lightTheme') : t('sidebar.darkTheme')}
               className="w-8 h-8 rounded-xl hover:bg-zinc-200/50 text-zinc-500 hover:text-zinc-900 flex items-center justify-center transition-colors cursor-pointer shrink-0"
             >
               {theme === 'dark' ? (

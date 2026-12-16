@@ -57,8 +57,8 @@ async def create_bot(body: BotCreateIn, db: AsyncSession = Depends(get_db)) -> d
     room_responder_json: str | None = None
     effective_model = body.model
     bot_map: dict[str, BotRow] | None = None
-    summary_status = "Готов к задачам"
-    welcome_text = f"Бот «{body.name.strip()}» создан ({body.model})."
+    summary_status = "Ready"
+    welcome_text = f"Bot «{body.name.strip()}» created ({body.model})."
 
     if body.kind == "group":
         all_single = (await db.execute(select(BotRow).where(BotRow.kind == "single"))).scalars().all()
@@ -76,9 +76,9 @@ async def create_bot(body: BotCreateIn, db: AsyncSession = Depends(get_db)) -> d
             room_responder_json = json.dumps({"kind": "everyone"}, ensure_ascii=False)
         if not effective_model or effective_model == "multi-model":
             effective_model = selected_members[0].model if selected_members else "deepseek-chat"
-        names_str = ", ".join(m.name for m in selected_members) if selected_members else "нет участников"
-        summary_status = f"Комната · {len(selected_members)} участн."
-        welcome_text = f"Комната «{body.name.strip()}» создана. Участники: {names_str}."
+        names_str = ", ".join(m.name for m in selected_members) if selected_members else "no members"
+        summary_status = f"Room · {len(selected_members)} members"
+        welcome_text = f"Room «{body.name.strip()}» created. Members: {names_str}."
 
     row = BotRow(
         id=bid,
@@ -87,7 +87,7 @@ async def create_bot(body: BotCreateIn, db: AsyncSession = Depends(get_db)) -> d
         avatar_text=initials,
         avatar_shape=body.avatarShape,
         avatar_color=body.avatarColor,
-        role=body.role.strip() or ("Мультиагентная комната" if body.kind == "group" else "Personal AI Agent"),
+        role=body.role.strip() or ("Multi-agent room" if body.kind == "group" else "Personal AI Agent"),
         summary_status=summary_status,
         model=effective_model,
         provider_id="",
@@ -296,7 +296,7 @@ async def send_message(
         id=f"u-{int(time.time() * 1000)}",
         bot_id=bot.id,
         sender_role="user",
-        sender_name="Ты",
+        sender_name="You",
         content=body.content,
         is_voice=body.isVoice,
     )
@@ -315,7 +315,7 @@ async def send_message(
             "userMessage": {
                 "id": user_msg.id,
                 "senderRole": "user",
-                "senderName": "Ты",
+                "senderName": "You",
                 "timestamp": user_msg.created_at.strftime("%H:%M") if user_msg.created_at else "",
                 "content": user_msg.content,
                 "isVoice": user_msg.is_voice,
@@ -407,7 +407,7 @@ async def send_message_stream(
                         "senderRole": "system",
                         "senderName": "Compaction",
                         "timestamp": "",
-                        "content": res.get("reason", "Компакция не требуется."),
+                        "content": res.get("reason", "Compaction not needed."),
                     }
                     mem_files = await list_bot_files(stream_db, stream_bot.id)
                     yield f"data: {json.dumps({'type': 'done', 'assistantMessage': cp_msg, 'summaryStatus': stream_bot.summary_status, 'memoryFiles': mem_files}, ensure_ascii=False)}\n\n"
@@ -421,7 +421,7 @@ async def send_message_stream(
         id=f"u-{int(time.time() * 1000)}",
         bot_id=bot.id,
         sender_role="user",
-        sender_name="Ты",
+        sender_name="You",
         content=body.content,
         is_voice=body.isVoice,
     )
@@ -531,7 +531,7 @@ async def resolve_approval(
         else:
             code, output = await run_ssh_command(target, cmd)
         dur = int((time.perf_counter() - t0) * 1000)
-        res_text = f"Одобренная команда выполнена (`exit {code}`):\n```\n$ {cmd}\n{output or '(no output)'}\n```"
+        res_text = f"Approved command executed (`exit {code}`):\n```\n$ {cmd}\n{output or '(no output)'}\n```"
         _append_audit_log(
             bot,
             message_id,
@@ -565,10 +565,10 @@ async def resolve_approval(
             "content": out_row.content,
         }
         continuation_prompt = (
-            f"[HITL APPROVED] Пользователь одобрил и выполнил команду на `{target.name}` (`exit {code}`):\n"
+            f"[HITL APPROVED] User approved and executed command on `{target.name}` (`exit {code}`):\n"
             f"$ {cmd}\n"
             f"{(output or '(no output)')[:3000]}\n\n"
-            "Продолжай выполнение исходной задачи с учётом этого результата."
+            "Continue completing the original task using this result."
         )
         await start_background_run(bot.id, continuation_prompt, wait_if_busy=True)
         continued = True

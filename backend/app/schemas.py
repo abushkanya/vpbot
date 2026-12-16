@@ -128,7 +128,7 @@ class ServerReverseCreateIn(BaseModel):
 class McpCreateIn(BaseModel):
     name: str
     description: str = ""
-    category: str = "Продуктивность"
+    category: str = "Productivity"
     transport: Literal["http", "sse", "stdio"] = "http"
     authType: Literal["none", "headers", "oauth", "env"] = "none"
     endpoint: str

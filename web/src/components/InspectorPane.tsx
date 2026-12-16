@@ -14,6 +14,7 @@ import { TerminalView } from './TerminalView';
 import { BrowserPane } from './BrowserPane';
 import { BotProfilePane } from './BotProfilePane';
 import { Select } from './Select';
+import { useI18n } from '../lib/i18n';
 
 interface InspectorPaneProps {
   bot: BotEntity;
@@ -86,6 +87,7 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
   onDeleteBot,
   onClose,
 }) => {
+  const { t } = useI18n();
   // Interactive console sessions state
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
   const [connectServerId, setConnectServerId] = useState(allServers[0]?.id ?? 'srv-local');
@@ -100,9 +102,9 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
   const hasLiveConsole = bot.consoleSessions.some((s) => s.status === 'live');
 
   const tabs: { id: InspectorTab; label: string; dot?: boolean }[] = [
-    { id: 'console', label: 'Консоль', dot: hasLiveConsole },
-    { id: 'browser', label: 'Браузер', dot: bot.browser.active },
-    { id: 'bot', label: bot.kind === 'group' ? 'Комната' : 'Бот' },
+    { id: 'console', label: t('inspector.tabConsole'), dot: hasLiveConsole },
+    { id: 'browser', label: t('inspector.tabBrowser'), dot: bot.browser.active },
+    { id: 'bot', label: bot.kind === 'group' ? t('inspector.tabRoom') : t('inspector.tabBot') },
   ];
 
   const handleConnect = (serverId: string) => {
@@ -137,7 +139,7 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
         <button
           type="button"
           onClick={onClose}
-          title="Закрыть панель"
+          title={t('inspector.closePanel')}
           className="w-7 h-7 rounded-md hover:bg-zinc-200/60 text-zinc-400 hover:text-zinc-900 flex items-center justify-center transition-colors cursor-pointer shrink-0"
         >
           <X className="w-4 h-4" />
@@ -153,10 +155,10 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
               <div className="flex-1 flex flex-col items-center justify-center text-center px-4">
                 <Terminal className="w-6 h-6 text-zinc-300 mb-2" />
                 <div className="text-xs font-medium text-zinc-600">
-                  Нет активных сессий
+                  {t('inspector.noSessions')}
                 </div>
                 <div className="text-[11px] text-zinc-400 mt-1 max-w-[230px]">
-                  Появляются, когда агент открывает интерактивный шелл или ты подключаешься сам.
+                  {t('inspector.noSessionsDesc')}
                 </div>
 
                 <div className="mt-4 flex items-center gap-1.5">
@@ -175,7 +177,7 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
                     onClick={() => handleConnect(connectServerId)}
                     className="h-8 px-3 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-medium transition-colors cursor-pointer"
                   >
-                    Подключиться
+                    {t('inspector.connect')}
                   </button>
                 </div>
               </div>
@@ -211,7 +213,7 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
                     <button
                       type="button"
                       onClick={() => setShowNewSessionPicker((v) => !v)}
-                      title="Открыть новую сессию"
+                      title={t('inspector.openNewSession')}
                       className="w-7 h-7 rounded-md hover:bg-zinc-200/70 text-zinc-500 hover:text-zinc-900 flex items-center justify-center transition-colors cursor-pointer"
                     >
                       <Plus className="w-3.5 h-3.5" />
@@ -258,10 +260,10 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
                         }
                       >
                         {activeSession.status === 'exited'
-                          ? 'завершена'
+                          ? t('inspector.sessionExited')
                           : activeSession.control === 'agent'
-                          ? 'агент'
-                          : 'вы'}
+                          ? t('inspector.sessionAgent')
+                          : t('inspector.sessionYou')}
                       </span>
                     </div>
 
@@ -274,7 +276,7 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
                           }
                           className="px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-100 text-[11px] transition-colors cursor-pointer"
                         >
-                          Перехватить
+                          {t('inspector.takeOver')}
                         </button>
                       )}
                       {activeSession.status === 'live' && activeSession.control === 'user' && (
@@ -282,7 +284,7 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
                           <button
                             type="button"
                             onClick={() => setSigintSignal((n) => n + 1)}
-                            title="Отправить SIGINT (Ctrl+C)"
+                            title={t('inspector.sendSigint')}
                             className="px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-amber-300 font-mono text-[10.5px] transition-colors cursor-pointer"
                           >
                             ^C
@@ -294,14 +296,14 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
                             }
                             className="px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-[11px] transition-colors cursor-pointer"
                           >
-                            Вернуть
+                            {t('inspector.handBack')}
                           </button>
                         </>
                       )}
                       <button
                         type="button"
                         onClick={() => onCloseConsoleSession(bot.id, activeSession.id)}
-                        title="Отключить сессию"
+                        title={t('inspector.disconnectSession')}
                         className="p-0.5 rounded hover:bg-zinc-800 text-zinc-500 hover:text-zinc-200 transition-colors cursor-pointer"
                       >
                         <X className="w-3.5 h-3.5" />
@@ -320,13 +322,13 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
                   {/* Subtle footer only when watching or exited */}
                   {activeSession.status === 'exited' ? (
                     <div className="px-3 py-1.5 border-t border-zinc-800 flex items-center justify-between text-[11px] text-zinc-500 shrink-0">
-                      <span>Сессия завершена</span>
+                      <span>{t('inspector.sessionEnded')}</span>
                       <button
                         type="button"
                         onClick={() => onCloseConsoleSession(bot.id, activeSession.id)}
                         className="text-zinc-300 hover:text-white cursor-pointer"
                       >
-                        Закрыть
+                        {t('common.close')}
                       </button>
                     </div>
                   ) : activeSession.control === 'agent' ? (
@@ -337,7 +339,7 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
                       }
                       className="px-3 py-1.5 border-t border-zinc-800 text-left text-[11px] text-zinc-500 hover:text-zinc-300 hover:bg-zinc-900/70 transition-colors cursor-pointer shrink-0"
                     >
-                      Режим наблюдения · кликни, чтобы перехватить ввод
+                      {t('inspector.observeBanner')}
                     </button>
                   ) : null}
                 </div>

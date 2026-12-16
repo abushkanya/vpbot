@@ -22,6 +22,7 @@ import type {
 import { AVATAR_PRESETS } from '../lib/avatarRegistry';
 import { BotAvatar, GroupAvatarCluster } from './BotAvatar';
 import { Select } from './Select';
+import { translate, useI18n } from '../lib/i18n';
 import { api } from '../lib/api';
 
 interface BotProfilePaneProps {
@@ -81,7 +82,7 @@ function emptyBotDailyTokens(days = 14) {
     d.setDate(now.getDate() - i);
     const label =
       i === 0
-        ? 'Сегодня'
+        ? translate('botProfile.today')
         : `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}`;
     out.push({ label, tokens: 0, cost: 0 });
   }
@@ -117,6 +118,7 @@ export const BotProfilePane: React.FC<BotProfilePaneProps> = ({
   canDelete = false,
   onDeleteBot,
 }) => {
+  const { t } = useI18n();
   const [editingAvatar, setEditingAvatar] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [copiedPath, setCopiedPath] = useState(false);
@@ -276,14 +278,14 @@ export const BotProfilePane: React.FC<BotProfilePaneProps> = ({
         />
         <div className="flex items-center justify-between text-[11px]">
           <span className="text-emerald-600">
-            {savedFile === fileName ? 'Сохранено' : ''}
+            {savedFile === fileName ? t('common.saved') : ''}
           </span>
           <button
             type="button"
             onClick={() => handleSaveFile(fileName, content)}
             className="px-2.5 py-1 rounded-md bg-zinc-900 hover:bg-zinc-800 text-white font-medium cursor-pointer"
           >
-            Сохранить
+            {t('common.save')}
           </button>
         </div>
       </div>
@@ -303,7 +305,7 @@ export const BotProfilePane: React.FC<BotProfilePaneProps> = ({
             <button
               type="button"
               onClick={() => setEditingAvatar((v) => !v)}
-              title="Сменить аватар"
+              title={t('botProfile.changeAvatar')}
               className="relative group shrink-0 rounded-full cursor-pointer"
             >
               <BotAvatar
@@ -325,7 +327,7 @@ export const BotProfilePane: React.FC<BotProfilePaneProps> = ({
             <input
               value={bot.role}
               onChange={(e) => onUpdateBot({ role: e.target.value })}
-              placeholder={bot.kind === 'group' ? 'Описание комнаты…' : 'Краткая роль бота…'}
+              placeholder={bot.kind === 'group' ? t('botProfile.roomDescPlaceholder') : t('botProfile.botRolePlaceholder')}
               className="w-full text-[11px] text-zinc-500 bg-transparent border-b border-transparent hover:border-zinc-200 focus:border-zinc-400 focus:outline-none pb-0.5 truncate"
             />
           </div>
@@ -376,7 +378,7 @@ export const BotProfilePane: React.FC<BotProfilePaneProps> = ({
                 onClick={() => setEditingAvatar(false)}
                 className="text-[11px] text-zinc-500 hover:text-zinc-900 cursor-pointer"
               >
-                Готово
+                {t('common.done')}
               </button>
             </div>
           </div>
@@ -392,9 +394,9 @@ export const BotProfilePane: React.FC<BotProfilePaneProps> = ({
                 }`}
               />
               <div className="min-w-0">
-                <div className="text-zinc-800 font-medium">Главный оркестратор</div>
+                <div className="text-zinc-800 font-medium">{t('botProfile.mainOrchestrator')}</div>
                 <div className="text-[10.5px] text-zinc-400">
-                  Может делегировать задачи другим ботам
+                  {t('botProfile.canDelegate')}
                 </div>
               </div>
             </div>
@@ -417,13 +419,13 @@ export const BotProfilePane: React.FC<BotProfilePaneProps> = ({
       {bot.kind === 'group' && (
         <section className="p-4 space-y-3.5">
           <div className="text-[11px] font-medium text-zinc-400 uppercase tracking-wide">
-            Настройки комнаты
+            {t('botProfile.roomSettings')}
           </div>
 
           {/* Room members multi-select dropdown */}
           <div className="space-y-1.5" ref={membersMenuRef}>
             <div className="text-zinc-600 font-medium">
-              Участники ({currentMemberIds.length})
+              {t('botProfile.membersCount', { count: currentMemberIds.length })}
             </div>
             <div className="relative">
               <button
@@ -433,7 +435,7 @@ export const BotProfilePane: React.FC<BotProfilePaneProps> = ({
               >
                 <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
                   {(bot.members ?? []).length === 0 ? (
-                    <span className="text-zinc-400">Выбрать участников…</span>
+                    <span className="text-zinc-400">{t('botProfile.selectMembers')}</span>
                   ) : (
                     (bot.members ?? []).map((m) => (
                       <span
@@ -462,7 +464,7 @@ export const BotProfilePane: React.FC<BotProfilePaneProps> = ({
                 <div className="absolute left-0 right-0 top-full mt-1 rounded-xl border border-zinc-200 bg-white shadow-lg z-30 py-1 max-h-56 overflow-y-auto">
                   {singleBots.length === 0 ? (
                     <div className="px-3 py-2 text-[11px] text-zinc-400">
-                      Нет доступных ботов
+                      {t('botProfile.noAvailableBots')}
                     </div>
                   ) : (
                     singleBots.map((sb) => {
@@ -508,7 +510,7 @@ export const BotProfilePane: React.FC<BotProfilePaneProps> = ({
 
           {/* Default responder */}
           <div className="space-y-1.5">
-            <div className="text-zinc-600 font-medium">Кто отвечает без @упоминания</div>
+            <div className="text-zinc-600 font-medium">{t('newBot.defaultResponder')}</div>
             <Select
               value={
                 bot.defaultResponder?.kind === 'everyone'
@@ -526,10 +528,10 @@ export const BotProfilePane: React.FC<BotProfilePaneProps> = ({
                   .filter((m) => m.id)
                   .map((m) => ({
                     value: `member:${m.id}`,
-                    label: `Лид: ${m.name}`,
+                    label: t('botProfile.leadMember', { name: m.name }),
                   })),
-                { value: 'everyone', label: 'Все по очереди' },
-                { value: 'mentions', label: 'Только по @упоминанию' },
+                { value: 'everyone', label: t('newBot.responderEveryone') },
+                { value: 'mentions', label: t('botProfile.responderMentionsFull') },
               ]}
               onChange={(val) => {
                 if (val === 'everyone') {
@@ -549,7 +551,7 @@ export const BotProfilePane: React.FC<BotProfilePaneProps> = ({
           {/* Max @mention hops */}
           <div className="space-y-1">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-zinc-600 font-medium">Хопы @упоминаний</span>
+              <span className="text-zinc-600 font-medium">{t('botProfile.mentionHops')}</span>
               <div className="flex items-center gap-0.5 bg-zinc-100 p-0.5 rounded-lg">
                 {[0, 1, 2, 3, 4, 5].map((n) => {
                   const active = (bot.roomMaxHops ?? 3) === n;
@@ -571,23 +573,23 @@ export const BotProfilePane: React.FC<BotProfilePaneProps> = ({
               </div>
             </div>
             <div className="text-[10.5px] text-zinc-400">
-              Сколько раз боты могут перетегивать друг друга за один раунд (0 — выкл.)
+              {t('botProfile.mentionHopsDesc')}
             </div>
           </div>
 
           {/* Room bulletin */}
           <div className="space-y-1.5">
-            <div className="text-zinc-600 font-medium">Общие инструкции (Bulletin)</div>
+            <div className="text-zinc-600 font-medium">{t('botProfile.bulletin')}</div>
             <textarea
               value={bulletinDraft}
               onChange={(e) => setBulletinDraft(e.target.value)}
               rows={4}
-              placeholder="Инструкции, которые видят все участники комнаты…"
+              placeholder={t('botProfile.bulletinPlaceholder')}
               className="w-full text-[11.5px] leading-relaxed text-zinc-800 bg-white border border-zinc-200 rounded-lg p-2 focus:outline-none focus:border-zinc-400 resize-y"
             />
             <div className="flex items-center justify-between text-[11px]">
               <span className="text-emerald-600">
-                {bulletinSaved ? 'Сохранено' : ''}
+                {bulletinSaved ? t('common.saved') : ''}
               </span>
               <button
                 type="button"
@@ -598,7 +600,7 @@ export const BotProfilePane: React.FC<BotProfilePaneProps> = ({
                 }}
                 className="px-2.5 py-1 rounded-md bg-zinc-900 hover:bg-zinc-800 text-white font-medium cursor-pointer"
               >
-                Сохранить
+                {t('common.save')}
               </button>
             </div>
           </div>
@@ -608,14 +610,14 @@ export const BotProfilePane: React.FC<BotProfilePaneProps> = ({
       {/* 2. MODEL & WORKSPACE */}
       <section className="p-4 space-y-3">
         <div className="text-[11px] font-medium text-zinc-400 uppercase tracking-wide">
-          Модель и окружение
+          {t('botProfile.modelAndEnv')}
         </div>
 
         <div className="space-y-2.5">
           {bot.kind === 'single' && (
             <>
               <div className="flex items-center justify-between gap-2">
-                <span className="text-zinc-600">Модель</span>
+                <span className="text-zinc-600">{t('newBot.model')}</span>
                 <Select
                   value={bot.model}
                   options={availableModels.map((m) => ({ value: m, label: m }))}
@@ -627,7 +629,7 @@ export const BotProfilePane: React.FC<BotProfilePaneProps> = ({
 
               {reasoningLevels.length > 0 && (
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-zinc-600">Размышления</span>
+                  <span className="text-zinc-600">{t('botProfile.reasoning')}</span>
                   <div className="flex items-center gap-0.5 bg-zinc-100 p-0.5 rounded-lg flex-wrap justify-end">
                     {reasoningLevels.map((lvl) => (
                       <button
@@ -653,7 +655,7 @@ export const BotProfilePane: React.FC<BotProfilePaneProps> = ({
             <div className="flex items-center justify-between text-zinc-600">
               <span className="flex items-center gap-1.5">
                 <Folder className="w-3.5 h-3.5 text-zinc-400" />
-                Рабочая папка
+                {t('botProfile.workspaceDir')}
               </span>
               <button
                 type="button"
@@ -662,7 +664,7 @@ export const BotProfilePane: React.FC<BotProfilePaneProps> = ({
                   setCopiedPath(true);
                   setTimeout(() => setCopiedPath(false), 1200);
                 }}
-                title="Копировать путь"
+                title={t('botProfile.copyPath')}
                 className="text-zinc-400 hover:text-zinc-800 cursor-pointer"
               >
                 {copiedPath ? (
@@ -684,7 +686,7 @@ export const BotProfilePane: React.FC<BotProfilePaneProps> = ({
       {/* 3. SOUL, MEMORY & TOPIC FILES */}
       <section className="p-4 space-y-3">
         <div className="text-[11px] font-medium text-zinc-400 uppercase tracking-wide">
-          Душа, память и файлы
+          {t('botProfile.soulMemoryFiles')}
         </div>
 
         {/* SOUL.md */}
@@ -702,11 +704,11 @@ export const BotProfilePane: React.FC<BotProfilePaneProps> = ({
               ) : (
                 <ChevronRight className="w-3.5 h-3.5 text-zinc-400" />
               )}
-              <span className="font-medium text-zinc-900">Душа</span>
+              <span className="font-medium text-zinc-900">{t('botProfile.soul')}</span>
               <span className="font-mono text-[10.5px] text-zinc-400">SOUL.md</span>
             </div>
             <span className="text-[10.5px] text-zinc-400">
-              {soulFile ? `${byteSizeKb(soulFile.content)} KB` : 'пусто'}
+              {soulFile ? `${byteSizeKb(soulFile.content)} KB` : t('botProfile.empty')}
             </span>
           </button>
           {openFile === 'SOUL.md' &&
@@ -728,17 +730,17 @@ export const BotProfilePane: React.FC<BotProfilePaneProps> = ({
               ) : (
                 <ChevronRight className="w-3.5 h-3.5 text-zinc-400" />
               )}
-              <span className="font-medium text-zinc-900">Правила</span>
+              <span className="font-medium text-zinc-900">{t('botProfile.rules')}</span>
               <span className="font-mono text-[10.5px] text-zinc-400">RULES.md</span>
             </div>
             <span className="text-[10.5px] text-zinc-400">
-              {rulesFile ? `${byteSizeKb(rulesFile.content)} KB` : 'пусто'}
+              {rulesFile ? `${byteSizeKb(rulesFile.content)} KB` : t('botProfile.empty')}
             </span>
           </button>
           {openFile === 'RULES.md' &&
             renderInlineEditor(
               'RULES.md',
-              rulesFile?.content ?? '# Правила бота\n\n- \n'
+              rulesFile?.content ?? t('botProfile.defaultRules')
             )}
         </div>
 
@@ -757,7 +759,7 @@ export const BotProfilePane: React.FC<BotProfilePaneProps> = ({
               ) : (
                 <ChevronRight className="w-3.5 h-3.5 text-zinc-400" />
               )}
-              <span className="font-medium text-zinc-900">Память</span>
+              <span className="font-medium text-zinc-900">{t('botProfile.memory')}</span>
               <span className="font-mono text-[10.5px] text-zinc-400">MEMORY.md</span>
             </div>
             <span className="font-mono text-[10.5px] text-zinc-500 tabular-nums">
@@ -775,25 +777,25 @@ export const BotProfilePane: React.FC<BotProfilePaneProps> = ({
               />
             </div>
             <div className="flex items-center justify-between text-[10.5px] text-zinc-400">
-              <span>~{memoryEstTokens} токенов в контексте</span>
-              <span>{memoryPct}% лимита</span>
+              <span>{t('botProfile.memoryTokens', { count: memoryEstTokens })}</span>
+              <span>{t('botProfile.memoryLimitPct', { pct: memoryPct })}</span>
             </div>
           </div>
 
           {openFile === 'MEMORY.md' &&
-            renderInlineEditor('MEMORY.md', memoryFile?.content ?? '# Память\n\n')}
+            renderInlineEditor('MEMORY.md', memoryFile?.content ?? t('botProfile.defaultMemory'))}
         </div>
 
         {/* Topic files */}
         <div className="space-y-1.5">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] text-zinc-500">Файлы по темам</span>
+            <span className="text-[11px] text-zinc-500">{t('botProfile.topicFiles')}</span>
             <button
               type="button"
               onClick={() => setAddingFile((v) => !v)}
               className="text-[11px] text-zinc-500 hover:text-zinc-900 flex items-center gap-0.5 cursor-pointer"
             >
-              <Plus className="w-3 h-3" /> Файл
+              <Plus className="w-3 h-3" /> {t('botProfile.file')}
             </button>
           </div>
 
@@ -810,13 +812,13 @@ export const BotProfilePane: React.FC<BotProfilePaneProps> = ({
                 type="submit"
                 className="px-2.5 py-1 rounded-lg bg-zinc-900 text-white text-[11px] cursor-pointer"
               >
-                Создать
+                {t('common.create')}
               </button>
             </form>
           )}
 
           {topicFiles.length === 0 ? (
-            <div className="text-[11px] text-zinc-400">Нет дополнительных файлов</div>
+            <div className="text-[11px] text-zinc-400">{t('botProfile.noExtraFiles')}</div>
           ) : (
             <div className="space-y-1">
               {topicFiles.map((f) => {
@@ -848,7 +850,7 @@ export const BotProfilePane: React.FC<BotProfilePaneProps> = ({
                         <button
                           type="button"
                           onClick={() => onRemoveMemoryFile(f.name)}
-                          title="Удалить файл"
+                          title={t('botProfile.deleteFile')}
                           className="p-0.5 text-zinc-400 hover:text-red-600 cursor-pointer"
                         >
                           <Trash2 className="w-3 h-3" />
@@ -868,14 +870,14 @@ export const BotProfilePane: React.FC<BotProfilePaneProps> = ({
       <section className="p-4 space-y-3">
         <div className="flex items-center justify-between">
           <span className="text-[11px] font-medium text-zinc-400 uppercase tracking-wide">
-            Доступ
+            {t('botProfile.access')}
           </span>
           <div className="flex items-center gap-0.5 bg-zinc-100 p-0.5 rounded-lg text-[11px]">
             {(
               [
-                ['servers', `Хосты (${bot.serverIds.length})`],
+                ['servers', t('botProfile.hostsCount', { count: bot.serverIds.length })],
                 ['mcp', `MCP (${bot.mcpIds.length})`],
-                ['vault', `Сейф (${vaultIds.length})`],
+                ['vault', t('botProfile.vaultCount', { count: vaultIds.length })],
               ] as const
             ).map(([id, label]) => (
               <button
@@ -979,12 +981,12 @@ export const BotProfilePane: React.FC<BotProfilePaneProps> = ({
       {/* 5. BOT AUTOMATIONS */}
       <section className="p-4 space-y-2.5">
         <div className="text-[11px] font-medium text-zinc-400 uppercase tracking-wide">
-          Автоматизации ({botTriggers.length})
+          {t('botProfile.automationsCount', { count: botTriggers.length })}
         </div>
 
         {botTriggers.length === 0 ? (
           <div className="text-[11px] text-zinc-400">
-            Нет привязанных триггеров или расписаний
+            {t('botProfile.noTriggers')}
           </div>
         ) : (
           <div className="space-y-1.5">
@@ -1003,7 +1005,7 @@ export const BotProfilePane: React.FC<BotProfilePaneProps> = ({
                   <button
                     type="button"
                     onClick={() => onRunTriggerNow(trg)}
-                    title="Запустить сейчас"
+                    title={t('botProfile.runNow')}
                     className="p-1 rounded-md hover:bg-zinc-100 text-zinc-500 hover:text-zinc-900 cursor-pointer"
                   >
                     <Play className="w-3 h-3" />
@@ -1025,7 +1027,7 @@ export const BotProfilePane: React.FC<BotProfilePaneProps> = ({
       <section className="p-4 space-y-2.5">
         <div className="flex items-center justify-between">
           <span className="text-[11px] font-medium text-zinc-400 uppercase tracking-wide">
-            Токены (14 дней)
+            {t('botProfile.tokens14d')}
           </span>
           <span className="font-mono text-[11px] text-zinc-700 tabular-nums">
             {activeDay
@@ -1080,18 +1082,18 @@ export const BotProfilePane: React.FC<BotProfilePaneProps> = ({
               className="w-full py-1.5 rounded-lg text-zinc-400 hover:text-red-600 hover:bg-red-50/70 transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <Trash2 className="w-3.5 h-3.5" />
-              Удалить {bot.kind === 'group' ? 'комнату' : 'бота'}
+              {bot.kind === 'group' ? t('botProfile.deleteRoom') : t('botProfile.deleteBot')}
             </button>
           ) : (
             <div className="flex items-center justify-between gap-2">
-              <span className="text-red-600 font-medium">Удалить «{bot.name}»?</span>
+              <span className="text-red-600 font-medium">{t('botProfile.deleteConfirm', { name: bot.name })}</span>
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => setConfirmDelete(false)}
                   className="px-2.5 py-1 rounded-md text-zinc-500 hover:bg-zinc-100 cursor-pointer"
                 >
-                  Отмена
+                  {t('common.cancel')}
                 </button>
                 <button
                   type="button"
@@ -1101,7 +1103,7 @@ export const BotProfilePane: React.FC<BotProfilePaneProps> = ({
                   }}
                   className="px-2.5 py-1 rounded-md bg-red-600 hover:bg-red-700 text-white font-medium cursor-pointer"
                 >
-                  Удалить
+                  {t('common.delete')}
                 </button>
               </div>
             </div>

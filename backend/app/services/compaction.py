@@ -79,12 +79,12 @@ def _fallback_title(rows: list[MessageRow]) -> str:
     """Deterministic short title from the first user message when LLM title is unavailable."""
     first_user = next((r for r in rows if r.sender_role == "user" and (r.content or "").strip()), None)
     if not first_user:
-        return "Предыдущий диалог"
+        return "Previous conversation"
     clean = " ".join((first_user.content or "").split())
-    clean = re.sub(r"^\[(?:От|Передано от|Ответ от)[^\]]*\]\s*", "", clean).strip()
+    clean = re.sub(r"^\[(?:От|Передано от|Ответ от|From|Forwarded from|Reply from)[^\]]*\]\s*", "", clean).strip()
     if len(clean) > 56:
         clean = clean[:55].rstrip() + "…"
-    return clean or "Предыдущий диалог"
+    return clean or "Previous conversation"
 
 
 async def load_active_context_messages(
@@ -152,14 +152,14 @@ async def compact_bot_history(
     if not convo_rows and not prev_cp and not clean_instructions:
         return {
             "compacted": False,
-            "reason": "Нет сообщений для компакции.",
+            "reason": "No messages to compact.",
             "beforeTokens": before_tokens,
             "afterTokens": before_tokens,
         }
     if keep_tail > 0 and len(convo_rows) <= keep_tail and not prev_cp:
         return {
             "compacted": False,
-            "reason": f"Слишком мало сообщений для компакции ({len(convo_rows)}). Хвост из {keep_tail} сообщений всегда сохраняется.",
+            "reason": f"Too few messages to compact ({len(convo_rows)}). The last {keep_tail} messages are always kept.",
             "beforeTokens": before_tokens,
             "afterTokens": before_tokens,
         }

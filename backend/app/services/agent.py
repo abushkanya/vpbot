@@ -87,7 +87,7 @@ async def _build_system_prompt(
     if profile and profile.global_rules and profile.global_rules.strip():
         g_hint = "; edit via `admin_action(action='update_global_rules', ...)`" if bot.is_orchestrator else ""
         stable_parts.append(
-            f"## Global RULES (Settings -> Профиль -> Правила для ботов{g_hint})\n{profile.global_rules.strip()}"
+            f"## Global RULES (Settings -> Profile -> Bot Rules{g_hint})\n{profile.global_rules.strip()}"
         )
     if bot_rules:
         stable_parts.append(f"## Bot RULES (local to {bot.name}; stored in PostgreSQL)\n{bot_rules}")
@@ -95,7 +95,7 @@ async def _build_system_prompt(
         stable_parts.append(f"## SOUL (stored in PostgreSQL)\n{soul}")
     if profile and profile.about and profile.about.strip():
         stable_parts.append(
-            f"## USER ({profile.name}; Settings -> Профиль -> О себе; edit via `bot_action(action='update_user_about', ...)`)\n{profile.about.strip()}"
+            f"## USER ({profile.name}; Settings -> Profile -> About Me; edit via `bot_action(action='update_user_about', ...)`)\n{profile.about.strip()}"
         )
 
     # --- VOLATILE SUFFIX (changes as memory/vault evolves without invalidating stable prefix cache) ---
@@ -557,7 +557,7 @@ async def run_bot_turn(
             total_cached += int(details.get("cache_read", 0) or 0)
 
     if not reply_text:
-        reply_text = "Готово."
+        reply_text = "Done."
 
     await record_usage(db, bot.id, model_id, total_in, total_out, total_cached)
 
@@ -858,7 +858,7 @@ async def stream_bot_turn(
             if seg.get("type") not in ("text", "reasoning") or str(seg.get("text", "")).strip()
         ]
         text_parts = [str(s["text"]).strip() for s in cleaned_segments if s.get("type") == "text"]
-        reply_text = "\n\n".join(text_parts).strip() or "Готово."
+        reply_text = "\n\n".join(text_parts).strip() or "Done."
         reasoning_text = "".join(reasoning_chunks).strip() or None
         await record_usage(db, bot.id, model_id, total_in, total_out, total_cached)
         await _flush_turn_row(
